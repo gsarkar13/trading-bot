@@ -253,7 +253,9 @@ class TradingEngine:
         self.quote_fetch, self.subscribe = quote_fetch, subscribe
         self.health = health or Health()
         self.on_signal = on_signal  # AI advisory side channel: fire and forget (inv 9)
-        self.order_limiter = RateLimiter(cfg.rate_limits.order_ops_per_second, 200)
+        self.order_limiter = RateLimiter(
+            cfg.rate_limits.order_ops_per_second, cfg.rate_limits.order_ops_per_minute
+        )
         self.paper_limiter = RateLimiter(cfg.rate_limits.order_ops_per_second, 200)
         self.ceiling: Mode = cfg.modes.global_ceiling  # lowered/raised at runtime, <= config
         self.iid = cfg.instance.instance_id

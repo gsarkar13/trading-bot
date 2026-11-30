@@ -292,6 +292,7 @@ def test_all_order_operations_share_one_rate_limit(migrated_engine: Engine, tmp_
     live = eng._router("REAL", Mode.SEMI) if eng.semi else None
     assert live is None or live.limiter is eng.order_limiter
     assert eng.order_limiter.per_second == 4  # default, well under 10/s (inv 12)
+    assert eng.order_limiter.per_minute == 40  # Flattrade: 40 order calls a minute
     assert all(
         r.limiter is eng.paper_limiter for n, r in eng.routers.items() if n.startswith("paper:")
     )

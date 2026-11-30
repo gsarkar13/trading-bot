@@ -164,10 +164,47 @@ Excerpts are committed as test fixtures in `tests/fixtures/fyers/`.
 
 ## Flattrade Pi API v2 (primary execution broker)
 
-**Docs site https://pi.flattrade.in/docs renders only in a browser** (it returned an
-84-character page shell to my fetch tool). Nothing below about endpoints is verified.
-**Action for Phase 3:** I'll ask you to save the doc pages (Ctrl+S, or Print → PDF) and
-attach them.
+**Docs read 2026-11-30** at https://pi.flattrade.in/docs (version 2.0, "Last Updated 31st
+Mar, 2026"), rendered with a headless browser, plus Flattrade's "Document to get token
+using API" and its Postman collection. ✅ below = stated there. Adapter:
+`app/adapters/flattrade/`, tests `tests/test_flattrade.py` (fixtures only, no real call).
+
+### Verified from the docs ✅
+- REST base `https://piconnect.flattrade.in/PiConnectAPI/<Endpoint>` (renamed from
+  `PiConnectTP`; old URL rejected). POST body `jData=<json>&jKey=<token>`.
+- Login: `https://auth.flattrade.in/?app_key=<API key>` → redirect `?request_code=...`
+  (lives a few minutes) → POST `https://authapi.flattrade.in/trade/apitoken` JSON
+  `{api_key, request_code, api_secret: SHA-256(api_key + request_code + api_secret)}`
+  → `{token, client, status: "Ok"}`. **The token is returned only to the API key's
+  registered static IP**, so the execution login runs on the server. Tokens are
+  cleared 05:00–06:00 IST; log in after 06:00.
+- API key: created at wall.flattrade.in → Pi → "Create new API key"; "less than 10
+  orders per second" type needs primary static IP (secondary optional), app name,
+  redirect URL, optional postback URL; approval is manual ("Pending").
+- PlaceOrder fields: `uid, actid, exch (NFO), tsym, qty, prc, trgprc (SL only), dscqty,
+  prd (I = MIS, C = CNC, M = NRML), trantype B/S, prctyp LMT / SL-LMT, ret DAY,
+  remarks (our tag; length limit not stated), ordersource API` → `norenordno`.
+- ModifyOrder: `exch, norenordno, tsym, qty (TOTAL incl. filled), prc, prctyp, ret,
+  trgprc, uid`. **`prctyp` can be modified (LMT ↔ SL-LMT)** → modify-to-exit (P2) works.
+- CancelOrder: `uid, norenordno`. OrderBook / SingleOrdHist: `status, fillshares,
+  avgprc, rejreason, remarks, prctyp, trgprc, cancelqty`. Status values shown: "Open",
+  "REJECT", "COMPLETE"; order updates name "New, Replaced, Complete, Rejected". No full
+  list → anything else maps to UNKNOWN and is looked up.
+- PositionBook: `netqty, netavgprc, rpnl, urmtom, prd`. Holdings: `exch_tsym[], holdqty,
+  btstqty, upldprc` (prd required). Limits: `cash, marginused, ...`.
+- Errors: `stat: Not_Ok` + `emsg`; empty books come back as `Error Occurred : 5 "no data"`;
+  expired session: "Session Expired : Invalid Session Key".
+- **Rate limits: orders 10/s and 40/min; other calls 40/s and 200/min.** Config
+  `rate_limits.order_ops_per_minute` defaults to 40 (D63).
+- Order updates: WebSocket `wss://piconnect.flattrade.in/PiConnectWSAPI/` (connect
+  payload `t: "a"`, `accesstoken`; order subscription `t: "o"`, no acknowledgement) and a
+  postback URL. **We poll the order book instead** (`app/brokers/poller.py`, D64).
+- Scrip master (public CSV): `https://flattrade.s3.ap-south-1.amazonaws.com/scripmaster/
+  Nfo_Index_Derivatives.csv` with `Exchange,Token,Lotsize,Symbol,Tradingsymbol,
+  Instrument,Expiry,Strike,Optiontype` (e.g. `NIFTY08DEC26C24000`, expiry `08-DEC-2026`).
+  **No tick-size column**: tick size comes from the Fyers master for the same key, and
+  ATM±10 strikes of the next two expiries are cross-checked between the two masters at
+  start (section 14.3); any mismatch blocks LIVE.
 
 ### From the official v2 article ✅ (flattrade.in/kosh/flattrade-api-implementation-of-retail-algo-standards-api-version-2-launch, 8 Jan 2026)
 - API keys can be generated only with a **redirect URL and a static IP**.
@@ -179,7 +216,7 @@ attach them.
 - Only limit and SL-limit orders; no cover or bracket orders.
 - The WebSocket subscription process changed in v2 (details in the Pi docs).
 
-### Leads from a third-party client library ⚠️ (all UNVERIFIED)
+### Earlier leads from a third-party client library (now superseded by the docs above)
 - REST base `https://piconnect.flattrade.in/PiConnectAPI`; body `jData=<json>&jKey=<token>` (Noren style).
 - Login `https://auth.flattrade.in/?app_key=<key>`; redirect gives `request_code`.
 - Token `https://authapi.flattrade.in/trade/apitoken` with `api_key`, `request_code`, `api_secret = SHA-256(api_key + request_code + api_secret)`.
@@ -188,8 +225,9 @@ attach them.
 - Endpoints: PlaceOrder, ModifyOrder, CancelOrder, OrderBook, SingleOrdHist, TradeBook, PositionBook, Holdings, Limits, GetQuotes, SearchScrip, GetOptionChain, TPSeries.
 - Client tag field (`remarks`?) and its maximum length: unknown. Our tags are 14–16 alphanumerics.
 
-### Unknown, blocks SEMI auto-reconciliation on the laptop
-- Whether OrderBook / PositionBook work from a non-registered IP. Until known, SEMI on the
+### Still unknown
+- Whether OrderBook / PositionBook work from a non-registered IP (the docs say only that
+  the *token* is issued to the registered IP). Until known, SEMI on the
   laptop relies on your confirmation and marks trades `SELF_REPORTED` (brief 5.4).
 
 ### Charges ✅ (flattrade.in/charges, read 2026-11-27)
