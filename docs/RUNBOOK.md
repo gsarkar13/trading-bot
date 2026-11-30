@@ -1,0 +1,179 @@
+# Runbook
+
+Plain steps for running the platform. Real money stays off until a strategy's gate
+passes (docs: dashboard → Strategies → "Real-money gate") **and** you arm it for the day.
+The first live session is yours to run, with 1 lot.
+
+---
+
+## 1. The server (AWS Lightsail, Mumbai)
+
+### 1.1 Create it (once)
+1. AWS console → Lightsail → **Create instance** → Region **Mumbai (ap-south-1)** →
+   Linux/Unix → OS only → **Ubuntu 24.04 LTS** → plan **$7 (1 GB RAM, 2 vCPU, 40 GB)**.
+2. **Networking → Create static IP** → attach it to the instance. Note it down: this is
+   the IP you register with both brokers. (A static IP is free while attached; detached
+   it costs $0.005/hour.)
+3. **Networking → IPv4 firewall:** delete every rule except **SSH (22)**. Nothing else is
+   opened; you reach the dashboard through Tailscale.
+4. Connect with the browser SSH button (or your own SSH key).
+
+### 1.2 Billing safety (once)
+- Payment method: UPI AutoPay or a card.
+- **Billing → Budgets:** a monthly budget alert at, say, $10.
+- If you started on the AWS **Free plan**: upgrade to **Paid before month 5**. A Free-plan
+  account is closed after 6 months or when credits run out, and the server and the
+  static IP go with it.
+
+### 1.3 Tailscale (phone → dashboard), once
+1. On the server: `curl -fsSL https://tailscale.com/install.sh | sh` then
+   `sudo tailscale up` and open the link it prints.
+2. Install Tailscale on your phone and log in with the same account.
+3. `tailscale ip -4` on the server gives its Tailscale address (100.x.y.z). Put it in
+   `config/host.yaml` under `dashboard: extra_bind_hosts: ["100.x.y.z"]`.
+   The engine refuses to listen there until a dashboard password is set.
+
+### 1.4 Code and setup, once
+1. GitHub → repo → Settings → **Deploy keys** → add a *read-only* key generated on the
+   server (`ssh-keygen -t ed25519`, paste the `.pub`).
+2. `git clone git@github.com:gsarkar13/trading-bot.git && cd trading-bot`
+3. `sudo bash deploy/linux_setup.sh` (timezone Asia/Kolkata, NTP, 1 GB swap, Python 3.12,
+   the `algo` user, database, systemd units).
+4. Copy your `.env` to the repo folder (`chmod 600 .env`, owner `algo`). Never commit it.
+5. `config/host.yaml`: `instance: {instance_id: SRV1, instance_role: execution,
+   host_label: lightsail, registered_static_ip: "<your static IP>"}`.
+6. `sudo -u algo .venv/bin/python -m app.tools.set_password` (dashboard password).
+7. `sudo algo-unlock` (see 1.5), then the first logins (section 3).
+
+### 1.5 The vault passphrase after a reboot
+Your broker tokens are stored encrypted. The passphrase is **never stored on disk**.
+After every server reboot, run once:
+
+    sudo algo-unlock
+
+It keeps the passphrase in RAM only (`/run`, wiped at reboot). Until you do this,
+nothing can log in or trade (the services wait). Honest limit: anyone with root on the
+running server could read it from RAM; that is the least-bad option without hardware key
+storage, and the reason SSH is the only open port.
+
+---
+
+## 2. Registering the static IP with the brokers
+
+Both brokers accept orders **only** from a registered static IP, and both limit how
+often you can change it, so register the server's IP once and keep it.
+
+- **Fyers:** API dashboard → create (or activate) the **trading** app (App ID ending in
+  `-200`) → set the primary static IP. IPs cannot be changed for 7 days after setting.
+  Put the trading app's ID/secret in `.env` (`ALGO_FYERS_APP_ID`, `ALGO_FYERS_APP_SECRET`).
+- **Flattrade:** wall.flattrade.in → **Pi → Create new API key** → "less than 10 orders
+  per second" → primary IP = the server's static IP; redirect URL = the same one you use
+  for login (any page works: you paste the address back); optional postback URL: leave
+  empty. Wait for approval ("Pending" → key shown). Put `ALGO_FLATTRADE_API_KEY`,
+  `ALGO_FLATTRADE_API_SECRET` and `ALGO_FLATTRADE_USER_ID` in `.env`. The IP can be
+  changed once a calendar week.
+- **If the IP ever changes** (new instance, detached IP): update both brokers (mind the
+  weekly limits) and `registered_static_ip` in `config/host.yaml`. Until they match, the
+  static-IP check fails and LIVE stays off.
+
+---
+
+## 3. The daily routine
+
+| Time (IST) | What happens | You |
+|---|---|---|
+| 08:45 | Telegram: login reminder with links | tap the Fyers link, log in, paste the address you land on to the bot |
+| | Flattrade (only for LIVE) | tap `/login`… or on the server: `sudo -u algo .venv/bin/python -m app.tools.login_flattrade` (Flattrade issues the token only to the server's IP) |
+| 08:50 | engine starts (timer) | nothing |
+| after logins | arming summary (only if a gate passed) | to use real money today: `/arm`, send back the 4-digit code |
+| 09:15–15:10 | paper / real trading by the rules | watch, or not |
+| 15:10 | everything intraday squared off | nothing |
+| ~15:40 | journal, AI review, gate re-evaluated | read the Review tab when you like |
+
+Normal alerts: login reminder, "resumed …" after a restart, each paper entry/exit
+(can be muted: `telegram.mute_paper_trade_alerts`), end-of-day summary.
+
+---
+
+## 4. Start, stop, update
+
+- Status: `systemctl status algo-engine algo-watchdog`
+- Logs: `journalctl -u algo-engine -f` (and `logs/` in the repo folder)
+- Stop for the day: `sudo systemctl stop algo-engine` (open positions keep their
+  broker-side stops; restart reconciles them)
+- Start now: `sudo systemctl start algo-engine`
+- **Update** (after a PR is merged), outside 09:00–15:40:
+  `sudo bash deploy/update.sh` — pulls, installs, migrates, runs the tests, restarts the
+  watchdog. It refuses to run in market hours and stops at the first failure.
+
+---
+
+## 5. Emergency
+
+In order of preference:
+1. **Dashboard:** type `FLATTEN`, press **EMERGENCY FLATTEN ALL**.
+2. **Telegram:** `/flatten`, then reply `FLATTEN` within 60 s. Works even if the engine
+   hangs: the watchdog stops it and closes the books itself.
+3. **Server CLI:** `sudo systemctl stop algo-engine` then
+   `sudo -u algo .venv/bin/python -m app.tools.flatten --confirm FLATTEN`
+4. **Broker app** (Flattrade / Fyers): exit by hand. Always possible, always last.
+
+**After a crash:** just start the engine again. On start it compares the broker's
+positions and orders with its records, resumes what it knows, protects or flattens
+anything without a stop (critical alert), and books anything that was sold while it was
+down (critical alert asks you to check the broker's trade book).
+
+---
+
+## 6. What each critical alert means
+
+| Alert | Meaning | Do |
+|---|---|---|
+| breaker: day/week/month loss, trades/day, consecutive losses | that book stops taking entries until the period ends | nothing; a manual reset needs the typed phrase and is a rule override |
+| no protective stop … flattening | a stop could not be placed in time; the engine is exiting | check the position is gone |
+| stop gapped and still unfilled | the price jumped through the stop; it is being chased | watch; exit by hand if it persists |
+| UNMANAGED / held with no working stop after restart | found a position without a stop | it is protected or flattened (config); check the broker app |
+| sold while the engine was down | a position closed while it was off | compare the booked price with the broker's trade book |
+| order(s) from another instance | another engine is trading this account | **stop the other one now** (section 8) |
+| LIVE lost mid-session | static IP / token / execution broker failed | no new LIVE entries; open positions keep their stops; fix and restart tomorrow |
+| execution broker session expired | the broker logged us out | same as above; log in again tomorrow after 06:00 |
+| ENGINE HEARTBEAT LOST | the engine stopped answering | `/flatten` if positions are open; check `journalctl -u algo-engine` |
+| timer step … failed | a part of the engine failed, the rest continues | read the log; tell me the message |
+| clock drift … entries blocked | the clock is off by more than 0.5 s | `chronyc tracking`; it usually fixes itself |
+
+---
+
+## 7. Backups and restore
+
+- The recorder takes a SQLite backup each evening into `data/backups/` (last 3 kept),
+  after an integrity check.
+- Off-server copy (weekly is enough): `scp <server>:trading-bot/data/backups/* .`
+- Restore: `sudo systemctl stop algo-engine algo-watchdog`, copy the backup over
+  `data/platform.db`, `sudo -u algo .venv/bin/python -m app.tools.init_db`, start again.
+
+---
+
+## 8. Moving between hosts (laptop ↔ server ↔ another VPS)
+
+**Two execution instances must never run on one account at the same time.** Each would
+place and manage orders the other doesn't know about (the foreign-order scan stops new
+entries if it sees them, but by then both may hold positions).
+
+1. Stop both: on the old host stop the engine (Windows: close the window).
+2. Copy `data/platform.db`, `data/paper/`, `data/vault.json` and `.env` to the new host.
+3. New host `config/host.yaml`: its own `host_label`; `instance_role: execution` there and
+   `research` on the old one; `registered_static_ip` = the new IP (and register that IP
+   with both brokers, section 2).
+4. Start the new host. Keep the old one on `research` (it can still record and backtest).
+
+---
+
+## 9. The Windows PC (research / paper)
+
+- Setup: `deploy\windows_setup.bat` (needs Python 3.12). Update: `deploy\windows_update.bat`.
+- Each trading day: `deploy\windows_start.bat` (same as `windows_trade.bat`), around 08:55.
+- Power: Settings → System → Power → **Sleep: Never** while plugged in, during market
+  hours at least. A sleeping PC stops the engine; positions keep their stops.
+- Optional autostart: `deploy\windows_schedule.bat` (Task Scheduler, weekdays 08:50; it
+  still asks for your passphrase).
+- The PC has no static IP, so it is a `research` instance: paper trading only.

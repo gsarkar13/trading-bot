@@ -168,7 +168,7 @@ class Bot:
         elif cmd == "/login":
             url = self.login_link()
             await self.say(
-                f"Fyers login: {url}\nThen paste the address you land on here."
+                f"{url}\nLog in, then paste each address you land on here."
                 if url
                 else "Login link unavailable (Fyers app keys not set)."
             )

@@ -314,9 +314,14 @@ def _login_link_fn(sec: object) -> Callable[[], str | None]:  # pragma: no cover
         if not (sec.fyers_app_id and sec.fyers_redirect_uri):
             return None
         _LOGIN_STATE["state"] = auth.new_state()
-        return auth.login_url(
+        links = "Fyers (data): " + auth.login_url(
             sec.fyers_app_id.get_secret_value(), sec.fyers_redirect_uri, _LOGIN_STATE["state"]
         )
+        if sec.flattrade_api_key is not None:  # execution, only needed for LIVE
+            from app.adapters.flattrade.auth import login_url as ft_url
+
+            links += "\nFlattrade (execution): " + ft_url(sec.flattrade_api_key.get_secret_value())
+        return links
 
     return link
 

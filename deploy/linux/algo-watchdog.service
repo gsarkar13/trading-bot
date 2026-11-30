@@ -1,0 +1,19 @@
+[Unit]
+Description=Algo watchdog (Telegram, heartbeat, emergency flatten)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/run/algo/vault.env
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@REPO@
+EnvironmentFile=/run/algo/vault.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=@REPO@/.venv/bin/python -m app.services.watchdog
+Restart=always
+RestartSec=15
+MemoryMax=200M
+
+[Install]
+WantedBy=multi-user.target

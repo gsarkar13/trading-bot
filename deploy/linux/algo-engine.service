@@ -1,0 +1,22 @@
+[Unit]
+Description=Algo trading engine (recorder + strategies + dashboard), one trading day
+After=network-online.target chrony.service
+Wants=network-online.target
+# Locked until the passphrase is given after a boot (sudo algo-unlock)
+ConditionPathExists=/run/algo/vault.env
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@REPO@
+EnvironmentFile=/run/algo/vault.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=@REPO@/.venv/bin/python -m app.services.engine_service
+# exits by itself after the close; a crash restarts it (it reconciles on start)
+Restart=on-failure
+RestartSec=10
+MemoryMax=700M
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target
