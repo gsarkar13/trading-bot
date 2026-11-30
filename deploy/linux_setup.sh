@@ -6,6 +6,7 @@
 # user, database, systemd units and timers, the `algo-unlock` command. It does NOT open
 # any port: the dashboard stays on 127.0.0.1 (use Tailscale, see docs/RUNBOOK.md).
 set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a  # no pop-up questions from apt
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 USER_NAME=algo
@@ -33,15 +34,16 @@ echo "== systemd units"
 for f in "$REPO"/deploy/linux/*.service "$REPO"/deploy/linux/*.timer; do
   sed -e "s#@REPO@#$REPO#g" -e "s#@USER@#$USER_NAME#g" "$f" > "/etc/systemd/system/$(basename "$f")"
 done
-install -m 0755 "$REPO/deploy/linux/algo-unlock.sh" /usr/local/bin/algo-unlock
+for t in algo-unlock algo-tool; do
+  sed -e "s#@REPO@#$REPO#g" "$REPO/deploy/linux/$t.sh" > "/usr/local/bin/$t"
+  chmod 0755 "/usr/local/bin/$t"
+done
 systemctl daemon-reload
 systemctl enable --now algo-engine.timer >/dev/null
 # the watchdog waits for `algo-unlock` (its unit needs /run/algo/vault.env)
 systemctl enable algo-watchdog.service >/dev/null
 
 echo
-echo "Done. Next (docs/RUNBOOK.md):"
-echo "  1. put .env in $REPO (chmod 600, owner $USER_NAME); edit config/host.yaml"
-echo "  2. sudo algo-unlock            # vault passphrase, kept in RAM only"
-echo "  3. log in once: sudo -u $USER_NAME $REPO/.venv/bin/python -m app.tools.login"
-echo "  4. the engine then starts by itself at 08:50 IST on weekdays"
+echo "Done. Next (docs/RUNBOOK.md 1.4): the guided settings, where you type your keys:"
+echo "  sudo bash $REPO/deploy/linux_configure.sh"
+echo "The engine then starts by itself at 08:50 IST on weekdays."

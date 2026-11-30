@@ -1,0 +1,7 @@
+year: 2026
+# Only the rest of 2026 matters now (paper trading starts in December 2026).
+source_circular: "NSE circular: Trading holidays for the calendar year 2026 (equity & equity derivatives)"
+verified_by: ""      # filled in once the trader has checked the dates against NSE's circular
+holidays:            # equity & equity-derivatives trading holidays still ahead in 2026
+  - {date: "2026-12-25", name: "Christmas"}
+special_sessions: []

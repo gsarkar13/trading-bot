@@ -7,6 +7,7 @@ ALGO_DASHBOARD_PASSWORD_HASH. The password itself is never stored or printed.
 from __future__ import annotations
 
 import getpass
+import os
 import sys
 from pathlib import Path
 
@@ -18,7 +19,10 @@ KEY = "ALGO_DASHBOARD_PASSWORD_HASH"
 def write_hash(env: Path, h: str) -> None:
     lines = env.read_text(encoding="utf-8").splitlines() if env.exists() else []
     lines = [ln for ln in lines if not ln.startswith(f"{KEY}=")] + [f"{KEY}={h}"]
-    env.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    fd = os.open(env, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # owner-only
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    os.chmod(env, 0o600)
 
 
 def main() -> int:
