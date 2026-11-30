@@ -102,6 +102,7 @@ class Order:
     triggered_at: dt.datetime | None = None  # option traded through the SL trigger
     chases: int = 0
     cancel_requested: bool = False
+    cancel_sends: int = 0
 
     @property
     def working(self) -> bool:
@@ -646,6 +647,7 @@ class PositionMachine:
 
     def _cancel(self, now: dt.datetime, o: Order) -> Cancel:
         o.cancel_requested = True
+        o.cancel_sends += 1
         o.last_change = now
         return Cancel(o.tag)
 
@@ -680,6 +682,23 @@ class PositionMachine:
     def on_timer(self, now: dt.datetime) -> list[Command]:
         cmds: list[Command] = []
         c = self.cfg
+        # a cancel that was never confirmed (lost, refused, broker error): send it again
+        for o in self.working():
+            if (
+                o.cancel_requested
+                and o.last_change is not None
+                and o.status is not OrderStatus.UNCERTAIN
+                and (now - o.last_change).total_seconds() >= 5
+            ):
+                if o.cancel_sends == 3:
+                    cmds.append(
+                        Alert(
+                            "critical",
+                            f"{o.tag}: cancel not confirmed after 3 "
+                            "tries; still trying - check the broker app",
+                        )
+                    )
+                cmds.append(self._cancel(now, o))
         # entry: re-price toward the ask, within max slippage, then give up the rest
         for e in self.working("ENTRY"):
             if e.status in (OrderStatus.UNCERTAIN, OrderStatus.SENT) or e.cancel_requested:

@@ -126,3 +126,10 @@ def test_override_needs_the_phrase_and_is_a_rule_violation(
             )
             is not None
         )
+
+
+def test_no_baseline_trades_is_not_a_pass(migrated_engine: Engine) -> None:
+    activate(migrated_engine)
+    trades(migrated_engine, S1, 45, ["300", "-200"])
+    r = evaluate(migrated_engine, CFG, S1, NOW)
+    assert "no PDH/PDL baseline trades over the same period to compare" in r.failures

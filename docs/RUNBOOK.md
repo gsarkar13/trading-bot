@@ -34,16 +34,20 @@ The first live session is yours to run, with 1 lot.
    The engine refuses to listen there until a dashboard password is set.
 
 ### 1.4 Code and setup, once
-1. GitHub → repo → Settings → **Deploy keys** → add a *read-only* key generated on the
-   server (`ssh-keygen -t ed25519`, paste the `.pub`).
-2. `git clone git@github.com:gsarkar13/trading-bot.git && cd trading-bot`
-3. `sudo bash deploy/linux_setup.sh` (timezone Asia/Kolkata, NTP, 1 GB swap, Python 3.12,
-   the `algo` user, database, systemd units).
-4. Copy your `.env` to the repo folder (`chmod 600 .env`, owner `algo`). Never commit it.
-5. `config/host.yaml`: `instance: {instance_id: SRV1, instance_role: execution,
+The code lives in the service user's home, owned by it, so updates can pull with its key.
+1. `sudo useradd --system --create-home --shell /usr/sbin/nologin algo`
+2. `sudo -u algo -H ssh-keygen -t ed25519 -N "" -f /home/algo/.ssh/id_ed25519` and
+   `sudo cat /home/algo/.ssh/id_ed25519.pub`. GitHub → repo → Settings → **Deploy keys**
+   → add it, *read-only*.
+3. `sudo -u algo -H git clone git@github.com:gsarkar13/trading-bot.git /home/algo/trading-bot`
+4. `cd /home/algo/trading-bot && sudo bash deploy/linux_setup.sh` (timezone Asia/Kolkata,
+   NTP, 1 GB swap, Python 3.12, database, systemd units; starts the 08:50 timer).
+5. Copy your `.env` to `/home/algo/trading-bot/` (`sudo chown algo:algo .env && sudo chmod
+   600 .env`). Never commit it.
+6. `config/host.yaml`: `instance: {instance_id: SRV1, instance_role: execution,
    host_label: lightsail, registered_static_ip: "<your static IP>"}`.
-6. `sudo -u algo .venv/bin/python -m app.tools.set_password` (dashboard password).
-7. `sudo algo-unlock` (see 1.5), then the first logins (section 3).
+7. `sudo -u algo .venv/bin/python -m app.tools.set_password` (dashboard password).
+8. `sudo algo-unlock` (see 1.5), then the first logins (section 3).
 
 ### 1.5 The vault passphrase after a reboot
 Your broker tokens are stored encrypted. The passphrase is **never stored on disk**.
@@ -51,10 +55,17 @@ After every server reboot, run once:
 
     sudo algo-unlock
 
-It keeps the passphrase in RAM only (`/run`, wiped at reboot). Until you do this,
-nothing can log in or trade (the services wait). Honest limit: anyone with root on the
-running server could read it from RAM; that is the least-bad option without hardware key
-storage, and the reason SSH is the only open port.
+It keeps the passphrase in a small RAM-only folder (`/run/algo`, mounted so it can't be
+swapped to disk, wiped at reboot). Until you do this, nothing logs in or trades: the
+08:50 timer skips the day. If you unlock on a weekday between 08:00 and 15:30 it starts
+the engine at once, so after a **mid-day reboot** run `sudo algo-unlock` straight away
+(open positions keep their broker-side stops meanwhile, but the 15:10 square-off needs the
+engine running).
+
+Honest limits: anyone with root on the running server could read it from RAM, and the
+running programs also hold it in their own memory, which the system could swap out under
+memory pressure. That is the least-bad option without hardware key storage, and the
+reason SSH is the only open port.
 
 ---
 
@@ -102,9 +113,10 @@ Normal alerts: login reminder, "resumed …" after a restart, each paper entry/e
 - Stop for the day: `sudo systemctl stop algo-engine` (open positions keep their
   broker-side stops; restart reconciles them)
 - Start now: `sudo systemctl start algo-engine`
-- **Update** (after a PR is merged), outside 09:00–15:40:
-  `sudo bash deploy/update.sh` — pulls, installs, migrates, runs the tests, restarts the
-  watchdog. It refuses to run in market hours and stops at the first failure.
+- **Update** (after a PR is merged), after 15:45 with the engine stopped:
+  `sudo bash deploy/update.sh` — pulls, installs, **runs the tests, and only if they pass**
+  migrates the database and refreshes the services. If a test fails it puts the previous
+  code back. It refuses to run 08:30–15:45 on weekdays or while the engine is running.
 
 ---
 

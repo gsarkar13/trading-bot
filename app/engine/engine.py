@@ -30,6 +30,7 @@ Safety rules enforced here:
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import logging
 import uuid
@@ -42,7 +43,13 @@ from pydantic import BaseModel
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from app.adapters.base import AuthExpiredError, BaseExecutionBroker, InstrumentInfo, TickData
+from app.adapters.base import (
+    AuthExpiredError,
+    BaseExecutionBroker,
+    BrokerOrder,
+    InstrumentInfo,
+    TickData,
+)
 from app.adapters.fyers.symbols import SymbolMap
 from app.brokers.paper import Depth, PaperBroker
 from app.brokers.poller import OrderPoller
@@ -342,20 +349,36 @@ class TradingEngine:
         books = sorted({b for b in self._stored_paper_books()})
         all_tags: list[str] = []
         brokers: list[BaseExecutionBroker] = [self._paper_for(b) for b in books]
+        live_book: list[BrokerOrder] = []
         if self.live is not None:
-            brokers.append(self.live)
+            try:
+                live_book = list(await self.live.order_book())
+            except Exception as e:
+                self._live_unavailable(f"order book at start: {type(e).__name__}")
         for broker in brokers:
             for o in await broker.order_book():
                 if o.client_tag:
                     all_tags.append(o.client_tag)
                 if o.key is not None and o.key.tradable:
                     self._info(o.key)  # instruments the books already hold
+        all_tags += [o.client_tag for o in live_book if o.client_tag]
+        for o in live_book:
+            if o.key is not None and o.key.tradable:
+                with contextlib.suppress(Exception):
+                    self._info(o.key)
         self.tags = TagSource(self.iid, to_ist(now).date(), used_tags(self.db, []) + all_tags)
         for book in books:
             await self._reconcile(book, Mode.PAPER)
             self._paper_for(book).compact()  # yesterday's finished orders: ledger has them
         if self.live is not None:
-            await self._reconcile("REAL", Mode.LIVE)
+            try:
+                await self._reconcile("REAL", Mode.LIVE)
+            except Exception as e:
+                # never crash-loop the whole engine (recorder, PAPER, dashboard) over the
+                # real account: LIVE stays off, broker-side stops still protect
+                self._live_unavailable(f"reconcile at start: {type(e).__name__}")
+            if self.live_poller is not None:
+                self.live_poller.seed(live_book)
             try:  # section 7: positions, holdings AND open orders are fetched at start
                 hold = await self.live.holdings()
             except Exception as e:
@@ -412,8 +435,8 @@ class TradingEngine:
             book=book,
             mode=mode.value,
         )
-        for n in rep.notes:
-            self.alerts.emit("warn", "RECONCILE", f"{book}: {n}")
+        for n in rep.notes:  # each is a mismatch with our records: the gate counts them
+            self.alerts.emit("critical", "RECONCILE", f"{book}: {n}")
         if rep.foreign:
             self._halt(f"{len(rep.foreign)} order(s) from another instance in the {book} book")
         for o in rep.orphan_orders:
@@ -629,6 +652,8 @@ class TradingEngine:
                 self.semi.tick()
 
         steps: list[tuple[str, Callable[[], Awaitable[None]]]] = [
+            # first: a slow step (an order rate-limit wait) must not look like a hang
+            ("heartbeat", lambda: _sync(self._heartbeat, now)),
             ("candles", closes),
             ("brokers", brokers),
         ]
@@ -640,7 +665,6 @@ class TradingEngine:
             ("square-off", lambda: self._square_off(now)),
             ("settle", lambda: _sync(self._settle, now)),
             ("foreign-order scan", lambda: self._foreign_check(now)),
-            ("heartbeat", lambda: _sync(self._heartbeat, now)),
         ]
         for name, fn in steps:
             try:
@@ -1113,6 +1137,15 @@ class TradingEngine:
             f"({action}, by {by}) - rule override",
         )
         return new
+
+    def _live_unavailable(self, why: str) -> None:
+        self.health.exec_login = False
+        self.alerts.emit(
+            "critical",
+            "RECONCILE",
+            f"real account unavailable ({why}): no LIVE "
+            "today; check open positions in the broker app",
+        )
 
     async def _poll_live(self) -> None:
         """Order updates from the execution broker (D64). An expired session takes LIVE

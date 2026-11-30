@@ -419,6 +419,9 @@ class PaperBroker(BaseExecutionBroker):
         self._save()
         return PlaceResult(outcome="ACCEPTED", broker_order_id=broker_order_id)
 
+    def instrument_info(self, key: InstrumentKey) -> InstrumentInfo:
+        return self.instruments[key]
+
     def oid_for(self, tag: str) -> str | None:
         return self._by_tag.get(tag)
 

@@ -84,6 +84,12 @@ Source: https://fyers.in/api-docs/v3/getting-started/plans-and-limits/ ✅ (whic
 - Order book: GET /orders, optionally `order_tag=1:<tag>` ✅. **Tags come back prefixed `1:`** (ours) or `2:` (Fyers-generated; `2:Untagged`). Fields: `id, symbol, qty, filledQty, remainingQuantity, limitPrice, stopPrice, tradedPrice (avg), type, side, status, message, orderTag, productType`. Status: 1 cancelled, 2 traded, 4 transit, 5 rejected, 6 pending, **7 expired** (3 unused). The book does not say whether a stop-limit has triggered.
 - Positions `netPositions[]`: `symbol, netQty, netAvg, productType, realized_profit`. Holdings `holdings[]`: `symbol, quantity, remainingQuantity, costPrice, isin`. Funds `fund_limit[]` rows by `title` ("Available Balance", "Utilized Amount").
 - Adapter: `app/adapters/fyers/execution.py` (tests with an SDK stand-in only).
+- ⚠️ Not stated in the docs: whether a modify's `qty` is the total order quantity or the
+  pending part. The adapter sends the total (as Flattrade documents). Check on the first
+  live day before relying on a quantity modify; the engine only modifies quantity when a
+  partial entry fill resizes the stop.
+- The SDK turns network failures into `{"s": "error", "code": -99 or an HTTP status}`
+  (review 2026-11-30): a place answered like that is treated as UNCERTAIN and looked up.
 - Positions: GET; exit-position endpoints exist (DELETE). **We never use "exit position" endpoints**; every exit is our own tagged LMT order.
 - Error codes: -50 invalid params, -51 invalid order id, -99 order rejected, -300 invalid symbol, -429 rate limit.
 

@@ -257,6 +257,9 @@ class BaseExecutionBroker(BaseProvider):
     broker), so the engine sees acks, fills, cancels and rejections as events."""
 
     supports_modify_to_exit: bool = False  # can an SL-LMT be modified into a plain LMT?
+    # seconds an order may be missing from the book right after sending before we may
+    # call it absent (real brokers lag; the paper broker doesn't)
+    lookup_settle_s: float = 0.0
     _sink: Callable[[BrokerEvent], None] | None = None
 
     def set_event_sink(self, sink: Callable[[BrokerEvent], None]) -> None:
@@ -297,6 +300,10 @@ class BaseExecutionBroker(BaseProvider):
 
     @abc.abstractmethod
     async def instrument_master(self, trading_date: dt.date) -> Sequence[InstrumentInfo]: ...
+
+    def instrument_info(self, key: InstrumentKey) -> InstrumentInfo:
+        """The broker's own lot/tick for a key (the flatten tool needs it)."""
+        raise NotImplementedError(f"{type(self).__name__} has no instrument_info")
 
     async def find_by_tag(self, client_tag: str) -> BrokerOrder | None:
         """Invariant 5: after a timeout, look the tag up before any retry."""
