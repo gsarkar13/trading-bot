@@ -156,3 +156,14 @@ def test_review11_foreign_host_and_origin_are_refused(
     assert e.value.code == 4403
     with c.websocket_connect("/ws", headers={"Origin": "http://127.0.0.1:8600"}) as ws:
         assert "engine" in ws.receive_json()
+
+
+def test_gate_endpoints(migrated_engine: Engine, tmp_path: Path) -> None:
+    _, c = setup(migrated_engine, tmp_path)
+    login(c)
+    out = c.post("/api/gate/evaluate", headers=H).json()
+    assert out and all(not r["passed"] for r in out)  # no paper trades yet
+    rows = c.get("/api/gate").json()
+    assert {r["strategy"] for r in rows} == {r["strategy"] for r in out}
+    r = c.post("/api/gate/pdh_pdl_breakout/override", json={"phrase": "go"}, headers=H)
+    assert r.status_code == 400 and "OVERRIDE GATE pdh_pdl_breakout" in r.json()["detail"]

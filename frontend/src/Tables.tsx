@@ -173,3 +173,46 @@ export function Settings() {
     </div>
   );
 }
+
+interface GateRow {
+  strategy: string; passed: boolean; overridden: boolean; evaluated_at: string;
+  metrics: Record<string, unknown> & { failures?: string[] };
+}
+
+export function Gate({ onError }: { onError: Err }) {
+  const [rows, reload] = useData<GateRow[]>("/api/gate", 120_000);
+  const [phrase, setPhrase] = useState<Record<string, string>>({});
+  const act = (p: Promise<unknown>) => p.then(reload).catch((e: Error) => onError(e.message));
+  return (
+    <div className="card overflow-x-auto text-xs">
+      <div className="mb-2 flex items-center gap-2">
+        <h2 className="text-sm font-semibold">Real-money gate (Phase 3)</h2>
+        <button className="btn" onClick={() => act(post("/api/gate/evaluate"))}>Re-evaluate</button>
+      </div>
+      {(rows ?? []).length === 0 && <p className="text-slate-500">No report yet: it is made after each trading day.</p>}
+      {(rows ?? []).map((r) => (
+        <div key={r.strategy} className="mb-2 rounded border border-slate-800 p-2">
+          <div className="flex justify-between">
+            <span className="font-medium">{r.strategy}</span>
+            <span className={r.passed ? "text-emerald-400" : r.overridden ? "text-amber-400" : "text-slate-400"}>
+              {r.passed ? "PASSED" : r.overridden ? "OVERRIDDEN" : "not passed"}
+            </span>
+          </div>
+          <div className="text-slate-400">
+            {String(r.metrics.trades)} trades · {String(r.metrics.weeks)} weeks · expectancy {String(r.metrics.expectancy_inr ?? "-")} vs baseline {String(r.metrics.baseline_expectancy_inr ?? "-")} · max DD {String(r.metrics.max_drawdown_inr)}
+          </div>
+          {(r.metrics.failures ?? []).map((f) => <div key={f}>- {f}</div>)}
+          {!r.passed && !r.overridden && (
+            <div className="mt-1 flex flex-wrap items-center gap-1">
+              <input className="inp w-72" placeholder={`OVERRIDE GATE ${r.strategy} YYYY-MM-DD`} value={phrase[r.strategy] ?? ""}
+                onChange={(e) => setPhrase({ ...phrase, [r.strategy]: e.target.value })} />
+              <button className="btn" onClick={() => act(post(`/api/gate/${r.strategy}/override`, { phrase: phrase[r.strategy] ?? "" }))}>
+                Override (logged as a rule violation)
+              </button>
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}

@@ -28,7 +28,13 @@ from pathlib import Path
 from typing import Any, Literal
 
 import app.strategies.plugins  # noqa: F401 - registers the implemented strategies
-from app.adapters.base import AuthExpiredError, InstrumentInfo, InstrumentMappingError, TickData
+from app.adapters.base import (
+    AuthExpiredError,
+    BaseExecutionBroker,
+    InstrumentInfo,
+    InstrumentMappingError,
+    TickData,
+)
 from app.adapters.fyers.symbols import SymbolMap
 from app.ai.advisor import Advisor
 from app.brokers.paper import Depth, PaperBroker, PaperConfig
@@ -98,6 +104,7 @@ class EngineService:
         now: Callable[[], dt.datetime],
         state_dir: Path,
         advisor: Advisor | None = None,
+        live: BaseExecutionBroker | None = None,
     ) -> None:
         self.cfg, self.db, self.smap, self.client, self.rec = cfg, db, smap, client, recorder
         self.now, self.state_dir, self.advisor = now, state_dir, advisor
@@ -105,7 +112,8 @@ class EngineService:
         self.token_expires: dt.datetime | None = None
         self.process_id = uuid.uuid4().hex
         self.alerts = AlertBus(db, cfg.instance.instance_id, now)
-        self.health = Health(data_login=True)
+        self.health = Health(data_login=True, exec_login=live is not None)
+        self.live = live
         self.queue: asyncio.Queue[TickData] = asyncio.Queue(maxsize=20_000)
         self.engine: TradingEngine | None = None
         self.stop_at = now()
@@ -171,6 +179,7 @@ class EngineService:
             subscribe=lambda k: self.rec.watch([k]),
             health=self.health,
             on_signal=self.advisor.submit if self.advisor else None,
+            live=self.live,
         )
 
         # SEMI: order tasks go out as alerts (Telegram via the watchdog, and the dashboard)
@@ -391,8 +400,14 @@ def main() -> int:  # pragma: no cover - needs a live Fyers login
 
     providers = {1: make_provider(cfg.ai.slot1, secrets), 2: make_provider(cfg.ai.slot2, secrets)}
     advisor = Advisor(cfg.ai, db, providers, now)
-    svc = EngineService(cfg, db, smap, client, rec, now, Path("data") / "paper", advisor)
+    live, problems = _live_broker(cfg, smap, db, token, now)
+    svc = EngineService(cfg, db, smap, client, rec, now, Path("data") / "paper", advisor, live=live)
     svc.token_expires = token.expires_at
+    for p in problems:  # LIVE stays off; said once at start, on the dashboard and Telegram
+        level: Literal["info", "warn", "critical"] = (
+            "warn" if cfg.instance.instance_role.value == "execution" else "info"
+        )
+        svc.alerts.emit(level, "LOGIN", f"LIVE unavailable: {p}")
     from app.services.recorder import db_bytes
 
     start_bytes = db_bytes(db_path)
@@ -406,12 +421,39 @@ def main() -> int:  # pragma: no cover - needs a live Fyers login
     finally:
         rec.end_of_day(start_bytes)
         stats = write_journal(db, today)
+        try:  # Phase 3 gate: re-evaluated after every trading day
+            from app.engine.gate import evaluate_all
+
+            evaluate_all(db, cfg, dt.datetime.now(dt.UTC))
+        except Exception:
+            log.exception("gate evaluation failed")
         try:
             asyncio.run(advisor.post_mortem(today, stats))
         except Exception:
             log.exception("AI journal entry failed (advisory only)")
         lock.release()
     return 0
+
+
+def _live_broker(
+    cfg: PlatformConfig, smap: SymbolMap, db: Any, token: Any, now: Callable[[], dt.datetime]
+) -> tuple[BaseExecutionBroker | None, list[str]]:  # pragma: no cover - needs logins
+    from app.adapters.fyers.session import open_vault
+    from app.config.secrets import Secrets
+    from app.data.store import load_bars
+    from app.research.dataset import SOURCES
+    from app.services.execution_setup import build_live_broker
+
+    def last_close(u: str) -> float | None:
+        today = to_ist(now()).date()
+        bars = load_bars(db, f"INDEX|{u}", "1m", SOURCES, today - dt.timedelta(days=7), today)
+        return bars[-1].close if bars else None
+
+    try:
+        vault = open_vault(Secrets())
+    except Exception as e:
+        return None, [f"vault unavailable: {type(e).__name__}"]
+    return build_live_broker(cfg, smap, vault, now, last_close, fyers_token=token)
 
 
 if __name__ == "__main__":

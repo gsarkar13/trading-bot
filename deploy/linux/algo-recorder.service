@@ -1,0 +1,17 @@
+# Recorder ONLY, for a research server that does not trade. Never enable it beside
+# algo-engine: the engine already records (D55), and two processes would hold two
+# websocket sessions.
+[Unit]
+Description=Algo market-data recorder (research host only)
+After=network-online.target
+Conflicts=algo-engine.service
+ConditionPathExists=/run/algo/vault.env
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@REPO@
+EnvironmentFile=/run/algo/vault.env
+ExecStart=@REPO@/.venv/bin/python -m app.services.recorder
+Restart=on-failure
+MemoryMax=400M

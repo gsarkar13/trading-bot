@@ -70,7 +70,26 @@ What exists now (details: docs/ARCHITECTURE.md, docs/DASHBOARD.md, DECISIONS D52
 - [ ] not verified here (needs the trader's PC and a market day): a full live paper
       session end to end with real Fyers ticks, the dashboard on the phone, Telegram.
 
-## Next: Phase 3 (execution broker, server, real-money gate), only after the trader says go
+## Phase 3: live execution, locked - built 2026-11-30, PR open for review
+
+Built and tested only with fixtures (no real order, no broker call from here):
+- Flattrade Pi v2 adapter from the official docs (read 2026-11-30): login, scrip master,
+  place/modify/cancel, books, positions, holdings, limits; order polling (D64);
+  order cap 40/min (D63). Fyers execution adapter from the v3 docs.
+- Live wiring: broker from config, Fyers↔Flattrade master cross-check (blocks LIVE on a
+  mismatch), session loss → LIVE lost alert, holdings at restart, standalone flatten and
+  watchdog flatten cover the real account, Flattrade login on the server (CLI/Telegram).
+- Strategy gate reports (`app/engine/gate.py`): shadow book, ≥40 trades / ≥4 weeks,
+  positive expectancy, beats the PDH/PDL baseline, drawdown, zero invariant breaks and
+  reconciliation mismatches; typed override = rule violation. CLI, dashboard, Telegram,
+  after every day.
+- Linux: `deploy/linux_setup.sh`, `deploy/update.sh`, systemd units + timer,
+  `algo-unlock` (D65, D66). `docs/RUNBOOK.md`.
+
+Real money: still OFF. No strategy has a gate report that passes (no paper trades yet).
+The first live session is the trader's, with 1 lot.
+
+## Next: only after the trader says go
 
 ## Things only the trader can do (brief section 23), current list
 - [x] Create the private GitHub repo and attach it to the session

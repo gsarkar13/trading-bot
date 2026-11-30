@@ -273,6 +273,7 @@ def main() -> int:  # pragma: no cover - needs Telegram
         is_trading_day=lambda d: is_trading_day(d, REPO_ROOT / "config" / "calendar")[0],
         login_link=_login_link_fn(sec),
         finish_login=_finish_login_fn(cfg, sec),
+        flatten_offline=_offline_everything(cfg),
     )
 
     async def both() -> None:
@@ -280,6 +281,24 @@ def main() -> int:  # pragma: no cover - needs Telegram
 
     asyncio.run(both())
     return 0
+
+
+def _offline_everything(cfg: PlatformConfig) -> Callable[..., Awaitable[list[FlattenReport]]]:
+    # pragma: no cover - needs broker logins
+    from app.tools.flatten import _live_for_flatten, flatten_everything
+
+    async def run(
+        paper_dir: Path,
+        db: Engine,
+        iid: str,
+        today: dt.date,
+        quote: QuoteFn,
+        now: Callable[[], dt.datetime],
+    ) -> list[FlattenReport]:
+        live = await asyncio.to_thread(_live_for_flatten, cfg)
+        return await flatten_everything(cfg, db, quote, now, today, live)
+
+    return run
 
 
 _LOGIN_STATE: dict[str, str] = {}
@@ -295,9 +314,14 @@ def _login_link_fn(sec: object) -> Callable[[], str | None]:  # pragma: no cover
         if not (sec.fyers_app_id and sec.fyers_redirect_uri):
             return None
         _LOGIN_STATE["state"] = auth.new_state()
-        return auth.login_url(
+        links = "Fyers (data): " + auth.login_url(
             sec.fyers_app_id.get_secret_value(), sec.fyers_redirect_uri, _LOGIN_STATE["state"]
         )
+        if sec.flattrade_api_key is not None:  # execution, only needed for LIVE
+            from app.adapters.flattrade.auth import login_url as ft_url
+
+            links += "\nFlattrade (execution): " + ft_url(sec.flattrade_api_key.get_secret_value())
+        return links
 
     return link
 
@@ -310,6 +334,18 @@ def _finish_login_fn(cfg: PlatformConfig, sec: object) -> Callable[[str], Awaita
     assert isinstance(sec, Secrets)
 
     async def done(pasted: str) -> str:
+        if "request_code=" in pasted:  # Flattrade (execution) login: must run on the server
+            from app.adapters.fyers.session import open_vault
+            from app.tools.login_flattrade import finish
+
+            try:
+                exp = await asyncio.to_thread(finish, pasted, sec, open_vault(sec))
+            except Exception as e:
+                return f"Flattrade login failed: {type(e).__name__}: {e}"
+            return (
+                f"Flattrade logged in until {to_ist(exp):%H:%M} IST. Restart the engine "
+                "to use it (LIVE still needs a passed gate and arming)."
+            )
         try:
             exp = await asyncio.to_thread(finish_login, cfg, sec, pasted, _LOGIN_STATE.get("state"))
         except Exception as e:

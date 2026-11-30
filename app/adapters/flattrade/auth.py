@@ -1,0 +1,122 @@
+"""Daily login (docs "Login Flow").
+
+1. Open https://auth.flattrade.in/?app_key=<API key>, log in (UCC, password, PAN/DOB).
+2. Flattrade redirects to the registered URL with `?request_code=...` (valid a few minutes).
+3. POST https://authapi.flattrade.in/trade/apitoken with api_key, request_code and
+   api_secret = SHA-256(api_key + request_code + api_secret).
+   **The token is returned only if the request comes from the API key's registered static
+   IP**, so this step runs on the execution server.
+4. Tokens are cleared between 05:00 and 06:00 IST; Flattrade advises a new login after 06:00.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+from dataclasses import dataclass
+from urllib.parse import parse_qs, urlparse
+
+import httpx2 as httpx
+
+from app.adapters.base import AdapterError, AuthExpiredError
+from app.core.timeutil import IST
+
+AUTH_URL = "https://auth.flattrade.in/?app_key={key}"
+TOKEN_URL = "https://authapi.flattrade.in/trade/apitoken"  # noqa: S105 - a URL
+VAULT_KEY = "flattrade_exec_token"
+
+
+class FlattradeLoginError(AdapterError):
+    pass
+
+
+def login_url(api_key: str) -> str:
+    return AUTH_URL.format(key=api_key)
+
+
+def security_hash(api_key: str, request_code: str, api_secret: str) -> str:
+    """Flattrade's token document: SHA-256 of the three values concatenated."""
+    return hashlib.sha256((api_key + request_code + api_secret).encode()).hexdigest()
+
+
+def parse_redirect(text: str) -> str:
+    """The request code from a pasted redirect address (or a bare code)."""
+    t = text.strip()
+    if "request_code=" not in t:
+        # a bare code: letters, digits, dots, dashes only (never an address)
+        if len(t) >= 16 and all(ch.isalnum() or ch in ".-_" for ch in t):
+            return t
+        raise FlattradeLoginError("no request_code in the pasted address")
+    code = parse_qs(urlparse(t).query).get("request_code", [""])[0]
+    if not code:
+        raise FlattradeLoginError("empty request_code")
+    return code
+
+
+def exchange(
+    api_key: str, request_code: str, api_secret: str, client: httpx.Client | None = None
+) -> tuple[str, str]:
+    """Returns (token, client id). Never logs the request or response bodies."""
+    body = {
+        "api_key": api_key,
+        "request_code": request_code,
+        "api_secret": security_hash(api_key, request_code, api_secret),
+    }
+    c = client or httpx.Client(timeout=15)
+    try:
+        r = c.post(
+            TOKEN_URL, content=json.dumps(body), headers={"Content-Type": "application/json"}
+        )
+    except httpx.HTTPError as e:
+        raise FlattradeLoginError(f"token request failed: {type(e).__name__}") from None
+    try:
+        d = r.json()
+    except ValueError:
+        raise FlattradeLoginError(f"token request: HTTP {r.status_code}") from None
+    if d.get("status") != "Ok" or not d.get("token"):
+        # e.g. not from the registered static IP, expired request code
+        raise FlattradeLoginError(f"login refused: {str(d.get('emsg') or 'no token')[:120]}")
+    return str(d["token"]), str(d.get("client") or "")
+
+
+def token_expiry(obtained_at: dt.datetime) -> dt.datetime:
+    """Next 05:00 IST after the login (Flattrade clears tokens 05:00-06:00)."""
+    local = obtained_at.astimezone(IST)
+    nxt = dt.datetime.combine(local.date(), dt.time(5, 0), IST)
+    if local >= nxt:
+        nxt += dt.timedelta(days=1)
+    return nxt.astimezone(dt.UTC)
+
+
+@dataclass(frozen=True)
+class FlattradeToken:
+    token: str
+    client_id: str
+    obtained_at: dt.datetime
+    expires_at: dt.datetime
+
+    def to_json(self) -> str:
+        return json.dumps(
+            {
+                "token": self.token,
+                "client_id": self.client_id,
+                "obtained_at": self.obtained_at.isoformat(),
+                "expires_at": self.expires_at.isoformat(),
+            }
+        )
+
+    @classmethod
+    def from_json(cls, s: str) -> FlattradeToken:
+        d = json.loads(s)
+        return cls(
+            d["token"],
+            d["client_id"],
+            dt.datetime.fromisoformat(d["obtained_at"]),
+            dt.datetime.fromisoformat(d["expires_at"]),
+        )
+
+    def require_valid(self, now: dt.datetime) -> FlattradeToken:
+        if now >= self.expires_at:
+            raise AuthExpiredError("Flattrade token expired: log in again (after 06:00 IST)")
+        return self

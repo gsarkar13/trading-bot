@@ -121,6 +121,8 @@ class FreshnessGuards(_Strict):
 
 class RateLimits(_Strict):
     order_ops_per_second: Annotated[float, Field(gt=0, lt=10)] = 4
+    # Flattrade Pi v2 docs ("Order API Rate Limit", read 2026-11-30): 10/s and 40/min
+    order_ops_per_minute: Annotated[int, Field(gt=0, le=40)] = 40
     data_requests_per_second: Annotated[float, Field(gt=0)] = 3
     data_requests_per_minute: PosInt = 45
 
