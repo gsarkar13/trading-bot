@@ -30,7 +30,7 @@ class Sender(Protocol):
 HELP = (
     "/status  /positions  /orders  /strategies\n"
     "/pause  /resume  /mode paper|semi|live\n"
-    "/arm  /disarm  /login  /flatten\n"
+    "/arm  /disarm  /login  /flatten  /gate\n"
     "SEMI: /placed T0001 120.5  /stopplaced T0001  /exited T0001 131  /skip T0001\n"
     "Paste the Fyers redirect address here to finish a login."
 )
@@ -153,6 +153,15 @@ class Bot:
             await self.say("Disarmed.")
         elif cmd == "/strategies":
             await self.send_strategies()
+        elif cmd == "/gate":
+            rows = await self.link.get("/api/gate")
+            lines = [
+                f"{r['strategy']}: {'PASSED' if r['passed'] else 'not passed'}"
+                + (" (overridden)" if r["overridden"] else "")
+                + "".join(f"\n  - {f}" for f in r["metrics"].get("failures", [])[:4])
+                for r in rows
+            ]
+            await self.say("\n".join(lines) or "No gate report yet (made after the close).")
         elif cmd == "/flatten":
             self._flatten_asked = self.now()
             await self.say("EMERGENCY FLATTEN: reply FLATTEN within 60 s to close everything.")

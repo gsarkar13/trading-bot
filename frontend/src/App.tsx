@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ApiError, get, post } from "./api";
 import { Chart } from "./Chart";
 import { Checklists, Positions, SemiTasks } from "./Panels";
-import { Books, Events, Journal, Ledger, Settings, Strategies } from "./Tables";
+import { Books, Events, Gate, Journal, Ledger, Settings, Strategies } from "./Tables";
 import { TopBar } from "./TopBar";
 import type { SignalOut, Status } from "./types";
 
@@ -84,7 +84,7 @@ export default function App() {
           </div>
         </div>
       )}
-      {tab === "Strategies" && <><Strategies onError={setErr} /><Books /></>}
+      {tab === "Strategies" && <><Strategies onError={setErr} /><Gate onError={setErr} /><Books /></>}
       {tab === "Ledger" && <Ledger />}
       {tab === "Events" && <Events />}
       {tab === "Review" && <><Journal /><Books /></>}

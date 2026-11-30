@@ -40,8 +40,18 @@ from app.core.timeutil import IST, to_ist
 from app.core.types import Mode
 from app.data.resample import resample
 from app.data.store import load_bars
-from app.db.models import AIVerdict, EventLog, JournalEOD, RiskState, SignalRow, Trade
+from app.db.models import (
+    AIVerdict,
+    EventLog,
+    JournalEOD,
+    RiskState,
+    SignalRow,
+    StrategyGateReport,
+    Trade,
+)
 from app.engine.engine import TradingEngine
+from app.engine.gate import evaluate_all, override_phrase
+from app.engine.gate import override as gate_override_fn
 from app.engine.journal import book_stats
 from app.engine.risk import Breakers
 from app.engine.strategy_table import ChangeRefused, StrategyTable
@@ -428,6 +438,36 @@ def create_app(ctx: ApiContext) -> FastAPI:
     @app.post("/api/strategies/{sid}/move")
     async def move(sid: str, body: Move, by: str = Depends(who)) -> list[dict[str, Any]]:
         return change(lambda: table.move(sid, body.up, eng.now(), by))
+
+    # ------------------------------------------------------------ gate (Phase 3)
+    @app.get("/api/gate")
+    async def gate_reports(_: str = Depends(who)) -> list[dict[str, Any]]:
+        with Session(db) as s:
+            out: dict[str, dict[str, Any]] = {}
+            for g in s.scalars(select(StrategyGateReport).order_by(StrategyGateReport.id.desc())):
+                if g.strategy_id not in out:
+                    out[g.strategy_id] = {
+                        "strategy": g.strategy_id,
+                        "passed": g.passed,
+                        "overridden": g.overridden,
+                        "evaluated_at": _ist(g.evaluated_at),
+                        "metrics": g.metrics,
+                    }
+        return list(out.values())
+
+    @app.post("/api/gate/evaluate")
+    async def gate_evaluate(by: str = Depends(who)) -> list[dict[str, Any]]:
+        rs = evaluate_all(db, cfg, eng.now())
+        return [{"strategy": r.strategy_id, "passed": r.passed, "failures": r.failures} for r in rs]
+
+    @app.post("/api/gate/{sid}/override")
+    async def gate_override(
+        sid: str, body: Phrase, request: Request, by: str = Depends(who)
+    ) -> dict[str, Any]:
+        fresh(request)
+        if not gate_override_fn(db, sid, body.phrase, by, eng.now(), cfg.instance.instance_id):
+            raise HTTPException(400, f"type exactly: {override_phrase(sid, eng.now())}")
+        return {"overridden": True}
 
     # ------------------------------------------------------------ data views
     @app.get("/api/events")

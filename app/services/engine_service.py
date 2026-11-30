@@ -421,6 +421,12 @@ def main() -> int:  # pragma: no cover - needs a live Fyers login
     finally:
         rec.end_of_day(start_bytes)
         stats = write_journal(db, today)
+        try:  # Phase 3 gate: re-evaluated after every trading day
+            from app.engine.gate import evaluate_all
+
+            evaluate_all(db, cfg, dt.datetime.now(dt.UTC))
+        except Exception:
+            log.exception("gate evaluation failed")
         try:
             asyncio.run(advisor.post_mortem(today, stats))
         except Exception:
