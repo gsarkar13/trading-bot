@@ -34,20 +34,32 @@ The first live session is yours to run, with 1 lot.
    The engine refuses to listen there until a dashboard password is set.
 
 ### 1.4 Code and setup, once
-The code lives in the service user's home, owned by it, so updates can pull with its key.
-1. `sudo useradd --system --create-home --shell /usr/sbin/nologin algo`
-2. `sudo -u algo -H ssh-keygen -t ed25519 -N "" -f /home/algo/.ssh/id_ed25519` and
-   `sudo cat /home/algo/.ssh/id_ed25519.pub`. GitHub → repo → Settings → **Deploy keys**
-   → add it, *read-only*.
-3. `sudo -u algo -H git clone git@github.com:gsarkar13/trading-bot.git /home/algo/trading-bot`
-4. `cd /home/algo/trading-bot && sudo bash deploy/linux_setup.sh` (timezone Asia/Kolkata,
-   NTP, 1 GB swap, Python 3.12, database, systemd units; starts the 08:50 timer).
-5. Copy your `.env` to `/home/algo/trading-bot/` (`sudo chown algo:algo .env && sudo chmod
-   600 .env`). Never commit it.
-6. `config/host.yaml`: `instance: {instance_id: SRV1, instance_role: execution,
-   host_label: lightsail, registered_static_ip: "<your static IP>"}`.
-7. `sudo -u algo .venv/bin/python -m app.tools.set_password` (dashboard password).
-8. `sudo algo-unlock` (see 1.5), then the first logins (section 3).
+In the server's terminal (Lightsail → Instances → the terminal icon), as the `ubuntu` user.
+The repository is public, so no GitHub key is needed. The code lives in the service
+user's home (`/home/algo`, private to it), so every step below runs through `sudo`.
+
+1. **Code and system setup** (one paste; about 5 minutes; India time + NTP, 1 GB swap,
+   Python 3.12, database, systemd units, the 08:50 timer, the `algo-unlock` and
+   `algo-tool` commands):
+
+       sudo useradd --system --create-home --shell /usr/sbin/nologin algo 2>/dev/null; sudo -u algo -H git clone -b main https://github.com/gsarkar13/trading-bot.git /home/algo/trading-bot && sudo bash /home/algo/trading-bot/deploy/linux_setup.sh
+
+2. **Your settings** (guided; you type each value, typing of secrets is hidden):
+
+       sudo bash /home/algo/trading-bot/deploy/linux_configure.sh
+
+   It asks, in order: Fyers App ID, App Secret and Redirect URL (as in your Fyers app),
+   the Telegram bot token (from @BotFather; Enter skips), the static IP; then a dashboard
+   password; logs the server in to Tailscale (open the link it shows); the vault
+   passphrase (`algo-unlock`); and your Telegram chat id (send `/start` to your bot).
+   Safe to run again: Enter keeps each current value.
+
+The server starts as a `research` instance: paper trading only. Real money also needs the
+static IP registered with both brokers (section 2) and `instance_role: execution` in
+`config/host.yaml`.
+
+Other tools run the same way: `sudo algo-tool <tool> [args]`, e.g. `sudo algo-tool login`
+(Fyers login by hand), `sudo algo-tool configure_host --check`.
 
 ### 1.5 The vault passphrase after a reboot
 Your broker tokens are stored encrypted. The passphrase is **never stored on disk**.
@@ -94,7 +106,7 @@ often you can change it, so register the server's IP once and keep it.
 | Time (IST) | What happens | You |
 |---|---|---|
 | 08:45 | Telegram: login reminder with links | tap the Fyers link, log in, paste the address you land on to the bot |
-| | Flattrade (only for LIVE) | tap `/login`… or on the server: `sudo -u algo .venv/bin/python -m app.tools.login_flattrade` (Flattrade issues the token only to the server's IP) |
+| | Flattrade (only for LIVE) | tap `/login`… or on the server: `sudo algo-tool login_flattrade` (Flattrade issues the token only to the server's IP) |
 | 08:50 | engine starts (timer) | nothing |
 | after logins | arming summary (only if a gate passed) | to use real money today: `/arm`, send back the 4-digit code |
 | 09:15–15:10 | paper / real trading by the rules | watch, or not |
@@ -114,7 +126,7 @@ Normal alerts: login reminder, "resumed …" after a restart, each paper entry/e
   broker-side stops; restart reconciles them)
 - Start now: `sudo systemctl start algo-engine`
 - **Update** (after a PR is merged), after 15:45 with the engine stopped:
-  `sudo bash deploy/update.sh` — pulls, installs, **runs the tests, and only if they pass**
+  `sudo bash /home/algo/trading-bot/deploy/update.sh` — pulls, installs, **runs the tests, and only if they pass**
   migrates the database and refreshes the services. If a test fails it puts the previous
   code back. It refuses to run 08:30–15:45 on weekdays or while the engine is running.
 
@@ -127,7 +139,7 @@ In order of preference:
 2. **Telegram:** `/flatten`, then reply `FLATTEN` within 60 s. Works even if the engine
    hangs: the watchdog stops it and closes the books itself.
 3. **Server CLI:** `sudo systemctl stop algo-engine` then
-   `sudo -u algo .venv/bin/python -m app.tools.flatten --confirm FLATTEN`
+   `sudo algo-tool flatten --confirm FLATTEN`
 4. **Broker app** (Flattrade / Fyers): exit by hand. Always possible, always last.
 
 **After a crash:** just start the engine again. On start it compares the broker's
@@ -161,7 +173,7 @@ down (critical alert asks you to check the broker's trade book).
   after an integrity check.
 - Off-server copy (weekly is enough): `scp <server>:trading-bot/data/backups/* .`
 - Restore: `sudo systemctl stop algo-engine algo-watchdog`, copy the backup over
-  `data/platform.db`, `sudo -u algo .venv/bin/python -m app.tools.init_db`, start again.
+  `/home/algo/trading-bot/data/platform.db`, `sudo algo-tool init_db`, start again.
 
 ---
 

@@ -6,8 +6,16 @@
 # swap out under memory pressure. Until this runs, nothing can log in or trade.
 set -euo pipefail
 USER_NAME=algo
+VAULT=@REPO@/data/vault.json
 read -r -s -p "Vault passphrase: " P; echo
-[ ${#P} -ge 8 ] || { echo "too short"; exit 1; }
+[ ${#P} -ge 8 ] || { echo "too short (at least 8 characters)"; exit 1; }
+if [ ! -e "$VAULT" ]; then
+  # first time: no vault yet, so a typo would silently become the passphrase
+  read -r -s -p "First time: type it again: " P2; echo
+  [ "$P" = "$P2" ] || { echo "The two entries differ. Nothing saved."; exit 1; }
+  unset P2
+  echo "Remember it: you type it after every server restart. It is not stored on disk."
+fi
 install -d -m 0700 -o "$USER_NAME" -g "$USER_NAME" /run/algo
 if ! mountpoint -q /run/algo; then
   mount -t tmpfs -o size=1m,mode=0700,noswap tmpfs /run/algo 2>/dev/null \
