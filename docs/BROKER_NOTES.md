@@ -80,8 +80,10 @@ Source: https://fyers.in/api-docs/v3/getting-started/plans-and-limits/ ✅ (whic
 - **`orderTag`: 1–30 letters or digits, no spaces/special characters, not the client ID, not "Untagged".** Our tags are 14–16 alphanumerics (`app/core/tags.py`).
 - Response `id` = order number. **Code 201 = request made but not acknowledged → check the order book before retrying** (invariant 5).
 - Place + modify + cancel together share the 10/s limit.
-- Modify = PATCH, cancel = DELETE (…/order-management/sync/); body fields ⚠️ not read yet.
-- Order book: get all / by id / **by order tag** (GET). Status codes (…/appendix/order-status/): 1 cancelled, 2 traded, 4 transit, 5 rejected, 6 pending.
+- Modify = PATCH /orders/sync `{id, type (always required; may change → modify-to-exit works), limitPrice, stopPrice, qty}`; cancel = DELETE `{id}` ✅ (read 2026-11-30). Both can answer 201 = not acknowledged.
+- Order book: GET /orders, optionally `order_tag=1:<tag>` ✅. **Tags come back prefixed `1:`** (ours) or `2:` (Fyers-generated; `2:Untagged`). Fields: `id, symbol, qty, filledQty, remainingQuantity, limitPrice, stopPrice, tradedPrice (avg), type, side, status, message, orderTag, productType`. Status: 1 cancelled, 2 traded, 4 transit, 5 rejected, 6 pending, **7 expired** (3 unused). The book does not say whether a stop-limit has triggered.
+- Positions `netPositions[]`: `symbol, netQty, netAvg, productType, realized_profit`. Holdings `holdings[]`: `symbol, quantity, remainingQuantity, costPrice, isin`. Funds `fund_limit[]` rows by `title` ("Available Balance", "Utilized Amount").
+- Adapter: `app/adapters/fyers/execution.py` (tests with an SDK stand-in only).
 - Positions: GET; exit-position endpoints exist (DELETE). **We never use "exit position" endpoints**; every exit is our own tagged LMT order.
 - Error codes: -50 invalid params, -51 invalid order id, -99 order rejected, -300 invalid symbol, -429 rate limit.
 
