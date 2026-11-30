@@ -35,7 +35,9 @@ for f in "$REPO"/deploy/linux/*.service "$REPO"/deploy/linux/*.timer; do
 done
 install -m 0755 "$REPO/deploy/linux/algo-unlock.sh" /usr/local/bin/algo-unlock
 systemctl daemon-reload
-systemctl enable algo-engine.timer algo-watchdog.service >/dev/null
+systemctl enable --now algo-engine.timer >/dev/null
+# the watchdog waits for `algo-unlock` (its unit needs /run/algo/vault.env)
+systemctl enable algo-watchdog.service >/dev/null
 
 echo
 echo "Done. Next (docs/RUNBOOK.md):"

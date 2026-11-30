@@ -104,6 +104,7 @@ async def flatten_broker(
         longs = [p for p in await broker.positions() if p.key is not None and p.net_qty > 0]
         if not longs:
             break
+        book = await broker.order_book()
         for p in longs:
             assert p.key is not None
             info = infos.get(p.key)
@@ -114,18 +115,23 @@ async def flatten_broker(
             if info is None or ref is None:
                 # can't price an exit: keep its stop at the broker, report it below
                 continue
-            # only now cancel what rests on this instrument (its stop, last round's exit)
-            for o in await broker.order_book():
-                if o.status in WORKING and o.key == p.key and o.side is Side.SELL:
+            resting = [
+                o for o in book if o.status in WORKING and o.key == p.key and o.side is Side.SELL
+            ]
+            if resting:
+                # cancel this round, sell NEXT round from a fresh position read: a stop
+                # that fills meanwhile must not be followed by a second sell (net short)
+                for o in resting:
                     r = await broker.cancel_order(o.broker_order_id)
                     rep.cancelled += r.outcome == "ACCEPTED"
+                continue
             px = _round_down(ref - 2 * info.tick_size, info.tick_size)
             res = await broker.place_order(
                 OrderRequest(
                     client_tag=tags(),
                     key=p.key,
                     side=Side.SELL,
-                    qty=p.net_qty,
+                    qty=p.net_qty,  # exactly what the broker shows as held right now
                     order_type=OrderType.LMT,
                     limit_price=px,
                     product=p.product,
@@ -201,7 +207,7 @@ async def flatten_everything(
         for p in await live.positions():
             if p.key is not None:
                 with contextlib.suppress(Exception):
-                    infos[p.key] = live.symbols.info(p.key)  # type: ignore[attr-defined]
+                    infos[p.key] = live.instrument_info(p.key)
         reps.append(
             await flatten_broker(
                 live,

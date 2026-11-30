@@ -109,6 +109,7 @@ class OrderRouter:
         self._events: deque[BrokerEvent] = deque()
         self._deferred: dict[str, list[Command]] = {}
         self._settled: dict[str, dt.datetime] = {}
+        self._lookups: dict[str, dt.datetime] = {}  # tag -> first lookup (still unsettled)
         self._replay: list[str] = []
         broker.set_event_sink(self._events.append)
 
@@ -218,7 +219,17 @@ class OrderRouter:
                 self.store.save_status(c.tag, OrderStatus.SENT, 0, "accepted by broker")
             return
         if isinstance(c, Lookup):
-            found = await self.broker.find_by_tag(c.tag)
+            now = self.now()
+            first = self._lookups.setdefault(c.tag, now)
+            try:
+                found = await self.broker.find_by_tag(c.tag)
+            except Exception as e:  # unknown, not absent: keep looking (tick retries)
+                log.warning("lookup %s failed: %s", c.tag, type(e).__name__)
+                return
+            settle = self.broker.lookup_settle_s
+            if found is None and (now - first).total_seconds() < settle:
+                return  # a real broker's book can lag: never call it absent too early
+            self._lookups.pop(c.tag, None)
             if found is not None:
                 self._known(c.tag, found.broker_order_id)
             cmds = m.on_lookup(
@@ -248,17 +259,25 @@ class OrderRouter:
             )
             return
         await self.limiter.acquire()
-        if isinstance(c, Modify):
-            res = await self.broker.modify_order(
-                oid,
-                limit_price=c.limit,
-                trigger_price=c.trigger,
-                qty=c.qty,
-                order_type=c.order_type,
-            )
-        else:
-            assert isinstance(c, Cancel)
-            res = await self.broker.cancel_order(oid)
+        try:
+            if isinstance(c, Modify):
+                res = await self.broker.modify_order(
+                    oid,
+                    limit_price=c.limit,
+                    trigger_price=c.trigger,
+                    qty=c.qty,
+                    order_type=c.order_type,
+                )
+            else:
+                assert isinstance(c, Cancel)
+                res = await self.broker.cancel_order(oid)
+        except Exception as e:
+            # timeout / broker error: the rest of the batch still runs. A failed modify
+            # is re-planned via cancel; an unconfirmed cancel is retried by the machine.
+            log.warning("%s %s failed: %s", type(c).__name__, c.tag, type(e).__name__)
+            if isinstance(c, Modify):
+                await self._feed(t, m.on_modify_rejected(self.now(), c.tag, type(e).__name__))
+            return
         if res.outcome != "ACCEPTED":
             log.info("%s %s not accepted: %s", type(c).__name__, c.tag, res.message)
             if isinstance(c, Modify):
@@ -335,6 +354,12 @@ class OrderRouter:
     async def tick(self) -> None:
         """Timers for every position (re-pricing, protection deadline, gap chase)."""
         now = self.now()
+        for tag in list(self._lookups):  # lookups not settled yet: ask again
+            puid = self.owner.get(tag)
+            if puid is None or puid not in self.positions:
+                self._lookups.pop(tag, None)
+                continue
+            await self._one(self.positions[puid], Lookup(tag))
         for t in list(self.positions.values()):
             await self._feed(t, t.machine.on_timer(now))
             # an order still "sent" long after sending, with no broker id: look it up

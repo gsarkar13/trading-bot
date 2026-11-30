@@ -29,7 +29,15 @@ class OrderPoller:
         self, broker: BaseExecutionBroker, instance_id: str, now: Callable[[], dt.datetime]
     ) -> None:
         self.broker, self.instance_id, self.now = broker, instance_id, now
-        self._seen: dict[str, tuple[BrokerOrderStatus, int, bool]] = {}  # tag -> state, ack
+        # keyed by BROKER ORDER ID: two orders can carry the same tag (a re-send)
+        self._seen: dict[str, tuple[BrokerOrderStatus, int, bool]] = {}
+
+    def seed(self, book: list[BrokerOrder] | tuple[BrokerOrder, ...]) -> None:
+        """At start: what the book already shows is history, not news (no replayed
+        fills, no false 'untracked fill' alerts after a restart)."""
+        for o in book:
+            if self._ours(o):
+                self._seen[o.broker_order_id] = (o.status, o.filled_qty, True)
 
     def _ours(self, o: BrokerOrder) -> bool:
         p = parse_tag(o.client_tag) if o.client_tag else None
@@ -44,8 +52,10 @@ class OrderPoller:
                 continue
             tag = o.client_tag
             prev_status, prev_filled, acked = self._seen.get(
-                tag, (BrokerOrderStatus.UNKNOWN, 0, False)
+                o.broker_order_id, (BrokerOrderStatus.UNKNOWN, 0, False)
             )
+            # a fill whose average the broker didn't report: use the order's limit
+            avg = o.avg_fill_price or (o.limit_price if o.filled_qty else None)
             evs: list[BrokerEvent] = []
             if not acked and o.status in _ACKED:
                 evs.append(
@@ -62,7 +72,7 @@ class OrderPoller:
                         broker_order_id=o.broker_order_id,
                         at=now,
                         cum_filled=o.filled_qty,
-                        avg_price=o.avg_fill_price,
+                        avg_price=avg,
                     )
                 )
             if (
@@ -76,7 +86,7 @@ class OrderPoller:
                         broker_order_id=o.broker_order_id,
                         at=now,
                         cum_filled=o.filled_qty,
-                        avg_price=o.avg_fill_price,
+                        avg_price=avg,
                     )
                 )
             if (
@@ -92,7 +102,7 @@ class OrderPoller:
                         reason=o.reject_reason or "rejected",
                     )
                 )
-            self._seen[tag] = (o.status, max(prev_filled, o.filled_qty), acked)
+            self._seen[o.broker_order_id] = (o.status, max(prev_filled, o.filled_qty), acked)
             for ev in evs:
                 self.broker._emit(ev)
             n += len(evs)

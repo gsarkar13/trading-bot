@@ -106,12 +106,11 @@ def evaluate(db: Engine, cfg: PlatformConfig, sid: str, now: dt.datetime) -> Gat
         r.failures.append(f"{weeks:.1f} weeks < {g.min_weeks}")
     if g.require_positive_expectancy and (exp is None or exp <= 0):
         r.failures.append("expectancy after charges is not positive")
-    if (
-        g.require_beats_baseline
-        and sid != BASELINE
-        and (exp is None or (base_exp is not None and exp <= base_exp))
-    ):
-        r.failures.append("does not beat the PDH/PDL baseline over the same period")
+    if g.require_beats_baseline and sid != BASELINE:
+        if base_exp is None:
+            r.failures.append("no PDH/PDL baseline trades over the same period to compare")
+        elif exp is None or exp <= base_exp:
+            r.failures.append("does not beat the PDH/PDL baseline over the same period")
     if dd > limit:
         r.failures.append(f"max drawdown {dd} > {limit}")
     if inv > g.max_invariant_violations:

@@ -112,6 +112,7 @@ class _Meta:
 class FlattradeBroker(BaseExecutionBroker):
     name = "flattrade"
     supports_modify_to_exit = True  # docs 1.2: prctyp (LMT / SL-LMT) can be modified
+    lookup_settle_s = 15.0  # an order may take a moment to appear in the book
 
     def __init__(
         self,
@@ -167,7 +168,11 @@ class FlattradeBroker(BaseExecutionBroker):
                 raise AuthExpiredError("Flattrade session expired: log in again")
             if "no data" in emsg.lower():
                 return []
-            return d
+            if read:
+                # never read an error as "empty": that would re-send orders, lose
+                # positions at restart and make the flatten think we are flat
+                raise FlattradeError(f"flattrade {endpoint}: {emsg[:120]}")
+            return d  # order endpoints: Not_Ok is the broker refusing the order
         return d
 
     # ------------------------------------------------------------ orders
@@ -323,7 +328,9 @@ class FlattradeBroker(BaseExecutionBroker):
                 BrokerPosition(
                     key=self.symbols.key_for(tsym),
                     broker_symbol=tsym,
-                    product=PRD_BACK.get(str(p.get("prd")), Product.NRML),
+                    # the docs' sample has no `prd`; we only ever trade MIS, and selling a
+                    # MIS long as NRML would open a separate short leg
+                    product=PRD_BACK.get(str(p.get("prd")), Product.MIS),
                     net_qty=q,
                     avg_price=_d(p.get("netavgprc")),
                     realized_pnl=_d(p.get("rpnl")),
@@ -358,6 +365,9 @@ class FlattradeBroker(BaseExecutionBroker):
 
     async def instrument_master(self, trading_date: dt.date) -> Sequence[InstrumentInfo]:
         return self.symbols.infos()
+
+    def instrument_info(self, key: InstrumentKey) -> InstrumentInfo:
+        return self.symbols.info(key)
 
     async def close(self) -> None:
         await self._client.aclose()

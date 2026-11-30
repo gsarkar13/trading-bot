@@ -20,6 +20,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from app.adapters.base import (
+    AdapterError,
     AuthExpiredError,
     BaseExecutionBroker,
     BrokerHolding,
@@ -36,11 +37,14 @@ from app.adapters.base import (
 from app.adapters.fyers.client import AUTH_CODES
 from app.adapters.fyers.symbols import SymbolMap
 from app.core.ratelimit import RateLimiter
-from app.core.types import OrderType, Product, Side
+from app.core.types import InstrumentKey, OrderType, Product, Side
 
 PRODUCT = {Product.MIS: "INTRADAY", Product.CNC: "CNC", Product.NRML: "MARGIN"}
 PRODUCT_BACK = {"INTRADAY": Product.MIS, "CNC": Product.CNC, "MARGIN": Product.NRML}
 TYPE = {OrderType.LMT: 1, OrderType.SL_LMT: 4}
+# documented validation errors: the order certainly was not placed (BROKER_NOTES.md).
+# -99 is NOT here: the SDK also uses it for connection failures.
+DEFINITE_REJECTS = {-50, -51, -300, -429, 429}
 
 
 def _d(v: Any) -> Decimal | None:
@@ -91,6 +95,7 @@ class _Meta:
 class FyersExecutionBroker(BaseExecutionBroker):
     name = "fyers"
     supports_modify_to_exit = True
+    lookup_settle_s = 15.0
 
     def __init__(
         self,
@@ -129,6 +134,8 @@ class FyersExecutionBroker(BaseExecutionBroker):
         if d.get("s") == "error" and d.get("code") in AUTH_CODES:
             self.session_ok = False  # token expired / invalid
             raise AuthExpiredError("Fyers session expired: log in again")
+        if read and d.get("s") != "ok":  # an error is never an empty book
+            raise AdapterError(f"fyers read failed: {d.get('code')} {str(d.get('message'))[:120]}")
         return d
 
     # ------------------------------------------------------------ orders
@@ -154,6 +161,10 @@ class FyersExecutionBroker(BaseExecutionBroker):
         code = int(d.get("code") or 0)
         if code == 201:  # made, not acknowledged: look it up before anything else
             return PlaceResult(outcome="UNCERTAIN", message="201: not acknowledged")
+        if d.get("s") != "ok" and code not in DEFINITE_REJECTS:
+            # the SDK turns network failures (even after the request left) into an
+            # error dict: we can't know if the order exists, so look it up
+            return PlaceResult(outcome="UNCERTAIN", message=f"{code}: {d.get('message')}"[:200])
         if d.get("s") == "ok" and d.get("id"):
             oid = str(d["id"])
             self._meta[oid] = _Meta(
@@ -279,7 +290,7 @@ class FyersExecutionBroker(BaseExecutionBroker):
                 BrokerPosition(
                     key=key,
                     broker_symbol=sym,
-                    product=PRODUCT_BACK.get(str(p.get("productType")), Product.NRML),
+                    product=PRODUCT_BACK.get(str(p.get("productType")), Product.MIS),
                     net_qty=q,
                     avg_price=_d(p.get("netAvg")),
                     realized_pnl=_d(p.get("realized_profit")),
@@ -313,3 +324,6 @@ class FyersExecutionBroker(BaseExecutionBroker):
 
     async def instrument_master(self, trading_date: dt.date) -> Sequence[InstrumentInfo]:
         raise NotImplementedError("the data side's SymbolMap is the Fyers master")
+
+    def instrument_info(self, key: InstrumentKey) -> InstrumentInfo:
+        return self.smap.info(key)
