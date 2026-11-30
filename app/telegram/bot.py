@@ -103,7 +103,7 @@ class Bot:
             await self.say("I only understand text commands.\n" + HELP)
             return
         low = text.lower()
-        if "auth_code=" in text or "code=200" in text:
+        if "auth_code=" in text or "code=200" in text or "request_code=" in text:
             if self.finish_login is None:
                 await self.say("Logins are not handled here; use `python -m app.tools.login`.")
             else:

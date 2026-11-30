@@ -16,12 +16,14 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import datetime as dt
 import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
@@ -181,6 +183,39 @@ async def flatten_paper_books(
     return out
 
 
+async def flatten_everything(
+    cfg: Any,
+    db: Engine,
+    quote: QuoteFn,
+    now: Callable[[], dt.datetime],
+    today: dt.date,
+    live: BaseExecutionBroker | None,
+    pause_s: float = 1.0,
+) -> list[FlattenReport]:
+    """Paper books on disk, then the real account (if this is an execution instance)."""
+    reps = await flatten_paper_books(
+        Path("data") / "paper", db, cfg.instance.instance_id, today, quote, now, pause_s=pause_s
+    )
+    if live is not None:
+        infos: dict[InstrumentKey, InstrumentInfo] = {}
+        for p in await live.positions():
+            if p.key is not None:
+                with contextlib.suppress(Exception):
+                    infos[p.key] = live.symbols.info(p.key)  # type: ignore[attr-defined]
+        reps.append(
+            await flatten_broker(
+                live,
+                f"REAL ({live.name})",
+                cfg.instance.instance_id,
+                today,
+                quote,
+                infos,
+                pause_s=pause_s,
+            )
+        )
+    return reps
+
+
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover - needs a login
     from app.config.loader import load_config
     from app.core.timeutil import IST
@@ -206,19 +241,46 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - needs a lo
     db = make_engine(cfg.database.url, cfg.database.sqlite_busy_timeout_ms)
     quote = _fyers_quote_fn(cfg)
     reps = asyncio.run(
-        flatten_paper_books(
-            Path("data") / "paper",
+        flatten_everything(
+            cfg,
             db,
-            cfg.instance.instance_id,
-            dt.datetime.now(IST).date(),
             quote,
             lambda: dt.datetime.now(dt.UTC),
+            dt.datetime.now(IST).date(),
+            _live_for_flatten(cfg),
         )
     )
     for r in reps:
         print("\n".join(r.lines()))
     lock.release()
     return 1 if any(r.still_open for r in reps) else 0
+
+
+def _live_for_flatten(cfg: Any) -> BaseExecutionBroker | None:  # pragma: no cover - live
+    from app.adapters.fyers.session import load_token, open_vault
+    from app.adapters.fyers.symbols import SymbolMap, download_master, parse_master
+    from app.config.secrets import Secrets
+    from app.services.execution_setup import build_live_broker
+
+    sec = Secrets()
+    vault = open_vault(sec)
+    smap = SymbolMap(parse_master(download_master("NSE_FO")))
+    try:
+        ftok = load_token(vault)
+    except Exception:
+        ftok = None
+    live, problems = build_live_broker(
+        cfg,
+        smap,
+        vault,
+        lambda: dt.datetime.now(dt.UTC),
+        lambda u: None,
+        fyers_token=ftok,
+        check=False,
+    )
+    for p in problems:
+        print(f"Real account not flattened by this tool: {p}")
+    return live
 
 
 def _fyers_quote_fn(cfg: object) -> QuoteFn:  # pragma: no cover - live data

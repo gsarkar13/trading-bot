@@ -42,9 +42,10 @@ from pydantic import BaseModel
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from app.adapters.base import BaseExecutionBroker, InstrumentInfo, TickData
+from app.adapters.base import AuthExpiredError, BaseExecutionBroker, InstrumentInfo, TickData
 from app.adapters.fyers.symbols import SymbolMap
 from app.brokers.paper import Depth, PaperBroker
+from app.brokers.poller import OrderPoller
 from app.brokers.semi import SemiBroker, semi_mechanics
 from app.config.schema import PlatformConfig, StrategyEntry
 from app.core.ratelimit import RateLimiter
@@ -259,6 +260,7 @@ class TradingEngine:
         self.paper_limiter = RateLimiter(cfg.rate_limits.order_ops_per_second, 200)
         self.ceiling: Mode = cfg.modes.global_ceiling  # lowered/raised at runtime, <= config
         self.iid = cfg.instance.instance_id
+        self.live_poller = OrderPoller(live, self.iid, now) if live is not None else None
         self.state = EngineState()
         self.store = DbOrderStore(db, now)
         self.arming = Arming(db, self.iid, process_id, cfg.time_guards.session_close)
@@ -354,6 +356,18 @@ class TradingEngine:
             self._paper_for(book).compact()  # yesterday's finished orders: ledger has them
         if self.live is not None:
             await self._reconcile("REAL", Mode.LIVE)
+            try:  # section 7: positions, holdings AND open orders are fetched at start
+                hold = await self.live.holdings()
+            except Exception as e:
+                hold = []
+                self.alerts.emit("warn", "RECONCILE", f"holdings unavailable: {type(e).__name__}")
+            if hold:
+                self.alerts.emit(
+                    "info",
+                    "RECONCILE",
+                    f"{len(hold)} delivery holding(s) at the "
+                    "broker; this build never sells holdings it did not buy",
+                )
         if self._stored_open(Mode.SEMI):
             self.alerts.emit(
                 "critical",
@@ -618,6 +632,8 @@ class TradingEngine:
             ("candles", closes),
             ("brokers", brokers),
         ]
+        if self.live_poller is not None:
+            steps.append(("live order poll", self._poll_live))
         for name, r in list(self.routers.items()):  # one bad book can't stall the others
             steps.append((f"orders {name}", r.tick))
         steps += [
@@ -1097,6 +1113,22 @@ class TradingEngine:
             f"({action}, by {by}) - rule override",
         )
         return new
+
+    async def _poll_live(self) -> None:
+        """Order updates from the execution broker (D64). An expired session takes LIVE
+        away at once (invariant 14 then stops new LIVE entries and alerts)."""
+        assert self.live_poller is not None
+        try:
+            await self.live_poller.poll()
+        except AuthExpiredError:
+            if self.health.exec_login:
+                self.health.exec_login = False
+                self.alerts.emit(
+                    "critical",
+                    "LOGIN",
+                    "execution broker session expired: "
+                    "no new LIVE entries; open positions keep their broker stops",
+                )
 
     def set_ceiling(self, mode: Mode, by: str) -> None:
         """The dashboard's global mode switch. It can never go above the configured
