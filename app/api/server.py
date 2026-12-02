@@ -73,6 +73,8 @@ class ApiContext:
     feeds: Callable[[], dict[str, Any]] = lambda: {}
     # today's 1-minute candles of one option from the data broker (None: memory only)
     option_history: Callable[[InstrumentKey, dt.date], list[Bar]] | None = None
+    # the option chain view for (underlying, expiry epoch or None, strikes each side)
+    option_chain: Callable[[str, int | None, int], dict[str, Any]] | None = None
     started_at: dt.datetime = field(default_factory=lambda: dt.datetime.now(dt.UTC))
 
 
@@ -110,6 +112,9 @@ class Move(BaseModel):
 
 def _ist(t: dt.datetime | None) -> str | None:
     return None if t is None else to_ist(t).isoformat(timespec="seconds")
+
+
+CHAIN_TTL_S = 5.0  # option chain cache, shared by every viewer
 
 
 def _f(v: Any) -> float | None:
@@ -744,6 +749,125 @@ def create_app(ctx: ApiContext) -> FastAPI:
             "bid": None if d is None or d.bid is None else float(d.bid),
             "ask": None if d is None or d.ask is None else float(d.ask),
         }
+
+    chain_cache: dict[tuple[str, int | None, int], tuple[float, dict[str, Any]]] = {}
+
+    @app.get("/api/option-chain")
+    async def option_chain(
+        u: str = "NIFTY", expiry: int | None = None, n: int = 20, _: str = Depends(who)
+    ) -> dict[str, Any]:
+        """Live option chain with greeks, PCR and max pain. Shared 5 s cache; requests to
+        the broker only while trading keeps its request headroom, else the last chain is
+        shown marked stale. Read-only."""
+        if u not in cfg.recorder.underlyings:
+            raise HTTPException(400, "unknown underlying")
+        if ctx.option_chain is None:
+            raise HTTPException(503, "no data connection on this host")
+        n = max(1, min(n, 50))  # Fyers allows up to 50 strikes each side
+        ck = (u, expiry, n)
+        now = asyncio.get_running_loop().time()
+        hit = chain_cache.get(ck)
+        if hit is not None and now - hit[0] < CHAIN_TTL_S:
+            return {**hit[1], "stale": False}
+        try:
+            view = await asyncio.to_thread(ctx.option_chain, u, expiry, n)
+        except Exception as e:
+            if hit is None:
+                raise HTTPException(503, f"option chain not available now: {e}") from e
+            return {**hit[1], "stale": True, "note": str(e)[:160]}
+        view["taken_at"] = _ist(eng.now())
+        chain_cache[ck] = (now, view)
+        if len(chain_cache) > 12:
+            chain_cache.pop(next(iter(chain_cache)))
+        return {**view, "stale": False}
+
+    sc_cache: dict[tuple[str, str, int, int], tuple[float, dict[str, Any]]] = {}
+
+    @app.get("/api/strategy-chart")
+    async def strategy_chart_ep(
+        sid: str, u: str = "NIFTY", tf: int = 1, days: int = 1, _: str = Depends(who)
+    ) -> dict[str, Any]:
+        """One strategy's chart: its own indicators replayed over stored candles, its
+        signals and trades. Cached 15 s (the chart moves once a minute). Read-only."""
+        from app.api.strategy_chart import strategy_chart
+        from app.config.schema import STRATEGY_PARAMS
+
+        if sid not in STRATEGY_PARAMS:
+            raise HTTPException(400, "no chart for this strategy (not implemented yet)")
+        if u not in cfg.recorder.underlyings or tf not in (1, 3, 5, 15):
+            raise HTTPException(400, "unknown underlying or timeframe")
+        days = max(1, min(days, 5))
+        ck = (sid, u, tf, days)
+        now_l = asyncio.get_running_loop().time()
+        hit = sc_cache.get(ck)
+        if hit is not None and now_l - hit[0] < 15:
+            return hit[1]
+        params = cfg.strategy_params(sid)
+        today = to_ist(eng.now()).date()
+        warm_days = 50 if sid == "ema200_hammer_rvol_oi" else 6
+        a = today - dt.timedelta(days=warm_days + days)
+
+        def build() -> dict[str, Any]:
+            bars = load_bars(db, f"INDEX|{u}", "1m", SOURCES, a, today)
+            fut = {
+                int(b.ts.timestamp()): b.volume
+                for b in load_bars(db, f"FUTC|{u}", "1m", SOURCES, a, today)
+            }
+            trading_days = sorted({to_ist(b.ts).date() for b in bars})
+            first = trading_days[-days] if len(trading_days) >= days else today
+            show_from = dt.datetime.combine(first, dt.time(9, 15), IST).astimezone(dt.UTC)
+            with Session(db) as s:
+                sigs = [
+                    {"at": x.created_at, "direction": x.direction, "outcome": x.outcome}
+                    for x in s.scalars(
+                        select(SignalRow).where(
+                            SignalRow.strategy_id == sid,
+                            SignalRow.underlying == u,
+                            SignalRow.created_at >= show_from,
+                        )
+                    )
+                ]
+                pos = list(
+                    s.scalars(
+                        select(PositionRow).where(
+                            PositionRow.strategy_id == sid,
+                            PositionRow.opened_at >= show_from,
+                            PositionRow.book == f"SHADOW:{sid}",
+                        )
+                    )
+                )
+                nets = {
+                    t.position_uid: float(t.net_pnl)
+                    for t in s.scalars(
+                        select(Trade).where(Trade.position_uid.in_([x.position_uid for x in pos]))
+                    )
+                }
+            trades = [
+                {"exit_at": x.closed_at, "net": nets.get(x.position_uid)}
+                for x in pos
+                if InstrumentKey.from_canonical(x.instrument_key).underlying == u
+            ]
+            out = strategy_chart(sid, params, bars, fut, show_from, tf, sigs, trades)
+            out["levels"] = [
+                lv
+                for p in eng.positions.values()
+                if p.slot.id == sid and p.signal.underlying == u and not p.book.startswith("SHADOW")
+                for lv in (
+                    {"price": p.stop, "color": "#ef4444", "title": "stop"},
+                    *(
+                        []
+                        if p.target is None
+                        else [{"price": p.target, "color": "#22c55e", "title": "target"}]
+                    ),
+                )
+            ]
+            return out
+
+        out = await asyncio.to_thread(build)
+        sc_cache[ck] = (now_l, out)
+        if len(sc_cache) > 24:
+            sc_cache.pop(next(iter(sc_cache)))
+        return out
 
     @app.get("/api/settings")
     async def settings(_: str = Depends(who)) -> dict[str, Any]:
