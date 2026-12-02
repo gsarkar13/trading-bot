@@ -204,3 +204,80 @@ async def _fast_offline(*a: Any, **kw: Any) -> Any:
     from app.tools.flatten import flatten_paper_books
 
     return await flatten_paper_books(*a, pause_s=0.0, **kw)
+
+
+def test_waiting_for_login_is_not_a_lost_heartbeat(migrated_engine: Engine, tmp_path: Path) -> None:
+    from app.db.models import LoginSession
+
+    clock = Clock(ist(9, 0))
+    w, tg = wd(migrated_engine, tmp_path, FakeLink(), clock)
+    asyncio.run(w.check_heartbeat())  # engine never started today, no login yet
+    assert any("waiting for today's Fyers login" in t for _, t in tg.sent)
+    assert not any("HEARTBEAT LOST" in t for _, t in tg.sent)
+    with Session(migrated_engine) as s:
+        s.add(
+            LoginSession(
+                provider="fyers",
+                purpose="data",
+                instance_id="LAP1",
+                trading_date=ist(9, 0).date(),
+                obtained_at=ist(10, 26).astimezone(dt.UTC),
+                expires_at=ist(23, 0).astimezone(dt.UTC),
+                token_fingerprint="abcd1234",
+                status="VALID",
+            )
+        )
+        s.commit()
+    clock.t = ist(10, 26, 30)
+    asyncio.run(w.check_heartbeat())  # logged in, engine still starting: quiet
+    n = len(tg.sent)
+    with Session(migrated_engine) as s:
+        s.add(
+            Instance(instance_id="LAP1", role="research", host_label="pc", last_seen_at=ist(10, 27))
+        )
+        s.commit()
+    clock.t = ist(10, 27, 5)
+    asyncio.run(w.check_heartbeat())
+    assert tg.sent[n:] and "Engine is running" in tg.sent[-1][1]
+
+
+def test_engine_not_starting_after_login_is_reported(
+    migrated_engine: Engine, tmp_path: Path
+) -> None:
+    from app.db.models import LoginSession
+
+    clock = Clock(ist(9, 0))
+    w, tg = wd(migrated_engine, tmp_path, FakeLink(), clock)
+    asyncio.run(w.check_heartbeat())
+    with Session(migrated_engine) as s:
+        s.add(
+            LoginSession(
+                provider="fyers",
+                purpose="data",
+                instance_id="LAP1",
+                trading_date=ist(9, 0).date(),
+                obtained_at=ist(9, 5).astimezone(dt.UTC),
+                expires_at=ist(23, 0).astimezone(dt.UTC),
+                token_fingerprint="abcd1234",
+                status="VALID",
+            )
+        )
+        s.commit()
+    for m in (6, 7, 8, 9, 10):
+        clock.t = ist(9, m)
+        asyncio.run(w.check_heartbeat())
+    assert sum("did not start within 3 minutes" in t for _, t in tg.sent) == 1
+
+
+def test_a_crash_after_starting_today_is_still_a_lost_heartbeat(
+    migrated_engine: Engine, tmp_path: Path
+) -> None:
+    clock = Clock(ist(11, 0))
+    w, tg = wd(migrated_engine, tmp_path, FakeLink(), clock)
+    with Session(migrated_engine) as s:
+        s.add(
+            Instance(instance_id="LAP1", role="research", host_label="pc", last_seen_at=ist(10, 0))
+        )
+        s.commit()
+    asyncio.run(w.check_heartbeat())  # no login row, but the engine ran today: a real loss
+    assert any("HEARTBEAT LOST" in t for _, t in tg.sent)

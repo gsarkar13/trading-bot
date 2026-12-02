@@ -113,6 +113,17 @@ often you can change it, so register the server's IP once and keep it.
 | 15:10 | everything intraday squared off | nothing |
 | ~15:40 | journal, AI review, gate re-evaluated | read the Review tab when you like |
 
+### 3.1 Once, on a new server: fill the history
+The strategies need past 1-minute candles before they may signal (EMA200 about 24
+trading days, PDH/PDL the previous day). A new server has none, so the engine warns
+"only 0/9000 warm-up candles stored". After a day's Fyers login, **after 15:45**, run:
+
+    sudo algo-tool backfill --from <date ~2 months back> --to <yesterday>
+
+(the warning shows the exact dates). It asks for the vault passphrase, downloads from
+Fyers in a few minutes, and can be re-run safely. Fyers keeps about a year of 1-minute
+history. From then on the engine's own recorder keeps the history up to date.
+
 Normal alerts: login reminder, "resumed …" after a restart, each paper entry/exit
 (can be muted: `telegram.mute_paper_trade_alerts`), end-of-day summary.
 

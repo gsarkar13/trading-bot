@@ -115,7 +115,8 @@ def test_strategies_table_and_settings_never_leak_keys(
     r = c.post("/api/strategies/pdh_pdl_breakout/active", json={"active": False}, headers=H)
     assert r.status_code == 200
     s = c.get("/api/settings")
-    assert "0000000000000000" not in s.text and "...wxyz" in s.text
+    assert "0000000000000000" not in s.text and "wxyz" not in s.text  # not even a tail
+    assert s.json()["keys"]["anthropic_api_key"] == "set"
     ev = c.get("/api/events?category=RISK").json()
     assert any("active=False" in e["message"] for e in ev)
 

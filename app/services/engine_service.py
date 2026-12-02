@@ -204,13 +204,17 @@ class EngineService:
             for v in vs:
                 eng.warm_up(v)
             log.info("%s: warmed up on %d stored candles", u, len(vs))
+        a = today - dt.timedelta(days=int(need_days * 1.6) + 7)
+        b = today - dt.timedelta(days=1)
         for s in slots:
             if s.seen < s.warm_1m:
                 self.alerts.emit(
                     "warn",
                     "DATA",
                     f"{s.id}: only {s.seen}/{s.warm_1m} warm-up "
-                    "candles stored; its signals are blocked until it is ready",
+                    "candles stored; its signals are blocked until it is ready. "
+                    "To fill the history, run once after 15:45: "
+                    f"algo-tool backfill --from {a} --to {b} (RUNBOOK 3.1)",
                 )
         await eng.start()
         from app.services.recorder import calendar_problem
