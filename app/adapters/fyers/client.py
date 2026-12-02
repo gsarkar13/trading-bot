@@ -23,7 +23,7 @@ from app.core.timeutil import from_epoch
 from app.data.bars import Bar
 
 AUTH_CODES = {-8, -15, -16, -17}
-RATE_CODES = {-429, 429}
+RATE_CODES = {-429, 429, -360}  # -360: plan limit ("5 requests/second"), seen 2026-12-02
 SYMBOL_CODES = {-300}
 MAX_INTRADAY_DAYS = 100  # per request (BROKER_NOTES.md)
 MAX_DAILY_DAYS = 366
@@ -38,7 +38,7 @@ def check(resp: Any, what: str) -> dict[str, Any]:
     msg = str(resp.get("message", ""))[:200]
     if code in AUTH_CODES:
         raise AuthExpiredError(f"{what}: Fyers auth error {code}: {msg}")
-    if code in RATE_CODES:
+    if code in RATE_CODES or "requests/second" in msg or "rate limit" in msg.lower():
         raise RateLimitedError(f"{what}: Fyers rate limit: {msg}")
     if code in SYMBOL_CODES or "invalid symbol" in msg.lower():
         raise InstrumentMappingError(f"{what}: {msg}")
