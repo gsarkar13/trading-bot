@@ -53,3 +53,13 @@ export interface JournalOut {
   date: string; stats: Record<string, unknown>; ai_review: string | null;
   ai_provider: string | null; notes: string | null;
 }
+export interface LiveTrade {
+  uid: string; open: boolean; book: string; mode: string; strategy: string | null;
+  key: string; underlying: string | null; direction: string | null; state: string;
+  qty: number; opened_at: number | null; entry: number | null; ltp: number | null;
+  unrealized: number | null; backstop: number | null;
+  stop_underlying: number | null; target_underlying: number | null; reference: number | null;
+  exit: { at: number; price: number; qty: number; gross: number; charges: number; net: number } | null;
+  checklist: Record<string, unknown>;
+  ai: { approve: boolean; confidence: number; reason: string } | null;
+}

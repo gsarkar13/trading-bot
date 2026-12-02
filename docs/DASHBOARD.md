@@ -23,11 +23,12 @@ refuses to open any extra address until a password is set. Never bind to `0.0.0.
 | Tab | Contents |
 |---|---|
 | Trade | top bar (engine RUNNING/PAUSED, mode ceiling, arming, host badge, prices, order-rate meter, P&L, breakers), **EMERGENCY FLATTEN ALL** (type `FLATTEN`), open positions with SL buttons, SEMI order tasks, chart (1m/15m, 200 EMA, PDH/PDL), latest checklist per strategy with the AI verdict |
+| Live | today's trades (open first; a dot marks open ones). For the chosen trade: contract, entry, LTP, P&L now (at the bid), NIFTY stop/target, the broker-side SL, time in trade; the **option's 1-minute chart** (entry, broker SL and exit lines, entry/exit arrows) next to the **index chart** (200 EMA, signal/stop/target lines, PDH/PDL); the strategy checklist and the AI verdict. A new trade brings this tab forward (switch off with "open Live on a new trade"). "Show strategy (shadow) books" adds the per-strategy measurement trades. Read-only |
 | Strategies | strategies table (on/off, requested and effective mode with the reason, gate, warm-up, priority arrows), books vs the PDH/PDL baseline, AI what-if |
 | Ledger | every closed trade: gross, itemised charges (hover), net, rule-compliance score, overrides, `SELF_REPORTED` |
 | Events | event console, filter by category |
 | Review | end-of-day journal and AI review |
-| Settings | which keys are set (last 4 characters only), AI/data/execution slots, routing, risk, gate thresholds - read-only (D56) |
+| Settings | which keys are set (never any part of a key), AI/data/execution slots, routing, risk, gate thresholds - read-only (D56) |
 
 Rules the dashboard enforces:
 * Every button that changes something sends `X-Algo: 1`; other websites can't (CSRF).

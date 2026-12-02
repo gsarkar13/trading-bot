@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiError, get, post } from "./api";
 import { Chart } from "./Chart";
+import { Live } from "./Live";
 import { Checklists, Positions, SemiTasks } from "./Panels";
 import { Books, Events, Gate, Journal, Ledger, Settings, Strategies } from "./Tables";
 import { TopBar } from "./TopBar";
@@ -22,7 +23,7 @@ function Login({ done }: { done: () => void }) {
   );
 }
 
-const TABS = ["Trade", "Strategies", "Ledger", "Events", "Review", "Settings"] as const;
+const TABS = ["Trade", "Live", "Strategies", "Ledger", "Events", "Review", "Settings"] as const;
 
 export default function App() {
   const [s, setS] = useState<Status | null>(null);
@@ -30,6 +31,19 @@ export default function App() {
   const [signals, setSignals] = useState<SignalOut[]>([]);
   const [tab, setTab] = useState<(typeof TABS)[number]>("Trade");
   const [err, setErr] = useState<string | null>(null);
+  const [seen, setSeen] = useState<Set<string>>(new Set());
+  const [autoLive, setAutoLive] = useState<boolean>(() => {
+    try { return localStorage.getItem("autoLive") !== "0"; } catch { return true; }
+  });
+  const openUids = (s?.positions ?? []).filter((p) => !p.book.startsWith("SHADOW")).map((p) => p.uid);
+
+  // a new trade (portfolio book) brings the Live tab forward, once per trade
+  useEffect(() => {
+    const fresh = openUids.filter((u) => !seen.has(u));
+    if (!fresh.length) return;
+    setSeen((x) => new Set([...x, ...fresh]));
+    if (autoLive) setTab("Live");
+  }, [openUids.join(",")]);
 
   const start = () => {
     setNeed(false);
@@ -70,7 +84,19 @@ export default function App() {
       {s.engine.halted && <div className="card border-amber-700 text-sm text-amber-300">New entries stopped: {s.engine.halted}</div>}
       {crit.map((a, i) => <div key={i} className="card border-red-800 text-xs text-red-300">{a.at.slice(11, 19)} {a.message}</div>)}
       <nav className="flex gap-1 overflow-x-auto">
-        {TABS.map((t) => <button key={t} className={`pill ${t === tab ? "bg-sky-700" : "bg-slate-800"}`} onClick={() => setTab(t)}>{t}</button>)}
+        {TABS.map((t) => (
+          <button key={t} className={`pill ${t === tab ? "bg-sky-700" : "bg-slate-800"}`} onClick={() => setTab(t)}>
+            {t}
+            {t === "Live" && openUids.length > 0 && <span className="ml-1 rounded-full bg-emerald-600 px-1.5">{openUids.length}</span>}
+          </button>
+        ))}
+        <label className="ml-auto flex shrink-0 items-center gap-1 text-xs text-slate-400">
+          <input type="checkbox" checked={autoLive} onChange={(e) => {
+            setAutoLive(e.target.checked);
+            try { localStorage.setItem("autoLive", e.target.checked ? "1" : "0"); } catch { /* private mode */ }
+          }} />
+          open Live on a new trade
+        </label>
       </nav>
       {tab === "Trade" && (
         <div className="grid gap-3 lg:grid-cols-3">
@@ -84,6 +110,7 @@ export default function App() {
           </div>
         </div>
       )}
+      {tab === "Live" && <Live openUids={openUids} nowIso={s.now_ist} />}
       {tab === "Strategies" && <><Strategies onError={setErr} /><Gate onError={setErr} /><Books /></>}
       {tab === "Ledger" && <Ledger />}
       {tab === "Events" && <Events />}
