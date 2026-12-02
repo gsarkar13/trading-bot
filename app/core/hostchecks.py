@@ -40,6 +40,19 @@ def ntp_offset_ms(server: str, timeout: float = 2.0) -> float | None:
     return float(-offset * 1000.0)
 
 
+def clock_offset_ms(
+    servers: Sequence[str], tries_each: int = 2, timeout: float = 1.5
+) -> float | None:
+    """Ask each server in turn (twice each) until one answers. A single SNTP packet is
+    UDP and can be lost; one lost packet must not block entries."""
+    for server in servers:
+        for _ in range(tries_each):
+            off = ntp_offset_ms(server, timeout)
+            if off is not None:
+                return off
+    return None
+
+
 def _ask(url: str, timeout: float) -> str | None:
     try:
         with urllib.request.urlopen(url, timeout=timeout) as r:  # noqa: S310 - fixed https URLs from config

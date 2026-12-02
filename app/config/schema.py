@@ -46,6 +46,13 @@ class InstanceConfig(_Strict):
     ip_recheck_minutes: PosInt = 10
     max_clock_drift_ms: PosInt = 500
     ntp_server: str = "pool.ntp.org"
+    ntp_fallback_servers: tuple[str, ...] = Field(
+        default=("time.google.com", "time.cloudflare.com", "time.aws.com"),
+        description="Asked in turn when the main NTP server doesn't answer (UDP can drop).",
+    )
+    clock_check_seconds: PosInt = Field(
+        default=60, description="How often the clock drift is measured (one tiny UDP packet)."
+    )
 
 
 # --------------------------------------------------------------------------- capital / risk
