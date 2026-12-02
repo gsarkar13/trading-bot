@@ -116,8 +116,8 @@ def _today_bounds(now: dt.datetime) -> tuple[dt.datetime, dt.datetime]:
 def _mask(v: Any) -> str | None:
     if v is None:
         return None
-    s = v.get_secret_value() if hasattr(v, "get_secret_value") else str(v)
-    return f"set (...{s[-4:]})" if len(s) >= 8 else "set"
+    # never any part of a secret, not even its last characters (invariant 18)
+    return "set"
 
 
 def create_app(ctx: ApiContext) -> FastAPI:

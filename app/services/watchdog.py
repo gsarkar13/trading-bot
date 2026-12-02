@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from app.config.schema import PlatformConfig
 from app.core.timeutil import IST, to_ist
-from app.db.models import EventLog, Instance
+from app.db.models import EventLog, Instance, LoginSession
 from app.engine.instance import AlreadyRunning, InstanceLock
 from app.telegram.bot import Bot, Sender
 from app.telegram.link import EngineDown, EngineLink, EngineRefused
@@ -72,6 +72,8 @@ class Watchdog:
         with Session(db) as s:
             self.last_event_id = int(s.scalar(select(func.max(EventLog.id))) or 0)
         self.heartbeat_alerted = False
+        self.waiting_login = False  # the engine hasn't started today and no Fyers login yet
+        self.login_seen_at: dt.datetime | None = None
         self.reminded_on: dt.date | None = None
 
     # ------------------------------------------------------------ alerts out
@@ -122,16 +124,54 @@ class Watchdog:
             seen = seen.replace(tzinfo=dt.UTC)
         limit = self.cfg.telegram.engine_heartbeat_timeout_s
         stale = seen is None or (now - seen).total_seconds() > limit
+        started_today = seen is not None and to_ist(seen).date() == to_ist(now).date()
         if stale and not self.heartbeat_alerted:
             self.heartbeat_alerted = True
+            if not started_today and not self._has_data_login(now):
+                # not a crash: the engine exits until today's login exists, then
+                # systemd starts it again (it retries every few seconds)
+                self.waiting_login, self.login_seen_at = True, None
+                await self.bot.say(
+                    "⏳ The engine is waiting for today's Fyers login. Tap the login link "
+                    "(or send /login), log in, and paste the address you land on here. "
+                    "It starts by itself within a minute after that."
+                )
+                return
             age = "never" if seen is None else f"{(now - seen).total_seconds():.0f}s ago"
             await self.bot.say(
                 f"🔴 ENGINE HEARTBEAT LOST (last {age}). Positions keep their "
                 "broker-side stops. /flatten works from here."
             )
+        elif stale and self.waiting_login and self._has_data_login(now):
+            # logged in: give the engine time to start, then say so if it didn't
+            if self.login_seen_at is None:
+                self.login_seen_at = now
+            elif (now - self.login_seen_at).total_seconds() > 180:
+                self.waiting_login = False
+                await self.bot.say(
+                    "🔴 The engine did not start within 3 minutes of the login. "
+                    "Check: sudo systemctl status algo-engine"
+                )
         elif not stale and self.heartbeat_alerted:
             self.heartbeat_alerted = False
-            await self.bot.say("🔵 Engine heartbeat is back.")
+            msg = "🔵 Engine is running." if self.waiting_login else "🔵 Engine heartbeat is back."
+            self.waiting_login = False
+            await self.bot.say(msg)
+
+    def _has_data_login(self, now: dt.datetime) -> bool:
+        with Session(self.db) as s:
+            row = s.scalar(
+                select(LoginSession.id)
+                .where(
+                    LoginSession.provider == "fyers",
+                    LoginSession.purpose == "data",
+                    LoginSession.instance_id == self.cfg.instance.instance_id,
+                    LoginSession.status == "VALID",
+                    LoginSession.expires_at > now,
+                )
+                .limit(1)
+            )
+        return row is not None
 
     async def login_reminder(self) -> None:
         t = to_ist(self.now())
