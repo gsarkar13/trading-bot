@@ -781,6 +781,94 @@ def create_app(ctx: ApiContext) -> FastAPI:
             chain_cache.pop(next(iter(chain_cache)))
         return {**view, "stale": False}
 
+    sc_cache: dict[tuple[str, str, int, int], tuple[float, dict[str, Any]]] = {}
+
+    @app.get("/api/strategy-chart")
+    async def strategy_chart_ep(
+        sid: str, u: str = "NIFTY", tf: int = 1, days: int = 1, _: str = Depends(who)
+    ) -> dict[str, Any]:
+        """One strategy's chart: its own indicators replayed over stored candles, its
+        signals and trades. Cached 15 s (the chart moves once a minute). Read-only."""
+        from app.api.strategy_chart import strategy_chart
+        from app.config.schema import STRATEGY_PARAMS
+
+        if sid not in STRATEGY_PARAMS:
+            raise HTTPException(400, "no chart for this strategy (not implemented yet)")
+        if u not in cfg.recorder.underlyings or tf not in (1, 3, 5, 15):
+            raise HTTPException(400, "unknown underlying or timeframe")
+        days = max(1, min(days, 5))
+        ck = (sid, u, tf, days)
+        now_l = asyncio.get_running_loop().time()
+        hit = sc_cache.get(ck)
+        if hit is not None and now_l - hit[0] < 15:
+            return hit[1]
+        params = cfg.strategy_params(sid)
+        today = to_ist(eng.now()).date()
+        warm_days = 50 if sid == "ema200_hammer_rvol_oi" else 6
+        a = today - dt.timedelta(days=warm_days + days)
+
+        def build() -> dict[str, Any]:
+            bars = load_bars(db, f"INDEX|{u}", "1m", SOURCES, a, today)
+            fut = {
+                int(b.ts.timestamp()): b.volume
+                for b in load_bars(db, f"FUTC|{u}", "1m", SOURCES, a, today)
+            }
+            trading_days = sorted({to_ist(b.ts).date() for b in bars})
+            first = trading_days[-days] if len(trading_days) >= days else today
+            show_from = dt.datetime.combine(first, dt.time(9, 15), IST).astimezone(dt.UTC)
+            with Session(db) as s:
+                sigs = [
+                    {"at": x.created_at, "direction": x.direction, "outcome": x.outcome}
+                    for x in s.scalars(
+                        select(SignalRow).where(
+                            SignalRow.strategy_id == sid,
+                            SignalRow.underlying == u,
+                            SignalRow.created_at >= show_from,
+                        )
+                    )
+                ]
+                pos = list(
+                    s.scalars(
+                        select(PositionRow).where(
+                            PositionRow.strategy_id == sid,
+                            PositionRow.opened_at >= show_from,
+                            PositionRow.book == f"SHADOW:{sid}",
+                        )
+                    )
+                )
+                nets = {
+                    t.position_uid: float(t.net_pnl)
+                    for t in s.scalars(
+                        select(Trade).where(Trade.position_uid.in_([x.position_uid for x in pos]))
+                    )
+                }
+            trades = [
+                {"exit_at": x.closed_at, "net": nets.get(x.position_uid)}
+                for x in pos
+                if InstrumentKey.from_canonical(x.instrument_key).underlying == u
+            ]
+            out = strategy_chart(sid, params, bars, fut, show_from, tf, sigs, trades)
+            out["levels"] = [
+                lv
+                for p in eng.positions.values()
+                if p.slot.id == sid and p.signal.underlying == u and not p.book.startswith("SHADOW")
+                for lv in (
+                    {"price": p.stop, "color": "#ef4444", "title": "stop"},
+                    *(
+                        []
+                        if p.target is None
+                        else [{"price": p.target, "color": "#22c55e", "title": "target"}]
+                    ),
+                )
+            ]
+            return out
+
+        out = await asyncio.to_thread(build)
+        sc_cache[ck] = (now_l, out)
+        if len(sc_cache) > 24:
+            sc_cache.pop(next(iter(sc_cache)))
+        return out
+
     @app.get("/api/settings")
     async def settings(_: str = Depends(who)) -> dict[str, Any]:
         sec = Secrets()

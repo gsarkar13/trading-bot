@@ -6,8 +6,13 @@ import {
 
 export interface Bar { time: number; open: number; high: number; low: number; close: number }
 export interface Level { price: number; color: string; title: string; dashed?: boolean }
-export interface Mark { time: number; color: string; text: string; up: boolean }
-export interface ChartData { bars: Bar[]; line?: { time: number; value: number }[]; levels?: Level[]; marks?: Mark[] }
+export interface Mark { time: number; color: string; text: string; up: boolean; shape?: "arrow" | "circle" | "square" }
+export interface Line { name: string; color: string; dashed?: boolean; points: { time: number; value: number }[] }
+export interface Hist { name: string; threshold?: number; points: { time: number; value: number; color?: string }[] }
+export interface ChartData {
+  bars: Bar[]; line?: { time: number; value: number }[]; lines?: Line[]; hist?: Hist | null;
+  levels?: Level[]; marks?: Mark[];
+}
 
 // IST labels, like the rest of the page (data is in UTC epoch seconds)
 const hm = (t: number) =>
@@ -50,6 +55,9 @@ export function PriceChart({ title, load, everyMs, height = 280, deps }: {
       },
     });
     const line = chart.addLineSeries({ color: "#38bdf8", lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
+    const extra: ISeriesApi<"Line">[] = [];
+    let hist: ISeriesApi<"Histogram"> | null = null;
+    let histLine: IPriceLine | null = null;
     let lines: IPriceLine[] = [];
     let alive = true;
     let first = true;
@@ -60,6 +68,24 @@ export function PriceChart({ title, load, everyMs, height = 280, deps }: {
           setErr(null);
           candles.setData(d.bars as never);
           line.setData((d.line ?? []) as never);
+          (d.lines ?? []).forEach((l, i) => {
+            if (!extra[i]) extra[i] = chart.addLineSeries({ lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+            extra[i].applyOptions({ color: l.color, lineStyle: l.dashed ? LineStyle.Dashed : LineStyle.Solid });
+            extra[i].setData(l.points as never);
+          });
+          for (let i = (d.lines ?? []).length; i < extra.length; i++) extra[i].setData([]);
+          if (d.hist) {
+            if (!hist) {
+              hist = chart.addHistogramSeries({ priceScaleId: "hist", priceLineVisible: false, lastValueVisible: true });
+              chart.priceScale("hist").applyOptions({ scaleMargins: { top: 0.78, bottom: 0 } });
+              candles.priceScale().applyOptions({ scaleMargins: { top: 0.05, bottom: 0.25 } });
+            }
+            hist.setData(d.hist.points as never);
+            if (histLine) hist.removePriceLine(histLine);
+            histLine = d.hist.threshold !== undefined
+              ? hist.createPriceLine({ price: d.hist.threshold, color: "#22c55e", lineStyle: LineStyle.Dotted, lineWidth: 1, title: `${d.hist.name} ${d.hist.threshold}`, axisLabelVisible: false })
+              : null;
+          }
           for (const l of lines) candles.removePriceLine(l);
           levelPrices = (d.levels ?? []).filter((l) => !l.dashed || l.title.startsWith("SL")).map((l) => l.price);
           lines = (d.levels ?? []).map((l) =>
@@ -74,7 +100,7 @@ export function PriceChart({ title, load, everyMs, height = 280, deps }: {
               time: (Math.floor(m.time / 60) * 60) as Time,
               position: m.up ? ("belowBar" as const) : ("aboveBar" as const),
               color: m.color,
-              shape: m.up ? ("arrowUp" as const) : ("arrowDown" as const),
+              shape: m.shape === "circle" ? ("circle" as const) : m.shape === "square" ? ("square" as const) : m.up ? ("arrowUp" as const) : ("arrowDown" as const),
               text: m.text,
             }))
             .sort((a, b) => (a.time as number) - (b.time as number));
