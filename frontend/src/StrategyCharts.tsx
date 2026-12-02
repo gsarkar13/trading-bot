@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { get } from "./api";
+import { FreeChart, newTab, tabTitle, type FreeTab } from "./FreeChart";
 import { PriceChart, type ChartData, type Hist, type Level, type Line, type Mark } from "./PriceChart";
 
 interface StratChart {
@@ -105,17 +106,39 @@ function StrategyChart({ sid, underlyings }: { sid: string; underlyings: string[
   );
 }
 
-/** The Charts tab: one sub-tab per strategy (plan item B). */
+const loadTabs = (): FreeTab[] => {
+  try { return JSON.parse(localStorage.getItem("freeCharts") ?? "[]") as FreeTab[]; } catch { return []; }
+};
+
+/** The Charts tab: one sub-tab per strategy (plan item B), plus any number of free
+ * charts added with + (plan items A and C), remembered in this browser. */
 export function StrategyCharts({ underlyings }: { underlyings: string[] }) {
-  const [sid, setSid] = useState(STRATS[0].id);
+  const [sel, setSel] = useState(STRATS[0].id);
+  const [tabs, setTabs] = useState<FreeTab[]>(loadTabs);
+  useEffect(() => {
+    try { localStorage.setItem("freeCharts", JSON.stringify(tabs)); } catch { /* private mode */ }
+  }, [tabs]);
+  const free = tabs.find((t) => t.id === sel);
   return (
     <div className="space-y-3">
-      <nav className="flex gap-1 overflow-x-auto">
+      <nav className="flex flex-wrap gap-1">
         {STRATS.map((s) => (
-          <button key={s.id} className={`pill ${s.id === sid ? "bg-violet-700" : "bg-slate-800"}`} onClick={() => setSid(s.id)}>{s.name}</button>
+          <button key={s.id} className={`pill ${s.id === sel ? "bg-violet-700" : "bg-slate-800"}`} onClick={() => setSel(s.id)}>{s.name}</button>
         ))}
+        {tabs.map((t) => (
+          <span key={t.id} className={`pill flex items-center gap-1 ${t.id === sel ? "bg-sky-700" : "bg-slate-800"}`}>
+            <button onClick={() => setSel(t.id)}>{tabTitle(t)}</button>
+            <button className="text-slate-300 hover:text-red-300" title="close"
+              onClick={() => { setTabs(tabs.filter((x) => x.id !== t.id)); if (sel === t.id) setSel(STRATS[0].id); }}>×</button>
+          </span>
+        ))}
+        <button className="pill bg-slate-800 font-bold" title="add a chart" onClick={() => { const t = newTab(); setTabs([...tabs, t]); setSel(t.id); }}>+ chart</button>
       </nav>
-      <StrategyChart key={sid} sid={sid} underlyings={underlyings} />
+      {free ? (
+        <FreeChart key={free.id} tab={free} onChange={(t) => setTabs(tabs.map((x) => (x.id === t.id ? t : x)))} />
+      ) : (
+        <StrategyChart key={sel} sid={sel} underlyings={underlyings} />
+      )}
     </div>
   );
 }
