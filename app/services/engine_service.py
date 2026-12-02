@@ -41,7 +41,7 @@ from app.brokers.paper import Depth, PaperBroker, PaperConfig
 from app.brokers.semi import SemiBroker, SemiTask
 from app.config.loader import REPO_ROOT, trade_config_hash
 from app.config.schema import PlatformConfig
-from app.core.hostchecks import ntp_offset_ms, static_ip_ok
+from app.core.hostchecks import clock_offset_ms, static_ip_ok
 from app.core.timeutil import IST, to_ist
 from app.core.types import InstrumentKey, OptionType
 from app.engine.alerts import AlertBus
@@ -226,13 +226,29 @@ class EngineService:
         self.engine = eng
         return eng
 
+    async def _clock_checks(self) -> None:
+        """Clock drift every `clock_check_seconds` (invariant 6). Unknown or too large
+        blocks new entries; the alert goes out when that changes, not on every check."""
+        ic = self.cfg.instance
+        servers = (ic.ntp_server, *ic.ntp_fallback_servers)
+        blocked: bool | None = None
+        while True:
+            drift = await asyncio.to_thread(clock_offset_ms, servers)
+            self.health.clock_drift_ms = drift
+            bad = drift is None or abs(drift) > ic.max_clock_drift_ms
+            if bad and blocked is not True:
+                why = "unknown (no time server answered)" if drift is None else f"{drift:.0f} ms"
+                self.alerts.emit("warn", "HOST", f"clock drift {why}: entries blocked")
+            elif not bad and blocked is True:
+                self.alerts.emit(
+                    "info", "HOST", f"clock drift {drift:.0f} ms: entries allowed again"
+                )
+            blocked = bad
+            await asyncio.sleep(ic.clock_check_seconds)
+
     async def _host_checks(self) -> None:
         ic = self.cfg.instance
         while True:
-            drift = await asyncio.to_thread(ntp_offset_ms, ic.ntp_server)
-            self.health.clock_drift_ms = drift
-            if drift is None or abs(drift) > ic.max_clock_drift_ms:
-                self.alerts.emit("warn", "HOST", f"clock drift {drift} ms: entries blocked")
             if ic.instance_role.value == "execution":
                 ok, why = await asyncio.to_thread(
                     static_ip_ok, ic.registered_static_ip, ic.ip_check_services
@@ -320,7 +336,7 @@ class EngineService:
     ) -> None:
         self.stop_at = stop_at
         await self.setup()
-        coros = [self._consume(), self._host_checks()]
+        coros = [self._consume(), self._clock_checks(), self._host_checks()]
         if dashboard:
             coros += [srv.serve() for srv in self.dashboard_servers(password_hash)]
         tasks = [asyncio.create_task(c) for c in coros]
