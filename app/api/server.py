@@ -39,7 +39,7 @@ from app.config.secrets import Secrets
 from app.core.timeutil import IST, to_ist
 from app.core.types import InstrumentKey, Mode
 from app.data.bars import Bar
-from app.data.resample import resample
+from app.data.resample import daily, resample
 from app.data.store import load_bars
 from app.db.models import (
     AIVerdict,
@@ -868,6 +868,120 @@ def create_app(ctx: ApiContext) -> FastAPI:
         if len(sc_cache) > 24:
             sc_cache.pop(next(iter(sc_cache)))
         return out
+
+    # ------------------------------------------------------------ free charts (A, C)
+    def _bar_out(b: Bar) -> dict[str, Any]:
+        return {
+            "time": int(b.ts.timestamp()),
+            "open": b.open,
+            "high": b.high,
+            "low": b.low,
+            "close": b.close,
+            "volume": b.volume,
+        }
+
+    opt_hist: dict[tuple[InstrumentKey, int], tuple[float, list[Bar]]] = {}
+
+    @app.get("/api/bars")
+    async def bars_ep(
+        key: str, tf: str = "1", days: int = 2, _: str = Depends(who)
+    ) -> dict[str, Any]:
+        """Candles for any index or option, for the free charts. Index candles come from
+        the database (volume from the near-month future, since an index has none); an
+        option's from the data broker (background priority, cached 30 s) plus the live
+        candles the engine builds. Read-only."""
+        try:
+            k = InstrumentKey.from_canonical(key)
+        except (ValueError, KeyError) as e:
+            raise HTTPException(400, "not an instrument key") from e
+        if tf not in ("1", "3", "5", "15", "60", "D"):
+            raise HTTPException(400, "timeframe must be 1, 3, 5, 15, 60 or D")
+        today = to_ist(eng.now()).date()
+        note = None
+        if k.kind == "INDEX":
+            u = k.underlying or ""
+            if u not in (*cfg.recorder.underlyings, "INDIAVIX"):
+                raise HTTPException(400, "unknown index")
+            days = max(1, min(days, 120 if tf == "D" else 60))
+            a = today - dt.timedelta(days=days)
+
+            def load() -> list[Bar]:
+                raw = load_bars(db, f"INDEX|{u}", "1m", SOURCES, a, today)
+                vol = {b.ts: b.volume for b in load_bars(db, f"FUTC|{u}", "1m", SOURCES, a, today)}
+                return [Bar(b.ts, b.open, b.high, b.low, b.close, vol.get(b.ts, 0)) for b in raw]
+
+            one = await asyncio.to_thread(load)
+        elif k.kind == "OPT":
+            days = max(1, min(days, 5))
+            one = []
+            if ctx.option_history is not None:
+                ck = (k, days)
+                now_l = asyncio.get_running_loop().time()
+                hit = opt_hist.get(ck)
+                if hit is None or now_l - hit[0] > 30:
+                    a = today - dt.timedelta(days=days - 1)
+
+                    def fetch() -> list[Bar]:
+                        out: list[Bar] = []
+                        d = a
+                        while d <= today:  # one request per day keeps each call small
+                            if d.weekday() < 5:
+                                assert ctx.option_history is not None
+                                out += ctx.option_history(k, d)
+                            d += dt.timedelta(days=1)
+                        return out
+
+                    try:
+                        got = await asyncio.to_thread(fetch)
+                    except Exception as e:  # best effort: trading never waits on charts
+                        got, note = (hit[1] if hit else []), str(e)[:160]
+                    opt_hist[ck] = (now_l, got)
+                    if len(opt_hist) > 40:
+                        opt_hist.pop(next(iter(opt_hist)))
+                one = list(opt_hist[ck][1])
+            seen = {b.ts for b in one}
+            for m, (o, h, lo, c) in sorted(eng.opt_bars.get(k, {}).items()):
+                ts = dt.datetime.fromtimestamp(m, dt.UTC)
+                if ts not in seen:
+                    one.append(Bar(ts, o, h, lo, c, 0))
+            one.sort(key=lambda b: b.ts)
+        else:
+            raise HTTPException(400, "indices and options only")
+        if tf == "D":
+            out = daily(one)
+        elif tf == "1":
+            out = one
+        else:
+            out = [b for b, _ in resample(one, int(tf))]
+        pd = None
+        if k.kind == "INDEX" and k.underlying in cfg.recorder.underlyings and eng.history:
+            p = eng.history.prior_day(k.underlying or "", today)
+            pd = None if p is None else {"high": p.high, "low": p.low, "close": p.close}
+        return {
+            "key": key,
+            "tf": tf,
+            "bars": [_bar_out(b) for b in out],
+            "prior_day": pd,
+            "note": note,
+        }
+
+    @app.get("/api/option-strikes")
+    async def option_strikes(u: str = "NIFTY", _: str = Depends(who)) -> dict[str, Any]:
+        """Expiries and strikes near the money, for the option search and the ATM /
+        ITM / OTM shortcuts (from today's instrument master)."""
+        if u not in cfg.recorder.underlyings:
+            raise HTTPException(400, "unknown underlying")
+        today = to_ist(eng.now()).date()
+        spot = eng.spot.get(u)
+        exps = [e for e in eng.smap.option_expiries(u) if e >= today][:4]
+        out = []
+        for e in exps:
+            ks = [float(x) for x in eng.smap.strikes(u, e)]
+            if spot is not None and ks:
+                i = min(range(len(ks)), key=lambda j: abs(ks[j] - spot))
+                ks = ks[max(0, i - 40) : i + 41]
+            out.append({"date": e.isoformat(), "strikes": ks})
+        return {"underlying": u, "spot": spot, "expiries": out}
 
     @app.get("/api/settings")
     async def settings(_: str = Depends(who)) -> dict[str, Any]:

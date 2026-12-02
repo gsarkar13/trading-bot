@@ -9,14 +9,20 @@ export interface Level { price: number; color: string; title: string; dashed?: b
 export interface Mark { time: number; color: string; text: string; up: boolean; shape?: "arrow" | "circle" | "square" }
 export interface Line { name: string; color: string; dashed?: boolean; points: { time: number; value: number }[] }
 export interface Hist { name: string; threshold?: number; points: { time: number; value: number; color?: string }[] }
+/** A strip below the candles with its own scale (volume, RSI, MACD, ...) */
+export interface Pane { id: string; lines?: Line[]; hist?: Hist; refs?: number[] }
 export interface ChartData {
   bars: Bar[]; line?: { time: number; value: number }[]; lines?: Line[]; hist?: Hist | null;
-  levels?: Level[]; marks?: Mark[];
+  panes?: Pane[]; levels?: Level[]; marks?: Mark[];
 }
 
 // IST labels, like the rest of the page (data is in UTC epoch seconds)
-const hm = (t: number) =>
-  new Date(t * 1000).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false });
+const hm = (t: number) => {
+  const d = new Date(t * 1000);
+  const s = d.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false });
+  // a session's first candle (and every daily candle) is labelled with its date
+  return s === "09:15" ? d.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short" }) : s;
+};
 
 /** One candlestick chart that reloads itself every `everyMs`. Read-only. */
 export function PriceChart({ title, load, everyMs, height = 280, deps }: {
@@ -56,8 +62,7 @@ export function PriceChart({ title, load, everyMs, height = 280, deps }: {
     });
     const line = chart.addLineSeries({ color: "#38bdf8", lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
     const extra: ISeriesApi<"Line">[] = [];
-    let hist: ISeriesApi<"Histogram"> | null = null;
-    let histLine: IPriceLine | null = null;
+    const paneSeries = new Map<string, { lines: ISeriesApi<"Line">[]; hist: ISeriesApi<"Histogram"> | null; refs: IPriceLine[] }>();
     let lines: IPriceLine[] = [];
     let alive = true;
     let first = true;
@@ -74,18 +79,30 @@ export function PriceChart({ title, load, everyMs, height = 280, deps }: {
             extra[i].setData(l.points as never);
           });
           for (let i = (d.lines ?? []).length; i < extra.length; i++) extra[i].setData([]);
-          if (d.hist) {
-            if (!hist) {
-              hist = chart.addHistogramSeries({ priceScaleId: "hist", priceLineVisible: false, lastValueVisible: true });
-              chart.priceScale("hist").applyOptions({ scaleMargins: { top: 0.78, bottom: 0 } });
-              candles.priceScale().applyOptions({ scaleMargins: { top: 0.05, bottom: 0.25 } });
-            }
-            hist.setData(d.hist.points as never);
-            if (histLine) hist.removePriceLine(histLine);
-            histLine = d.hist.threshold !== undefined
-              ? hist.createPriceLine({ price: d.hist.threshold, color: "#22c55e", lineStyle: LineStyle.Dotted, lineWidth: 1, title: `${d.hist.name} ${d.hist.threshold}`, axisLabelVisible: false })
-              : null;
-          }
+          const panes: Pane[] = [...(d.panes ?? []), ...(d.hist ? [{ id: "hist", hist: d.hist, refs: d.hist.threshold !== undefined ? [d.hist.threshold] : [] }] : [])];
+          const H = panes.length ? Math.min(0.5, 0.17 * panes.length) : 0;
+          candles.priceScale().applyOptions({ scaleMargins: { top: 0.05, bottom: panes.length ? H + 0.03 : 0.1 } });
+          panes.forEach((p, i) => {
+            let ps = paneSeries.get(p.id);
+            if (!ps) { ps = { lines: [], hist: null, refs: [] }; paneSeries.set(p.id, ps); }
+            if (p.hist) {
+              if (!ps.hist) ps.hist = chart.addHistogramSeries({ priceScaleId: p.id, priceLineVisible: false, lastValueVisible: true });
+              ps.hist.setData(p.hist.points as never);
+            } else ps.hist?.setData([]);
+            (p.lines ?? []).forEach((l, j) => {
+              if (!ps.lines[j]) ps.lines[j] = chart.addLineSeries({ priceScaleId: p.id, lineWidth: 1, priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false });
+              ps.lines[j].applyOptions({ color: l.color, lineStyle: l.dashed ? LineStyle.Dashed : LineStyle.Solid });
+              ps.lines[j].setData(l.points as never);
+            });
+            for (let j = (p.lines ?? []).length; j < ps.lines.length; j++) ps.lines[j].setData([]);
+            const step = H / panes.length;
+            chart.priceScale(p.id).applyOptions({ scaleMargins: { top: 1 - H + i * step + 0.01, bottom: Math.max(0, H - (i + 1) * step) } });
+            const owner = ps.hist ?? ps.lines[0];
+            for (const r of ps.refs) owner?.removePriceLine(r);
+            ps.refs = owner ? (p.refs ?? []).map((v) => owner.createPriceLine({ price: v, color: "#64748b", lineStyle: LineStyle.Dotted, lineWidth: 1, title: "", axisLabelVisible: false })) : [];
+          });
+          for (const [id, ps] of paneSeries)
+            if (!panes.some((p) => p.id === id)) { ps.lines.forEach((x) => x.setData([])); ps.hist?.setData([]); }
           for (const l of lines) candles.removePriceLine(l);
           levelPrices = (d.levels ?? []).filter((l) => !l.dashed || l.title.startsWith("SL")).map((l) => l.price);
           lines = (d.levels ?? []).map((l) =>
