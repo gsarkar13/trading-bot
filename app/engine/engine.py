@@ -281,6 +281,8 @@ class TradingEngine:
         self._adopt_overrides: dict[str, list[dict[str, object]]] = {}
         self.breakers: dict[str, Breakers] = {}
         self.depth: dict[InstrumentKey, Depth] = {}
+        # 1-minute candles of traded options for the dashboard (epoch minute -> o,h,l,c)
+        self.opt_bars: dict[InstrumentKey, dict[int, list[float]]] = {}
         self.vix: float | None = None
         self.spot: dict[str, float] = {}
         self.last_tick_at: dict[str, dt.datetime] = {}
@@ -595,6 +597,30 @@ class TradingEngine:
             s.seen += 1
         self.last_bar[view.underlying] = view.bar
 
+    def _opt_candle(self, k: InstrumentKey, at: dt.datetime, px: float) -> None:
+        """Dashboard only: a light 1-minute candle of an option we trade(d) today."""
+        bars = self.opt_bars.get(k)
+        if bars is None:
+            if len(self.opt_bars) >= 40:  # bounded: drop the option charted longest ago
+                self.opt_bars.pop(next(iter(self.opt_bars)))
+            bars = self.opt_bars[k] = {}
+        m = int(at.timestamp()) // 60 * 60
+        b = bars.get(m)
+        if b is None:
+            bars[m] = [px, px, px, px]
+            if len(bars) > 420:
+                del bars[min(bars)]
+        else:
+            b[1], b[2], b[3] = max(b[1], px), min(b[2], px), px
+
+    @staticmethod
+    def entry_avg(p: LivePos) -> Decimal | None:
+        buys = [o for o in p.machine.orders.values() if o.side.value == "BUY" and o.filled]
+        q = sum(o.filled for o in buys)
+        if not q:
+            return None
+        return sum(((o.avg_price or Decimal(0)) * o.filled for o in buys), Decimal(0)) / q
+
     # ------------------------------------------------------------ market data
     async def on_tick(self, t: TickData) -> None:
         k = t.key
@@ -623,6 +649,10 @@ class TradingEngine:
 
     async def on_option_depth(self, k: InstrumentKey, d: Depth) -> None:
         self.depth[k] = d
+        if d.ltp is not None and (
+            k in self.opt_bars or any(p.key == k for p in self.positions.values())
+        ):
+            self._opt_candle(k, d.at, float(d.ltp))
         for b in self.paper.values():
             b.on_market(k, d)
         q = Quote(d.bid, d.ask, d.ltp, d.at)
@@ -1334,9 +1364,28 @@ class TradingEngine:
                     "qty": p.machine.long_qty,
                     "stop": p.stop,
                     "target": p.target,
+                    **self._pos_live(p),
                 }
                 for p in self.positions.values()
             ],
+        }
+
+    def _pos_live(self, p: LivePos) -> dict[str, object]:
+        """Prices for the dashboard's live trade view (premium in rupees per unit)."""
+        d = self.depth.get(p.key)
+        avg = self.entry_avg(p)
+        ltp = None if d is None or d.ltp is None else float(d.ltp)
+        bid = None if d is None or d.bid is None else float(d.bid)
+        q = p.machine.long_qty
+        return {
+            "direction": p.signal.direction,
+            "underlying": p.signal.underlying,
+            "opened_at": to_ist(p.opened_at).isoformat(timespec="seconds"),
+            "entry": None if avg is None else round(float(avg), 2),
+            "ltp": ltp,
+            # marked at the bid: what a sale would get now (same as the breakers)
+            "unrealized": None if avg is None or bid is None else round((bid - float(avg)) * q, 2),
+            "backstop": float(p.machine.backstop_trigger),
         }
 
 

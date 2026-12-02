@@ -37,7 +37,8 @@ from app.api.auth import Auth
 from app.config.schema import PlatformConfig
 from app.config.secrets import Secrets
 from app.core.timeutil import IST, to_ist
-from app.core.types import Mode
+from app.core.types import InstrumentKey, Mode
+from app.data.bars import Bar
 from app.data.resample import resample
 from app.data.store import load_bars
 from app.db.models import (
@@ -49,6 +50,7 @@ from app.db.models import (
     StrategyGateReport,
     Trade,
 )
+from app.db.models import Position as PositionRow
 from app.engine.engine import TradingEngine
 from app.engine.gate import evaluate_all, override_phrase
 from app.engine.gate import override as gate_override_fn
@@ -69,6 +71,8 @@ class ApiContext:
     engine: TradingEngine
     auth: Auth
     feeds: Callable[[], dict[str, Any]] = lambda: {}
+    # today's 1-minute candles of one option from the data broker (None: memory only)
+    option_history: Callable[[InstrumentKey, dt.date], list[Bar]] | None = None
     started_at: dt.datetime = field(default_factory=lambda: dt.datetime.now(dt.UTC))
 
 
@@ -106,6 +110,13 @@ class Move(BaseModel):
 
 def _ist(t: dt.datetime | None) -> str | None:
     return None if t is None else to_ist(t).isoformat(timespec="seconds")
+
+
+def _f(v: Any) -> float | None:
+    try:
+        return None if v is None else float(v)
+    except (TypeError, ValueError):
+        return None
 
 
 def _today_bounds(now: dt.datetime) -> tuple[dt.datetime, dt.datetime]:
@@ -606,6 +617,132 @@ def create_app(ctx: ApiContext) -> FastAPI:
             "ema200": [e for e in out_ema if e["time"] >= keep],
             "pdh": pd.high if pd else None,
             "pdl": pd.low if pd else None,
+        }
+
+    # ------------------------------------------------------------ live trade view
+    @app.get("/api/live")
+    async def live(shadow: bool = False, _: str = Depends(who)) -> list[dict[str, Any]]:
+        """Today's trades for the Live tab: open ones first, newest first. Read-only."""
+        a, b = _today_bounds(eng.now())
+        with Session(db) as s:
+            q = select(PositionRow).where(PositionRow.opened_at >= a, PositionRow.opened_at < b)
+            rows = [
+                r
+                for r in s.scalars(q.order_by(PositionRow.opened_at.desc()).limit(60))
+                if shadow or not r.book.startswith("SHADOW")
+            ]
+            uids = [r.position_uid for r in rows]
+            trades = {
+                t.position_uid: t
+                for t in s.scalars(select(Trade).where(Trade.position_uid.in_(uids)))
+            }
+            sigs = {
+                x.signal_uid: x
+                for x in s.scalars(
+                    select(SignalRow).where(
+                        SignalRow.signal_uid.in_([r.signal_uid for r in rows if r.signal_uid])
+                    )
+                )
+            }
+            ai = {
+                v.signal_uid: v
+                for v in s.scalars(
+                    select(AIVerdict).where(
+                        AIVerdict.signal_uid.in_(list(sigs)), AIVerdict.status == "OK"
+                    )
+                )
+            }
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            p = eng.positions.get(r.position_uid)
+            t = trades.get(r.position_uid)
+            sig = sigs.get(r.signal_uid or "")
+            v = ai.get(r.signal_uid or "")
+            lv: dict[str, Any] = eng._pos_live(p) if p is not None else {}
+            key = InstrumentKey.from_canonical(r.instrument_key)
+            out.append(
+                {
+                    "uid": r.position_uid,
+                    "open": p is not None,
+                    "book": r.book,
+                    "mode": r.mode,
+                    "strategy": r.strategy_id,
+                    "key": r.instrument_key,
+                    "underlying": key.underlying,
+                    "direction": sig.direction if sig else lv.get("direction"),
+                    "state": p.machine.state.value if p is not None else r.state,
+                    "qty": p.machine.long_qty if p is not None else r.qty_open,
+                    "opened_at": int(r.opened_at.timestamp()) if r.opened_at else None,
+                    "entry": lv.get("entry")
+                    if lv.get("entry") is not None
+                    else _f(r.avg_entry_price if r.avg_entry_price else (t and t.entry_price)),
+                    "ltp": lv.get("ltp"),
+                    "unrealized": lv.get("unrealized"),
+                    "backstop": lv.get("backstop", _f(r.backstop_sl_price)),
+                    "stop_underlying": p.stop if p is not None else _f(r.strategy_stop_underlying),
+                    "target_underlying": p.target if p is not None else _f(r.target_underlying),
+                    "reference": _f(sig.inputs.get("reference")) if sig else None,
+                    "exit": None
+                    if t is None
+                    else {
+                        "at": int(t.exit_at.timestamp()),
+                        "price": float(t.exit_price),
+                        "qty": t.qty,
+                        "gross": float(t.gross_pnl),
+                        "charges": float(t.charges_total),
+                        "net": float(t.net_pnl),
+                    },
+                    "checklist": sig.checklist if sig else {},
+                    "ai": None
+                    if v is None
+                    else {"approve": v.approve, "confidence": v.confidence, "reason": v.reason},
+                }
+            )
+        out.sort(key=lambda x: (not x["open"], -int(str(x["opened_at"] or 0))))
+        return out
+
+    hist_cache: dict[InstrumentKey, tuple[float, list[Bar]]] = {}
+
+    @app.get("/api/option-candles")
+    async def option_candles(key: str, _: str = Depends(who)) -> dict[str, Any]:
+        """Today's 1-minute candles of one option: the data broker's history (cached
+        30 s, so a chart left open costs ~2 requests a minute) merged with the candles
+        the engine builds from live quotes. Read-only; never touches orders."""
+        try:
+            k = InstrumentKey.from_canonical(key)
+        except (ValueError, KeyError) as e:
+            raise HTTPException(400, "not an instrument key") from e
+        if k.kind != "OPT":
+            raise HTTPException(400, "options only")
+        today = to_ist(eng.now()).date()
+        bars: dict[int, list[float]] = {}
+        if ctx.option_history is not None:
+            loop_now = asyncio.get_running_loop().time()
+            hit = hist_cache.get(k)
+            if hit is None or loop_now - hit[0] > 30:
+                try:
+                    got = await asyncio.to_thread(ctx.option_history, k, today)
+                except Exception:  # charts are best effort; trading never waits on them
+                    got = hit[1] if hit else []
+                hist_cache[k] = (loop_now, got)
+                if len(hist_cache) > 40:
+                    hist_cache.pop(next(iter(hist_cache)))
+            for bar in hist_cache[k][1]:
+                bars[int(bar.ts.timestamp())] = [bar.open, bar.high, bar.low, bar.close]
+        newest = max(bars) if bars else 0
+        for m, ohlc in eng.opt_bars.get(k, {}).items():
+            if m not in bars or m >= newest:  # live candles win for the newest minute
+                bars[m] = list(ohlc)
+        d = eng.depth.get(k)
+        return {
+            "key": key,
+            "bars": [
+                {"time": m, "open": o, "high": h, "low": lo, "close": c}
+                for m, (o, h, lo, c) in sorted(bars.items())
+            ],
+            "ltp": None if d is None or d.ltp is None else float(d.ltp),
+            "bid": None if d is None or d.bid is None else float(d.bid),
+            "ask": None if d is None or d.ask is None else float(d.ask),
         }
 
     @app.get("/api/settings")

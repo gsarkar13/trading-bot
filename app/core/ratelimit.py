@@ -57,6 +57,18 @@ class RateLimiter:
                 await asyncio.sleep(w)
             self.record()
 
+    def try_acquire(self, reserve_per_minute: int) -> bool:
+        """Non-blocking, for low-priority callers (dashboard charts): take a slot only if
+        one is free right now AND at least `reserve_per_minute` stay free in the minute,
+        so trading requests never wait behind a chart (invariant 9 spirit)."""
+        with self._tlock:
+            if self.wait_time() > 0:
+                return False
+            if len(self._calls) + reserve_per_minute >= self.per_minute:
+                return False
+            self.record()
+            return True
+
     def acquire_blocking(self) -> None:
         with self._tlock:
             while (w := self.wait_time()) > 0:
