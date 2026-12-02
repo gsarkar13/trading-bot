@@ -73,6 +73,8 @@ class ApiContext:
     feeds: Callable[[], dict[str, Any]] = lambda: {}
     # today's 1-minute candles of one option from the data broker (None: memory only)
     option_history: Callable[[InstrumentKey, dt.date], list[Bar]] | None = None
+    # the option chain view for (underlying, expiry epoch or None, strikes each side)
+    option_chain: Callable[[str, int | None, int], dict[str, Any]] | None = None
     started_at: dt.datetime = field(default_factory=lambda: dt.datetime.now(dt.UTC))
 
 
@@ -110,6 +112,9 @@ class Move(BaseModel):
 
 def _ist(t: dt.datetime | None) -> str | None:
     return None if t is None else to_ist(t).isoformat(timespec="seconds")
+
+
+CHAIN_TTL_S = 5.0  # option chain cache, shared by every viewer
 
 
 def _f(v: Any) -> float | None:
@@ -744,6 +749,37 @@ def create_app(ctx: ApiContext) -> FastAPI:
             "bid": None if d is None or d.bid is None else float(d.bid),
             "ask": None if d is None or d.ask is None else float(d.ask),
         }
+
+    chain_cache: dict[tuple[str, int | None, int], tuple[float, dict[str, Any]]] = {}
+
+    @app.get("/api/option-chain")
+    async def option_chain(
+        u: str = "NIFTY", expiry: int | None = None, n: int = 20, _: str = Depends(who)
+    ) -> dict[str, Any]:
+        """Live option chain with greeks, PCR and max pain. Shared 5 s cache; requests to
+        the broker only while trading keeps its request headroom, else the last chain is
+        shown marked stale. Read-only."""
+        if u not in cfg.recorder.underlyings:
+            raise HTTPException(400, "unknown underlying")
+        if ctx.option_chain is None:
+            raise HTTPException(503, "no data connection on this host")
+        n = max(1, min(n, 50))  # Fyers allows up to 50 strikes each side
+        ck = (u, expiry, n)
+        now = asyncio.get_running_loop().time()
+        hit = chain_cache.get(ck)
+        if hit is not None and now - hit[0] < CHAIN_TTL_S:
+            return {**hit[1], "stale": False}
+        try:
+            view = await asyncio.to_thread(ctx.option_chain, u, expiry, n)
+        except Exception as e:
+            if hit is None:
+                raise HTTPException(503, f"option chain not available now: {e}") from e
+            return {**hit[1], "stale": True, "note": str(e)[:160]}
+        view["taken_at"] = _ist(eng.now())
+        chain_cache[ck] = (now, view)
+        if len(chain_cache) > 12:
+            chain_cache.pop(next(iter(chain_cache)))
+        return {**view, "stale": False}
 
     @app.get("/api/settings")
     async def settings(_: str = Depends(who)) -> dict[str, Any]:

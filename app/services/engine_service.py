@@ -235,6 +235,25 @@ class EngineService:
         bars: list[Bar] = self.client.history(self.smap.symbol(key), "1", day, day, background=True)
         return bars
 
+    def _option_chain(self, u: str, expiry: int | None, n: int) -> dict[str, Any]:
+        """Dashboard option chain (in a thread, background priority)."""
+        from app.api.chain_view import chain_view
+        from app.services.recorder import UNDERLYING_SYMBOL
+
+        if self.client is None:
+            raise RuntimeError("no data connection")
+        resp = self.client.option_chain(
+            UNDERLYING_SYMBOL[u], n, expiry, greeks=True, background=True
+        )
+
+        def key_for(sym: str) -> str | None:
+            try:
+                return self.smap.key_for(sym).canonical
+            except Exception:
+                return None
+
+        return chain_view(resp, key_for)
+
     async def _clock_checks(self) -> None:
         """Clock drift every `clock_check_seconds` (invariant 6). Unknown or too large
         blocks new entries; the alert goes out when that changes, not on every check."""
@@ -320,6 +339,7 @@ class EngineService:
                 auth,
                 feeds=lambda: dict(self.rec.stats.socket_events),
                 option_history=self._option_history,
+                option_chain=self._option_chain,
             )
         )
         hosts = [d.bind_host]

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ApiError, get, post } from "./api";
 import { Chart } from "./Chart";
 import { Live } from "./Live";
+import { OptionChain } from "./OptionChain";
 import { Checklists, Positions, SemiTasks } from "./Panels";
 import { Books, Events, Gate, Journal, Ledger, Settings, Strategies } from "./Tables";
 import { TopBar } from "./TopBar";
@@ -23,7 +24,7 @@ function Login({ done }: { done: () => void }) {
   );
 }
 
-const TABS = ["Trade", "Live", "Strategies", "Ledger", "Events", "Review", "Settings"] as const;
+const TABS = ["Trade", "Live", "Options", "Strategies", "Ledger", "Events", "Review", "Settings"] as const;
 
 export default function App() {
   const [s, setS] = useState<Status | null>(null);
@@ -111,6 +112,7 @@ export default function App() {
         </div>
       )}
       {tab === "Live" && <Live openUids={openUids} nowIso={s.now_ist} />}
+      {tab === "Options" && <OptionChain underlyings={Object.keys(s.last_tick).length ? Object.keys(s.last_tick) : ["NIFTY", "BANKNIFTY"]} />}
       {tab === "Strategies" && <><Strategies onError={setErr} /><Gate onError={setErr} /><Books /></>}
       {tab === "Ledger" && <Ledger />}
       {tab === "Events" && <Events />}
