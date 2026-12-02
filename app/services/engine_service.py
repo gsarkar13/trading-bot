@@ -232,7 +232,7 @@ class EngineService:
         client's rate limiter is shared with the engine's own data requests)."""
         if self.client is None:
             return []
-        bars: list[Bar] = self.client.history(self.smap.symbol(key), "1", day, day)
+        bars: list[Bar] = self.client.history(self.smap.symbol(key), "1", day, day, background=True)
         return bars
 
     async def _clock_checks(self) -> None:

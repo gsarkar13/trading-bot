@@ -88,10 +88,21 @@ class FyersClient:
         )
         self._limiter = limiter
 
+    # requests the dashboard may make only while this many per-minute slots stay free
+    background_reserve_per_minute = 15
+
     def _call(
-        self, what: str, fn: Callable[[dict[str, Any]], Any], data: dict[str, Any]
+        self,
+        what: str,
+        fn: Callable[[dict[str, Any]], Any],
+        data: dict[str, Any],
+        background: bool = False,
     ) -> dict[str, Any]:
-        self._limiter.acquire_blocking()
+        if background:
+            if not self._limiter.try_acquire(self.background_reserve_per_minute):
+                raise RateLimitedError(f"{what}: skipped, keeping request headroom for trading")
+        else:
+            self._limiter.acquire_blocking()
         return check(fn(data), what)
 
     def history(
@@ -102,6 +113,7 @@ class FyersClient:
         end: dt.date,
         cont_flag: bool = False,
         oi_flag: bool = False,
+        background: bool = False,
     ) -> list[Bar]:
         limit = MAX_DAILY_DAYS if resolution in ("D", "1D") else MAX_INTRADAY_DAYS
         if (end - start).days + 1 > limit:
@@ -115,17 +127,26 @@ class FyersClient:
             "cont_flag": "1" if cont_flag else "0",
             "oi_flag": "1" if oi_flag else "0",
         }
-        return parse_candles(self._call(f"history {symbol}", self._m.history, data))
+        return parse_candles(
+            self._call(f"history {symbol}", self._m.history, data, background=background)
+        )
 
     def option_chain(
-        self, symbol: str, strikecount: int, expiry_epoch: int | None = None
+        self,
+        symbol: str,
+        strikecount: int,
+        expiry_epoch: int | None = None,
+        greeks: bool = False,
+        background: bool = False,
     ) -> dict[str, Any]:
         data: dict[str, Any] = {
             "symbol": symbol,
             "strikecount": strikecount,
             "timestamp": str(expiry_epoch) if expiry_epoch else "",
         }
-        return self._call(f"optionchain {symbol}", self._m.optionchain, data)
+        if greeks:
+            data["greeks"] = "1"
+        return self._call(f"optionchain {symbol}", self._m.optionchain, data, background=background)
 
     def quotes(self, symbols: Sequence[str]) -> dict[str, Any]:
         return self._call("quotes", self._m.quotes, {"symbols": ",".join(symbols)})

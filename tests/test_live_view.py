@@ -79,3 +79,43 @@ def test_option_candles_reject_non_options(migrated_engine: Engine, tmp_path: Pa
     assert c.get("/api/option-candles?key=garbage").status_code == 400
     assert c.post("/api/logout", headers={"X-Algo": "1"}).status_code == 200
     assert c.get("/api/live").status_code == 401
+
+
+def test_dashboard_requests_never_take_the_last_slots() -> None:
+    from app.core.ratelimit import RateLimiter
+
+    t = [0.0]
+    rl = RateLimiter(3, 20, clock=lambda: t[0])
+    assert rl.try_acquire(reserve_per_minute=15)  # 1 used, 19 free
+    t[0] += 1.1
+    for _ in range(4):
+        rl.record()  # the engine's own requests
+        t[0] += 0.4
+    assert not rl.try_acquire(reserve_per_minute=15)  # 5 used: 15 must stay free
+    assert rl.try_acquire(reserve_per_minute=10)
+
+
+def test_background_history_is_skipped_when_busy(tmp_path: Path) -> None:
+    import pytest
+
+    from app.adapters.base import RateLimitedError
+    from app.adapters.fyers.client import FyersClient
+    from app.core.ratelimit import RateLimiter
+
+    calls: list[dict[str, object]] = []
+
+    class M:
+        def __init__(self, **_: object) -> None:
+            pass
+
+        def history(self, data: dict[str, object]) -> dict[str, object]:
+            calls.append(data)
+            return {"s": "ok", "candles": []}
+
+    rl = RateLimiter(3, 20)
+    c = FyersClient("APP-100", "tok", rl, tmp_path, model_factory=M)
+    for _ in range(6):
+        rl.record()
+    with pytest.raises(RateLimitedError):
+        c.history("NSE:X", "1", dt.date(2026, 12, 2), dt.date(2026, 12, 2), background=True)
+    assert calls == []
