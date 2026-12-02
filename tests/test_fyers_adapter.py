@@ -265,3 +265,11 @@ def test_bare_auth_code_from_the_fyers_page_is_accepted() -> None:
         auth.parse_redirect(_fake_jwt({"sub": "access_token"}), "st8", now)  # wrong kind
     with pytest.raises(auth.LoginError, match="no auth_code found"):
         auth.parse_redirect("hello", "st8", now)
+
+
+def test_plan_limit_is_a_rate_limit_so_backfill_waits_and_retries() -> None:
+    from app.adapters.base import RateLimitedError
+
+    msg = "You've reached the Standard plan limit of 5 requests/second. Upgrade to Prime"
+    with pytest.raises(RateLimitedError):
+        check({"s": "error", "code": -360, "message": msg}, "history NSE:NIFTY26DECFUT")

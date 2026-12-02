@@ -47,7 +47,8 @@ class InstanceConfig(_Strict):
     max_clock_drift_ms: PosInt = 500
     ntp_server: str = "pool.ntp.org"
     ntp_fallback_servers: tuple[str, ...] = Field(
-        default=("time.google.com", "time.cloudflare.com", "time.aws.com"),
+        # 169.254.169.123 = Amazon Time Sync, reachable only on AWS (Lightsail uses it)
+        default=("169.254.169.123", "time.google.com", "time.cloudflare.com", "time.aws.com"),
         description="Asked in turn when the main NTP server doesn't answer (UDP can drop).",
     )
     clock_check_seconds: PosInt = Field(
