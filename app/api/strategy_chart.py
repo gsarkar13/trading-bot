@@ -28,9 +28,13 @@ from app.config.schema import (
     Ema200ReversalParams,
     EmaCrossParams,
     NarrowCprParams,
+    Nr7Params,
+    OrbAdxParams,
     PdhPdlParams,
     PdhPdlReversalParams,
+    PinBarVwapParams,
     PivotR1S1Params,
+    SupertrendParams,
 )
 from app.core.timeutil import to_ist
 from app.data.bars import Bar
@@ -144,12 +148,22 @@ LAB_PARAMS = (
     EmaCrossParams,
     Ema200ReversalParams,
     PdhPdlReversalParams,
+    SupertrendParams,
+    Nr7Params,
+    OrbAdxParams,
+    PinBarVwapParams,
 )
 
 
-def _lab_levels(params: BaseModel, bars: list[Bar]) -> dict[str, Any]:
-    """Levels of the five paper strategies, as their rules compute them (yesterday's
-    daily candle; EMAs on completed candles of the strategy's timeframe)."""
+def _lab_levels(
+    params: BaseModel, bars: list[Bar], fut_vol: dict[int, int] | None = None
+) -> dict[str, Any]:
+    """Levels of the paper strategies, as their rules compute them (yesterday's daily
+    candle; EMAs / Supertrend on completed candles of the strategy's timeframe; the day's
+    opening range; VWAP weighted by the future's volume)."""
+    from app.research.lab.ind import Supertrend as SupertrendInd
+
+    fut_vol = fut_vol or {}
     by_day: dict[dt.date, list[float]] = {}
     for b in bars:
         d = to_ist(b.ts).date()
@@ -166,6 +180,8 @@ def _lab_levels(params: BaseModel, bars: list[Bar]) -> dict[str, Any]:
             (f"ema{params.fast}", Aggregator(params.tf), EMA(params.fast, 1), params.slow * 2),
             (f"ema{params.slow}", Aggregator(params.tf), EMA(params.slow, 1), params.slow * 2),
         ]
+    elif isinstance(params, PinBarVwapParams):
+        emas = [("ema50", Aggregator(params.tf), EMA(50, 1), 50)]
     elif isinstance(params, Ema200ReversalParams):
         emas = [
             (
@@ -177,10 +193,39 @@ def _lab_levels(params: BaseModel, bars: list[Bar]) -> dict[str, Any]:
             for tf in sorted(set(params.timeframes))
         ]
     vals: dict[str, float | None] = {k: None for k, *_ in emas}
+    st_agg = st_ind = None
+    if isinstance(params, SupertrendParams):
+        st_agg, st_ind = Aggregator(params.tf), SupertrendInd(params.period, params.mult)
+        vals["supertrend"] = None
+    narrowest = {
+        d: by_day[days[i - 1]][0] - by_day[days[i - 1]][1]
+        <= min(by_day[x][0] - by_day[x][1] for x in days[max(0, i - params.days) : i])
+        for i, d in enumerate(days)
+        if isinstance(params, Nr7Params) and i >= params.days
+    }
+    day_hl: dict[dt.date, list[float]] = {}
+    vw: dict[dt.date, list[float]] = {}
     rows: list[dict[str, Any]] = []
     for b in bars:
         row: dict[str, Any] = {"ts": b.ts}
-        pd = prior.get(to_ist(b.ts).date())
+        today = to_ist(b.ts).date()
+        pd = prior.get(today)
+        if isinstance(params, OrbAdxParams):
+            hl = day_hl.setdefault(today, [b.high, b.low, 0])
+            if hl[2] < params.or_minutes:
+                hl[0], hl[1], hl[2] = max(hl[0], b.high), min(hl[1], b.low), hl[2] + 1
+            if hl[2] >= params.or_minutes:
+                row |= {"or_high": hl[0], "or_low": hl[1]}
+        if isinstance(params, PinBarVwapParams):
+            v = vw.setdefault(today, [0.0, 0.0])
+            w = float(fut_vol.get(int(b.ts.timestamp()), 0)) or 1.0
+            v[0] += (b.high + b.low + b.close) / 3 * w
+            v[1] += w
+            row["vwap"] = v[0] / v[1]
+        if st_agg is not None and st_ind is not None:
+            done = st_agg.add(b)
+            if done is not None:
+                vals["supertrend"] = st_ind.update(done)
         if pd is not None:
             h, lo, c = pd
             p = (h + lo + c) / 3
@@ -198,6 +243,8 @@ def _lab_levels(params: BaseModel, bars: list[Bar]) -> dict[str, Any]:
                 }
             elif isinstance(params, PdhPdlReversalParams):
                 row |= {"pdh": h, "pdl": lo}
+            elif isinstance(params, Nr7Params):
+                row |= {"pdh": h, "pdl": lo, "nr7_day": narrowest.get(today, False)}
             elif isinstance(params, CamarillaBreakoutParams):
                 r = (h - lo) * 1.1
                 row |= {"h4": c + r / 2, "h3": c + r / 4, "l3": c - r / 4, "l4": c - r / 2}
@@ -227,7 +274,7 @@ def strategy_chart(
     elif isinstance(params, PdhPdlParams):
         calc = _pdh_pdl(params, bars_1m)
     elif isinstance(params, LAB_PARAMS):
-        calc = _lab_levels(params, bars_1m)
+        calc = _lab_levels(params, bars_1m, fut_vol)
     else:
         raise ValueError(f"no chart for strategy {sid}")
     shown = [b for b in bars_1m if b.ts >= show_from]
@@ -316,6 +363,8 @@ def strategy_chart(
             "cpr_bottom": "#ef4444",
             "pdh": "#ef4444",
             "pdl": "#22c55e",
+            "or_high": "#22c55e",
+            "or_low": "#ef4444",
             "h4": "#22c55e",
             "h3": "#86efac",
             "l3": "#fca5a5",
@@ -330,7 +379,9 @@ def strategy_chart(
                 "dashed": k in colors,
                 "points": series(k),
             }
-            for i, k in enumerate(k for k in keys if k not in ("cpr_width_pct", "narrow"))
+            for i, k in enumerate(
+                k for k in keys if k not in ("cpr_width_pct", "narrow", "nr7_day")
+            )
         ]
     else:
         lines = [

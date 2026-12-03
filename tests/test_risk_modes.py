@@ -30,8 +30,9 @@ from app.engine.risk import (
 )
 from app.engine.sizing import size_lots
 from app.engine.strategy_table import ChangeRefused, StrategyTable
+from tests.brief_risk import section22
 
-CFG = load_config()
+CFG = section22(load_config())
 
 
 def ist(h: int, m: int, d: dt.date = dt.date(2026, 12, 2)) -> dt.datetime:

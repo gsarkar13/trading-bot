@@ -84,6 +84,30 @@ def write_report(path: Path, results: Sequence[StratResult], meta: dict[str, Any
         if base is not None:
             prow.append({**_rank_row(0, base), "Rank": "baseline"})
         _ranking(ps, prow)
+        together = meta.get("paper_combined") or {}
+        if together:
+            ps.append([])
+            ps.append(["All paper strategies TOGETHER (1 lot each, every trade taken)"])
+            ps.cell(ps.max_row, 1).font = Font(bold=True)
+            labels = {
+                "strategies": "Strategies",
+                "trades": "Trades",
+                "days_traded": "Days with a trade",
+                "net": "Net ₹ (after charges)",
+                "winning_days": "Winning days",
+                "losing_days": "Losing days",
+                "worst_day": "Worst day ₹",
+                "best_day": "Best day ₹",
+                "max_drawdown": "Worst drawdown ₹",
+                "max_positions_at_once": "Most positions open at once",
+                "max_premium_at_once": "Most premium tied up at once ₹",
+                "capital_needed": "Capital needed (largest of the rules below) ₹",
+                "capital_configured": "Capital configured ₹",
+            }
+            for k, label in labels.items():
+                ps.append(["", label, together.get(k)])
+            for k, v in (together.get("capital_by_rule") or {}).items():
+                ps.append(["", f"  capital for {k} ₹", v])
     _rest(wb, rank, meta)
     path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(path)

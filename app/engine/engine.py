@@ -924,17 +924,26 @@ class TradingEngine:
             return f"BLOCKED: entries halted ({self.state.halted})"
         if slot.live_lost:
             return "BLOCKED: LIVE lost this session (invariant 14)"
+        per_strategy = r.positions_per_underlying == "one_per_strategy"
         key = (book, self.last_bar[u].ts if u in self.last_bar else now)
-        if key in self.taken_this_candle and self.taken_this_candle[key] != slot.id:
+        if (
+            not per_strategy
+            and key in self.taken_this_candle
+            and self.taken_this_candle[key] != slot.id
+        ):
             return f"SUPERSEDED by {self.taken_this_candle[key]}"
         mine = [p for p in self.positions.values() if p.book == book]
-        on_u = [p for p in mine if p.signal.underlying == u]
+        on_u = [
+            p
+            for p in mine
+            if p.signal.underlying == u and (not per_strategy or p.slot.id == slot.id)
+        ]
         if on_u:
             other = on_u[0].slot.id
             return "BLOCKED: position open" if other == slot.id else f"SUPERSEDED by {other}"
         if len(mine) >= r.max_concurrent_positions:
             return f"SUPERSEDED: max {r.max_concurrent_positions} concurrent position(s)"
-        last = self.last_exit.get(book)
+        last = self.last_exit.get(f"{book}|{slot.id}" if per_strategy else book)
         if last is not None and now - last < dt.timedelta(minutes=r.cooldown_minutes_after_exit):
             return "BLOCKED: cooldown after exit"
         br = self._breakers(book).check(now, self._unrealized(book))
@@ -1289,6 +1298,9 @@ class TradingEngine:
                 self._booked[m.position_uid] = t.net_pnl
                 self._breakers(book).record_close(now, delta)
                 self.last_exit[book] = now
+                sid = lp.slot.id if lp else self.store.meta[m.position_uid].strategy_id
+                if sid:
+                    self.last_exit[f"{book}|{sid}"] = now  # per-strategy cooldown
                 self.alerts.emit(
                     "info",
                     "TRADE",

@@ -11,6 +11,7 @@ from app.config.schema import (
     Ema200HammerParams,
     PdhPdlParams,
     PlatformConfig,
+    RiskConfig,
     TimeGuards,
 )
 from app.config.secrets import Secrets
@@ -19,16 +20,27 @@ from app.core.types import InstanceRole, Mode
 
 def test_committed_default_loads_and_matches_section_22() -> None:
     cfg = load_config((DEFAULT_FILES[0],))
+    # the schema's defaults are the brief's section 22 ...
+    d = RiskConfig()
+    assert d.capital_inr == Decimal("50000") and d.risk_per_trade_inr == Decimal("1000")
+    assert (d.daily_loss.pct_of_capital, d.max_trades_per_day, d.max_consecutive_losses) == (
+        3,
+        3,
+        3,
+    )
+    assert d.max_concurrent_positions == 1 and d.positions_per_underlying == "one"
+    # ... and the committed config is the trader's ₹2 lakh multi-strategy plan (D81)
     r = cfg.risk
-    assert r.capital_inr == Decimal("50000")
+    assert r.capital_inr == Decimal("200000") and r.risk_per_trade_inr == Decimal("4000")
     assert not r.segment_allocation.enabled
     assert (
         r.daily_loss.pct_of_capital,
         r.weekly_loss.pct_of_capital,
         r.monthly_loss.pct_of_capital,
-    ) == (3, 8, 12)
-    assert r.max_trades_per_day == 3 and r.max_consecutive_losses == 3
-    assert r.max_lots == 1 and r.max_concurrent_positions == 1
+    ) == (5, 8, 12)
+    assert r.max_trades_per_day == 10 and r.max_consecutive_losses == 6
+    assert r.max_lots == 1 and r.max_concurrent_positions == 6
+    assert r.positions_per_underlying == "one_per_strategy"
     assert cfg.rate_limits.order_ops_per_second == 4
     tg = cfg.time_guards
     assert (tg.no_entry_start, tg.no_entry_end, tg.last_entry, tg.square_off) == (
@@ -56,7 +68,7 @@ def test_host_override_deep_merges(tmp_path: Path) -> None:
     assert cfg.instance.instance_id == "AWS1"
     assert cfg.instance.instance_role is InstanceRole.EXECUTION
     assert cfg.risk.max_lots == 2
-    assert cfg.risk.daily_loss.pct_of_capital == 3  # untouched sibling kept
+    assert cfg.risk.daily_loss.pct_of_capital == 5  # untouched sibling kept
 
 
 def test_unknown_keys_rejected(tmp_path: Path) -> None:

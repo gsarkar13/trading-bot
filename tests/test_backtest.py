@@ -11,6 +11,7 @@ from app.data.bars import Bar
 from app.data.store import upsert_bars
 from app.research.backtest import Trade, apply_breakers
 from app.tools import backtest as bt
+from tests.brief_risk import section22
 from tests.helpers import ist, trading_days
 
 M = dt.timedelta(minutes=1)
@@ -56,7 +57,7 @@ def seed(engine: Engine) -> None:
 
 @pytest.fixture
 def cfg(tmp_path: Path) -> PlatformConfig:
-    base = load_config().model_dump(mode="json")
+    base = section22(load_config()).model_dump(mode="json")
     base["research"]["out_of_sample_from"] = LAST.isoformat()
     base["research"]["frozen_registry"] = str(tmp_path / "frozen.json")
     base["research"]["bootstrap_samples"] = 200

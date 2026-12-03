@@ -86,6 +86,13 @@ class RiskConfig(_Strict):
     risk_per_trade_inr: Decimal = Decimal("1000")
     max_lots: PosInt = 1
     max_concurrent_positions: PosInt = 1
+    # Portfolio book: "one" open position per underlying across ALL strategies (the
+    # brief's default, section 9.2), or "one_per_strategy": each strategy may hold its own
+    # position on the same underlying (the trader's multi-strategy plan, D81). Either way
+    # max_concurrent_positions, the daily trade count and the loss limits are shared;
+    # with "one_per_strategy" the same-candle SUPERSEDED rule and the cooldown after an
+    # exit apply per strategy.
+    positions_per_underlying: Literal["one", "one_per_strategy"] = "one"
     max_premium_pct_of_capital: Pct = 40
     cooldown_minutes_after_exit: Annotated[int, Field(ge=0)] = 10
     max_backstop_loss_multiple_of_risk: NonNegFloat = Field(
@@ -306,6 +313,43 @@ class PdhPdlReversalPullbackParams(PdhPdlReversalParams):
     pullback_pct: Annotated[float, Field(gt=0, lt=1)] = 0.3
 
 
+class SupertrendParams(_Strict):
+    """Supertrend direction change; stop at the Supertrend line (Backtest Lab pick)."""
+
+    underlyings: tuple[str, ...] = ("NIFTY",)
+    tf: Literal[5, 15] = 15
+    rr: Annotated[float, Field(gt=0)] = 2.0
+    period: PosInt = 7
+    mult: Annotated[float, Field(gt=0)] = 3.0
+
+
+class Nr7Params(_Strict):
+    """Yesterday was the narrowest range of 7 days: trade its breakout (Lab pick)."""
+
+    underlyings: tuple[str, ...] = ("NIFTY",)
+    tf: Literal[5, 15] = 5
+    rr: Annotated[float, Field(gt=0)] = 1.5
+    days: PosInt = 7
+
+
+class OrbAdxParams(_Strict):
+    """Opening-range breakout, only when ADX(14) shows a trend (Lab pick)."""
+
+    underlyings: tuple[str, ...] = ("NIFTY",)
+    tf: Literal[5, 15] = 5
+    rr: Annotated[float, Field(gt=0)] = 2.0
+    or_minutes: Literal[5, 15, 30, 60] = 30
+    adx_min: NonNegFloat = 20
+
+
+class PinBarVwapParams(_Strict):
+    """Hammer / shooting star rejecting VWAP, with the 50-EMA (trader's pick)."""
+
+    underlyings: tuple[str, ...] = ("NIFTY",)
+    tf: Literal[5, 15] = 15
+    rr: Annotated[float, Field(gt=0)] = 2.0
+
+
 # Params model for each implemented strategy id. Placeholders have none.
 STRATEGY_PARAMS: dict[str, type[BaseModel]] = {
     "ema200_hammer_rvol_oi": Ema200HammerParams,
@@ -314,11 +358,11 @@ STRATEGY_PARAMS: dict[str, type[BaseModel]] = {
     "pivot_cpr_15m": NarrowCprParams,
     "camarilla_breakout_5m": CamarillaBreakoutParams,
     "ema9_21_15m": EmaCrossParams,
-    "ema200_reversal_1m": Ema200PullbackParams,
-    "ema200_reversal_1m_last1": Ema200PullbackLast1Params,
     "ema200_reversal_1m_avg3": Ema200PullbackAvg3Params,
-    "pdh_pdl_reversal_15m": PdhPdlReversalParams,
-    "pdh_pdl_reversal_1m": PdhPdlReversalPullbackParams,
+    "supertrend_7_3_15m": SupertrendParams,
+    "nr7_r1.5": Nr7Params,
+    "orb30_adx": OrbAdxParams,
+    "pinbar_vwap_15m": PinBarVwapParams,
 }
 
 

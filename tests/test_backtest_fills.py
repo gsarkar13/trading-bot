@@ -29,6 +29,7 @@ from app.strategies.base import (
     WarmupRequirement,
 )
 from app.strategies.ema200_hammer import trail_exit
+from tests.brief_risk import section22
 from tests.helpers import ist
 
 M = dt.timedelta(minutes=1)
@@ -93,7 +94,7 @@ def run(
     option_bars: dict[str, dict[dt.datetime, Bar]] | None = None,
     day: dt.date = WED,
 ) -> tuple[Any, Any]:
-    cfg = cfg or load_config()
+    cfg = cfg or section22(load_config())
     Stub.plan, Stub.trail = plan, trail
     prev = day - dt.timedelta(days=1)
     u = UnderlyingData(
@@ -180,7 +181,7 @@ def test_trailing_stop_moves_and_exits() -> None:
 
 
 def test_expiry_day_skip_policy() -> None:
-    base = load_config().model_dump(mode="json")
+    base = section22(load_config()).model_dump(mode="json")
     base["contracts"]["nifty_expiry_day"] = "skip"
     cfg = PlatformConfig.model_validate(base)
     r, _ = run(
@@ -212,7 +213,7 @@ def test_layer3_uses_recorded_option_candles() -> None:
 
 
 def test_backstop_check_bites_when_its_multiple_is_raised() -> None:
-    base = load_config().model_dump(mode="json")
+    base = section22(load_config()).model_dump(mode="json")
     base["contracts"]["backstop_delta_multiple"] = 3.0
     _, pricer = run(day_bars(WED, {}), {}, cfg=PlatformConfig.model_validate(base))
     # premium stop of 10 points x 65 = Rs 650 fits the Rs 1,000 budget for 1 lot, but the
@@ -294,7 +295,7 @@ def test_chain_points_keep_only_the_traded_expiry_on_expiry_day(migrated_engine:
 def test_weekly_loss_breaker(tmp_path: Path) -> None:
     from app.research.backtest import Leg, Trade, apply_breakers
 
-    cfg = load_config()  # weekly limit 8% of 50,000 = 4,000; daily 1,500
+    cfg = section22(load_config())  # weekly limit 8% of 50,000 = 4,000; daily 1,500
     trades = []
     for i, d in enumerate(
         [dt.date(2026, 11, 23), dt.date(2026, 11, 24), dt.date(2026, 11, 25), dt.date(2026, 11, 26)]
