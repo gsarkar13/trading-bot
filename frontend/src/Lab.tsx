@@ -16,7 +16,7 @@ interface Report {
 interface Status {
   running: boolean; market_hours: boolean;
   pending: { job: string; ids: string[]; requested: string } | null;
-  progress: { state?: string; done?: number; total?: number; current?: string; elapsed_s?: number; error?: string; file?: string };
+  progress: { state?: string; job?: string; done?: number; total?: number; current?: string; elapsed_s?: number; error?: string; file?: string };
 }
 
 const VCOL: Record<string, string> = {
@@ -97,6 +97,7 @@ export function Lab() {
   const [st, setSt] = useState<Status | null>(null);
   const [reports, setReports] = useState<Report[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
+  const [myJob, setMyJob] = useState<string | null>(null); // the run started from this page
 
   useEffect(() => {
     get<Def[]>("/api/lab/catalog").then((d) => { setDefs(d); setSel(new Set(d.map((x) => x.id))); }).catch((e: Error) => setMsg(e.message));
@@ -126,9 +127,25 @@ export function Lab() {
     setSel(s);
   };
   const run = () =>
-    post<{ state: string; note?: string }>("/api/lab/run", { ids: [...sel], date_from: from || null, date_to: to || null })
-      .then((r) => setMsg(r.state === "queued" ? `Queued: ${r.note}` : "Started. Progress shows below; the report appears when it finishes."))
+    post<{ state: string; note?: string; job: string }>("/api/lab/run", { ids: [...sel], date_from: from || null, date_to: to || null })
+      .then((r) => {
+        setMyJob(r.job);
+        setMsg(r.state === "queued" ? `Queued: ${r.note}` : "Started. Progress shows below; the report appears when it finishes.");
+      })
       .catch((e: Error) => setMsg(e.message));
+
+  // replace the "Started"/"Queued" note once that run has finished or failed
+  useEffect(() => {
+    const p = st?.progress;
+    if (!myJob || !p || st?.running) return;
+    if (p.state === "done" && p.job === myJob) {
+      setMsg(`Finished in ${Math.max(1, Math.round((p.elapsed_s ?? 0) / 60))} min: the new report is at the top of Reports below.`);
+      setMyJob(null);
+    } else if (p.state === "failed" && (p.job === myJob || !p.job)) {
+      setMsg(null); // the failure itself is shown in red below
+      setMyJob(null);
+    }
+  }, [st, myJob]);
 
   const p = st?.progress ?? {};
   const busy = st?.running || !!st?.pending;
