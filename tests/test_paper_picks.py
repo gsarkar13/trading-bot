@@ -14,6 +14,7 @@ import pytest
 from pydantic import BaseModel
 from sqlalchemy import Engine
 
+from app.adapters.base import TickData
 from app.config.loader import load_config
 from app.config.schema import (
     STRATEGY_PARAMS,
@@ -22,7 +23,6 @@ from app.config.schema import (
     PlatformConfig,
     StrategyEntry,
 )
-from app.adapters.base import TickData
 from app.core.types import InstrumentKey
 from app.data.bars import Bar
 from app.indicators.core import EMA
