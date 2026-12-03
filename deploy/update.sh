@@ -30,4 +30,5 @@ fi
 as_algo .venv/bin/python -m app.tools.init_db
 bash deploy/linux_setup.sh >/dev/null  # refresh units if they changed
 systemctl restart algo-watchdog.service || true
+systemctl restart algo-lab.service || true
 echo "Updated to $(as_algo git rev-parse --short HEAD). The engine starts at 08:50 IST on weekdays."

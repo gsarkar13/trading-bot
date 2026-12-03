@@ -1,0 +1,19 @@
+[Unit]
+Description=Algo Backtest Lab (always on; read-only; runs backtests outside market hours)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@REPO@
+Environment=PYTHONUNBUFFERED=1
+ExecStart=@REPO@/.venv/bin/python -m app.services.lab_service
+Restart=always
+RestartSec=15
+# the backtest it starts runs in this cgroup too: keep the whole lab well inside the box
+MemoryMax=900M
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

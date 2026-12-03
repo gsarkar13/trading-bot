@@ -129,6 +129,16 @@ Normal alerts: login reminder, "resumed …" after a restart, each paper entry/e
 
 ---
 
+## 3.2 Backtest Lab (any time outside market hours)
+Open **http://100.67.62.112:8601** (or the dashboard's **Backtest** tab), log in with the
+dashboard password, tick strategies (all are ticked), press **Run**, wait (about a minute
+per few months of data for all strategies), then **Download spreadsheet**. More history
+means more trustworthy results: after 15:45, `sudo algo-tool backfill --from <a year+ back>
+--to <yesterday>` (Fyers keeps about a year of 1-minute data; older chunks are refused).
+From the command line: `sudo algo-tool lab list` and
+`sudo algo-tool lab run --ids all` (the spreadsheet lands in `reports/lab/`).
+Status: `systemctl status algo-lab`; a run started by the tab logs to `reports/lab/last_run.log`.
+
 ## 4. Start, stop, update
 
 - Status: `systemctl status algo-engine algo-watchdog`

@@ -348,6 +348,7 @@ class DatabaseConfig(_Strict):
 class DashboardConfig(_Strict):
     bind_host: str = "127.0.0.1"
     port: PosInt = 8600
+    lab_port: PosInt = 8601  # the always-on Backtest Lab service (same hosts, same password)
     extra_bind_hosts: tuple[str, ...] = Field(
         default=(), description="e.g. the Tailscale IP. Never 0.0.0.0 without HTTPS + login."
     )

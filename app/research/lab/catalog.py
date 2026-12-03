@@ -1,0 +1,457 @@
+"""The strategy lab's catalog: ~110 strategies from the families in `families.py` plus
+the two production strategies, each with a stable id, a readable name and a one-line
+description. Variants differ by timeframe, target (rr) or one setting; nothing here was
+tuned on data (the settings are the textbook / most-quoted ones)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from app.research.lab import families as F
+from app.research.lab.base import LabParams, LabStrategy
+from app.strategies.base import StrategyPlugin
+
+
+@dataclass(frozen=True)
+class StrategyDef:
+    id: str
+    name: str
+    family: str
+    description: str
+    make: Callable[[], StrategyPlugin]
+    params: dict[str, Any] = field(default_factory=dict)
+    production: bool = False  # one of the platform's live strategies
+
+
+def _lab(cls: type[LabStrategy], sid: str, name: str, desc: str, **params: Any) -> StrategyDef:
+    p = LabParams(**params)
+    return StrategyDef(sid, name, cls.family, desc, lambda: cls(sid, p), dict(p.model_dump()))
+
+
+def _tfn(tf: int) -> str:
+    return f"{tf}m"
+
+
+def build_catalog() -> list[StrategyDef]:
+    out: list[StrategyDef] = []
+    add = out.append
+    # opening range breakouts
+    for m in (5, 15, 30):
+        for rr in (1.5, 2.0):
+            for half in (False, True):
+                add(
+                    _lab(
+                        F.OpeningRange,
+                        f"orb{m}_r{rr:g}{'_half' if half else ''}",
+                        f"ORB {m}-min, {rr:g}R, stop {'mid-range' if half else 'other side'}",
+                        f"Break of the first {m} minutes' high/low on 5m closes (until 13:00).",
+                        tf=5,
+                        rr=rr,
+                        or_min=m,
+                        half_stop=half,
+                    )
+                )
+    for m in (15, 30):
+        add(
+            _lab(
+                F.OpeningRange,
+                f"orb{m}_vwap",
+                f"ORB {m}-min + VWAP filter, 2R",
+                "ORB only when price is on the breakout side of VWAP.",
+                tf=5,
+                rr=2.0,
+                or_min=m,
+                vwap=True,
+            )
+        )
+        add(
+            _lab(
+                F.OpeningRange,
+                f"orb{m}_adx",
+                f"ORB {m}-min + ADX>20, 2R",
+                "ORB only when the 5m ADX(14) shows a trend (>20).",
+                tf=5,
+                rr=2.0,
+                or_min=m,
+                adx_min=20,
+            )
+        )
+    for rr in (1.5, 2.0):
+        add(
+            _lab(
+                F.OpeningRange,
+                f"ib60_r{rr:g}",
+                f"Initial balance (60-min) breakout, {rr:g}R",
+                "Break of the first hour's high/low.",
+                tf=5,
+                rr=rr,
+                or_min=60,
+            )
+        )
+    for first in (5, 15):
+        for rr in (1.5, 2.0):
+            add(
+                _lab(
+                    F.FirstCandleBreak,
+                    f"first{first}_r{rr:g}",
+                    f"First {first}-min candle breakout, {rr:g}R",
+                    f"Break of the day's first {first}-minute candle (until 12:00).",
+                    tf=5,
+                    rr=rr,
+                    first=first,
+                )
+            )
+    # previous-day levels
+    for tf in (1, 5, 15):
+        add(
+            _lab(
+                F.PrevDayBreak,
+                f"pdhl_break_{tf}m",
+                f"PDH/PDL breakout, {_tfn(tf)}, 2R",
+                "Close beyond yesterday's high/low + 0.25 ATR; stop 1.5 ATR.",
+                tf=tf,
+                rr=2.0,
+            )
+        )
+    add(
+        _lab(
+            F.PrevDayBreak,
+            "pdhl_break_5m_nobuf",
+            "PDH/PDL breakout, 5m, no buffer, 2R",
+            "Close beyond yesterday's high/low; stop 1.5 ATR.",
+            tf=5,
+            rr=2.0,
+            buf=0.0,
+        )
+    )
+    for tf in (5, 15):
+        for rr in (1.5, 2.0):
+            add(
+                _lab(
+                    F.PrevDaySweep,
+                    f"sweep_{tf}m_r{rr:g}",
+                    f"PDH/PDL liquidity sweep reversal, {_tfn(tf)}, {rr:g}R",
+                    "Price pokes beyond yesterday's high/low then closes back inside: fade it.",
+                    tf=tf,
+                    rr=rr,
+                )
+            )
+    for n in (4, 7):
+        for rr in (1.5, 2.0):
+            add(
+                _lab(
+                    F.NRBreakout,
+                    f"nr{n}_r{rr:g}",
+                    f"NR{n} day breakout, {rr:g}R",
+                    f"Yesterday had the narrowest range of {n} days: trade its breakout.",
+                    tf=5,
+                    rr=rr,
+                    n=n,
+                )
+            )
+    for tf in (5, 15):
+        for rr in (1.5, 2.0):
+            add(
+                _lab(
+                    F.InsideBar,
+                    f"inside_{tf}m_r{rr:g}",
+                    f"Inside bar breakout, {_tfn(tf)}, {rr:g}R",
+                    "Break of the mother candle, with the 20-EMA.",
+                    tf=tf,
+                    rr=rr,
+                )
+            )
+    for tf, n in ((5, 20), (15, 20), (5, 55)):
+        add(
+            _lab(
+                F.Donch,
+                f"donchian{n}_{tf}m",
+                f"Donchian {n} breakout, {_tfn(tf)}, 2R",
+                f"Close beyond the last {n} candles' high/low.",
+                tf=tf,
+                rr=2.0,
+                n=n,
+            )
+        )
+    for mode, label in (
+        ("cpr", "Narrow CPR breakout"),
+        ("r1s1", "Pivot R1/S1 breakout"),
+        ("bounce", "Pivot S1/R1 bounce"),
+    ):
+        for tf in (5, 15):
+            add(
+                _lab(
+                    F.Pivots,
+                    f"pivot_{mode}_{tf}m",
+                    f"{label}, {_tfn(tf)}, 2R",
+                    "Classic floor pivots from yesterday's high/low/close.",
+                    tf=tf,
+                    rr=2.0,
+                    mode=mode,
+                )
+            )
+    for mode, label in (
+        ("reversal", "Camarilla H3/L3 reversal"),
+        ("breakout", "Camarilla H4/L4 breakout"),
+    ):
+        for tf in (5, 15):
+            add(
+                _lab(
+                    F.Camarilla,
+                    f"camarilla_{mode}_{tf}m",
+                    f"{label}, {_tfn(tf)}, 1.5R",
+                    "Camarilla levels from yesterday.",
+                    tf=tf,
+                    rr=1.5,
+                    mode=mode,
+                )
+            )
+    # gaps and the open
+    for mode, label in (("go", "Gap and go"), ("fill", "Gap fill fade")):
+        for g in (0.3, 0.5):
+            add(
+                _lab(
+                    F.Gap,
+                    f"gap_{mode}_{g:g}",
+                    f"{label} (gap > {g:g}%), 2R",
+                    "Uses the first 15-minute candle after a gap.",
+                    tf=5,
+                    rr=2.0,
+                    mode=mode,
+                    min_gap=g,
+                )
+            )
+    for pct in (0.4, 0.6):
+        add(
+            _lab(
+                F.OpeningDrive,
+                f"opening_drive_{pct:g}",
+                f"Opening drive pullback (>{pct:g}% in 30 min), 2R",
+                "Strong first 30 minutes: buy the first pullback that resumes.",
+                tf=5,
+                rr=2.0,
+                pct=pct,
+            )
+        )
+    # trend following
+    for f_, s_ in ((9, 21), (5, 20), (20, 50)):
+        for tf in (5, 15):
+            add(
+                _lab(
+                    F.MACross,
+                    f"ema{f_}_{s_}_{tf}m",
+                    f"EMA {f_}/{s_} crossover, {_tfn(tf)}, 2R",
+                    "Fast EMA crosses the slow EMA; stop 1.5 ATR.",
+                    tf=tf,
+                    rr=2.0,
+                    fast=f_,
+                    slow=s_,
+                )
+            )
+    for tf in (5, 15):
+        add(
+            _lab(
+                F.MACross,
+                f"ema9_21_vwap_{tf}m",
+                f"EMA 9/21 crossover + VWAP, {_tfn(tf)}, 2R",
+                "Crossover only on the matching side of VWAP.",
+                tf=tf,
+                rr=2.0,
+                fast=9,
+                slow=21,
+                vwap=True,
+            )
+        )
+    for n, mult in ((10, 3.0), (7, 3.0), (10, 2.0)):
+        for tf in (5, 15):
+            add(
+                _lab(
+                    F.SupertrendFlip,
+                    f"supertrend_{n}_{mult:g}_{tf}m",
+                    f"Supertrend ({n},{mult:g}) flip, {_tfn(tf)}, 2R",
+                    "Trade the Supertrend direction change; stop at the line.",
+                    tf=tf,
+                    rr=2.0,
+                    n=n,
+                    mult=mult,
+                )
+            )
+    for tf in (5, 15):
+        add(
+            _lab(
+                F.SupertrendFlip,
+                f"supertrend_ema200_{tf}m",
+                f"Supertrend (10,3) + EMA200, {_tfn(tf)}, 2R",
+                "Supertrend flips only with the 200-EMA trend.",
+                tf=tf,
+                rr=2.0,
+                n=10,
+                mult=3.0,
+                ema200=True,
+            )
+        )
+    for tf in (5, 15):
+        for zero in (False, True):
+            add(
+                _lab(
+                    F.MACDCross,
+                    f"macd_{tf}m{'_zero' if zero else ''}",
+                    f"MACD cross{' (trend side of zero)' if zero else ''}, {_tfn(tf)}, 2R",
+                    "MACD(12,26,9) crosses its signal line.",
+                    tf=tf,
+                    rr=2.0,
+                    zero=zero,
+                )
+            )
+    for cls, key, label, desc in (
+        (
+            F.ADXPullback,
+            "adx_pullback",
+            "ADX>25 pullback to EMA20",
+            "Strong trend; buy the dip to the 20-EMA.",
+        ),
+        (F.PSARFlip, "psar", "Parabolic SAR flip + EMA50", "SAR flips in the 50-EMA's direction."),
+        (
+            F.HeikinAshiFlip,
+            "heikin_ashi",
+            "Heikin-Ashi colour change + EMA20",
+            "After 3+ candles of one colour.",
+        ),
+        (
+            F.ThreeCandle,
+            "three_candle",
+            "Three-candle momentum",
+            "Three strong candles in one direction.",
+        ),
+        (
+            F.StochStrat,
+            "stochastic",
+            "Stochastic cross from extremes + EMA50",
+            "%K/%D cross out of <20 / >80.",
+        ),
+        (F.Keltner, "keltner", "Keltner channel breakout", "Close outside EMA20 +- 2 ATR."),
+        (
+            F.SMAPullback,
+            "sma_pullback",
+            "SMA20 pullback in SMA50 trend",
+            "Close back over the 20-SMA in a trend.",
+        ),
+    ):
+        for tf in (5, 15):
+            add(_lab(cls, f"{key}_{tf}m", f"{label}, {_tfn(tf)}, 2R", desc, tf=tf, rr=2.0))
+    # VWAP and oscillators
+    for mode, label in (("cross", "VWAP cross + EMA20"), ("pullback", "VWAP pullback in trend")):
+        for tf in (5, 15):
+            add(
+                _lab(
+                    F.VWAPStrat,
+                    f"vwap_{mode}_{tf}m",
+                    f"{label}, {_tfn(tf)}, 2R",
+                    "VWAP from the futures volume, reset daily.",
+                    tf=tf,
+                    rr=2.0,
+                    mode=mode,
+                )
+            )
+    for mode, label in (
+        ("reversal", "RSI 30/70 reversal"),
+        ("momentum", "RSI 50 momentum + EMA50"),
+        ("rsi2", "RSI(2) dip in EMA200 trend"),
+    ):
+        for tf in (5, 15):
+            add(
+                _lab(
+                    F.RSIStrat,
+                    f"rsi_{mode}_{tf}m",
+                    f"{label}, {_tfn(tf)}, {1.5 if mode != 'momentum' else 2:g}R",
+                    "RSI on the strategy's timeframe.",
+                    tf=tf,
+                    rr=1.5 if mode != "momentum" else 2.0,
+                    mode=mode,
+                )
+            )
+    for mode, label in (
+        ("squeeze", "Bollinger squeeze breakout"),
+        ("revert", "Bollinger band re-entry"),
+    ):
+        for tf in (5, 15):
+            add(
+                _lab(
+                    F.BollStrat,
+                    f"bb_{mode}_{tf}m",
+                    f"{label}, {_tfn(tf)}, {2 if mode == 'squeeze' else 1.5:g}R",
+                    "Bollinger(20, 2).",
+                    tf=tf,
+                    rr=2.0 if mode == "squeeze" else 1.5,
+                    mode=mode,
+                )
+            )
+    # candle patterns
+    for at, tfs in (("ema", (5, 15)), ("vwap", (5,))):
+        for tf in tfs:
+            add(
+                _lab(
+                    F.Engulfing,
+                    f"engulfing_{at}_{tf}m",
+                    f"Engulfing at {at.upper()}, {_tfn(tf)}, 2R",
+                    "Engulfing candle touching the level, with the 50-EMA.",
+                    tf=tf,
+                    rr=2.0,
+                    at=at,
+                )
+            )
+    for at, tfs in (("vwap", (5, 15)), ("ema", (5,))):
+        for tf in tfs:
+            add(
+                _lab(
+                    F.PinBar,
+                    f"pinbar_{at}_{tf}m",
+                    f"Hammer/shooting star at {at.upper()}, {_tfn(tf)}, 2R",
+                    "Pin bar rejecting the level, with the 50-EMA.",
+                    tf=tf,
+                    rr=2.0,
+                    at=at,
+                )
+            )
+    return out
+
+
+def production_defs(cfg: Any) -> list[StrategyDef]:
+    """The platform's two live strategies, with their current settings."""
+    from app.config.loader import trade_config_hash
+    from app.config.schema import Ema200HammerParams, PdhPdlParams
+    from app.strategies.ema200_hammer import Ema200HammerRvolOi
+    from app.strategies.pdh_pdl import PdhPdlBreakout
+
+    s1, s2 = cfg.strategy_params("ema200_hammer_rvol_oi"), cfg.strategy_params("pdh_pdl_breakout")
+    assert isinstance(s1, Ema200HammerParams) and isinstance(s2, PdhPdlParams)
+    h1, h2 = (
+        trade_config_hash(cfg, "ema200_hammer_rvol_oi"),
+        trade_config_hash(cfg, "pdh_pdl_breakout"),
+    )
+    return [
+        StrategyDef(
+            "ema200_hammer_rvol_oi",
+            "EMA200 hammer + RVOL (live strategy 1)",
+            "Production",
+            "The live strategy: 15m trend, 1m EMA200 touch, hammer, RVOL>2 (OI filter off here).",
+            lambda: Ema200HammerRvolOi(s1, h1),
+            s1.model_dump(),
+            True,
+        ),
+        StrategyDef(
+            "pdh_pdl_breakout",
+            "PDH/PDL breakout (live strategy 2, baseline)",
+            "Production",
+            "The live baseline strategy with its current settings.",
+            lambda: PdhPdlBreakout(s2, h2),
+            s2.model_dump(),
+            True,
+        ),
+    ]
+
+
+def full_catalog(cfg: Any) -> list[StrategyDef]:
+    return [*production_defs(cfg), *build_catalog()]
