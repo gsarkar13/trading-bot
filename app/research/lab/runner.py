@@ -224,6 +224,7 @@ def run_lab(
         "time_guards": cfg.time_guards.model_dump(mode="json"),
         "pricing_notes": dict(pricer.notes),
     }
+    meta["paper_combined"] = combined(out, float(cfg.risk.capital_inr))
     return out, meta
 
 
@@ -237,3 +238,62 @@ def ranked(results: Sequence[StratResult]) -> list[StratResult]:
         "Not enough trades": 5,
     }
     return sorted(results, key=lambda r: (order.get(r.verdict, 9), -(r.score or -1e9)))
+
+
+def combined(
+    results: Sequence[StratResult], capital: float, bucket: str = "paper"
+) -> dict[str, Any]:
+    """The strategies of one bucket run TOGETHER, 1 lot each, every trade taken (as the
+    paper engine runs them with `positions_per_underlying: one_per_strategy`, before its
+    shared limits). Answers: how much would they make together, what is the worst day and
+    the worst losing stretch, how much premium is tied up at once, and what capital keeps
+    those within the risk limits (2% a trade, 5% a day, 10% drawdown, 40% premium)."""
+    picked = [r for r in results if r.sdef.bucket == bucket]
+    trades = [t for r in picked for t in r.trades if t.modeled.get(1.0) is not None]
+    if not trades:
+        return {}
+    day: dict[str, float] = defaultdict(float)
+    for t in trades:
+        day[to_ist(t.entry_at).date().isoformat()] += t.modeled[1.0].net_1lot
+    seq = [day[d] for d in sorted(day)]
+    dd = max_drawdown(seq)
+    # premium tied up at once: sweep entries/exits in time order
+    events: list[tuple[dt.datetime, float]] = []
+    for t in trades:
+        leg = t.modeled[1.0]
+        cost = leg.entry_premium * leg.lot_size
+        events.append((t.entry_at, cost))
+        events.append((t.exit_at or t.entry_at, -cost))
+    open_now = peak = 0.0
+    n_open = n_peak = 0
+    for _, c in sorted(events, key=lambda e: (e[0], e[1] > 0)):  # exits before entries
+        open_now += c
+        n_open += 1 if c > 0 else -1
+        peak, n_peak = max(peak, open_now), max(n_peak, n_open)
+    lot_risk = sorted(
+        abs(t.entry - t.stop) * 0.5 * t.modeled[1.0].lot_size for t in trades
+    )  # ~ATM delta 0.5
+    p95 = lot_risk[int(0.95 * (len(lot_risk) - 1))]
+    worst = min(seq)
+    need = {
+        "2% per trade (95th percentile trade)": p95 / 0.02,
+        "worst day within 5%": -worst / 0.05 if worst < 0 else 0.0,
+        "worst drawdown within 10%": dd / 0.10,
+        "premium at once within 40%": peak / 0.40,
+    }
+    return {
+        "strategies": len(picked),
+        "trades": len(trades),
+        "days_traded": len(seq),
+        "net": round(sum(seq), 2),
+        "winning_days": sum(1 for x in seq if x > 0),
+        "losing_days": sum(1 for x in seq if x < 0),
+        "worst_day": round(worst, 2),
+        "best_day": round(max(seq), 2),
+        "max_drawdown": round(dd, 2),
+        "max_positions_at_once": n_peak,
+        "max_premium_at_once": round(peak, 2),
+        "capital_needed": round(max(need.values()), -4),
+        "capital_by_rule": {k: round(v, -3) for k, v in need.items()},
+        "capital_configured": capital,
+    }

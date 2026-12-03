@@ -10,6 +10,11 @@ interface Top {
 }
 interface Report {
   job: string; file: string; strategies: number; verdicts: Record<string, number>; top: Top[]; paper?: Top[];
+  paper_combined?: {
+    strategies: number; trades: number; days_traded: number; net: number; winning_days: number; losing_days: number;
+    worst_day: number; max_drawdown: number; max_positions_at_once: number; max_premium_at_once: number;
+    capital_needed: number; capital_configured: number;
+  };
   finished: string; elapsed_s: number;
   meta: { from: string; to: string; trading_days: number; in_sample: string; out_of_sample: string };
 }
@@ -75,6 +80,15 @@ function ReportCard({ r, open }: { r: Report; open: boolean }) {
         <div>
           <div className="mb-1 font-semibold text-violet-300">Paper strategies (with the PDH/PDL baseline they must beat)</div>
           <TopTable rows={r.paper} />
+          {r.paper_combined && r.paper_combined.trades > 0 && (
+            <div className="mt-1 text-slate-300">
+              <b>All {r.paper_combined.strategies} together</b> (1 lot each): {r.paper_combined.trades} trades on {r.paper_combined.days_traded} days,
+              net <b>{rs(r.paper_combined.net)}</b>, winning/losing days {r.paper_combined.winning_days}/{r.paper_combined.losing_days},
+              worst day {rs(r.paper_combined.worst_day)}, worst drawdown {rs(r.paper_combined.max_drawdown)},
+              up to {r.paper_combined.max_positions_at_once} positions and {rs(r.paper_combined.max_premium_at_once)} premium at once.
+              Capital needed ≈ <b>{rs(r.paper_combined.capital_needed)}</b> (configured {rs(r.paper_combined.capital_configured)}).
+            </div>
+          )}
         </div>
       )}
       {show && (

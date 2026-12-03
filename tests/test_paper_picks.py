@@ -49,9 +49,16 @@ PICKS = (
     "pivot_cpr_15m",
     "camarilla_breakout_5m",
     "ema9_21_15m",
+    "ema200_reversal_1m_avg3",
+    "supertrend_7_3_15m",
+    "nr7_r1.5",
+    "orb30_adx",
+    "pinbar_vwap_15m",
+)
+DROPPED = (
+    "ema200_reversal",
     "ema200_reversal_1m",
     "ema200_reversal_1m_last1",
-    "ema200_reversal_1m_avg3",
     "pdh_pdl_reversal_15m",
     "pdh_pdl_reversal_1m",
 )
@@ -71,11 +78,12 @@ def test_the_paper_strategies_are_registered_configured_and_can_be_switched_on()
     slots = {s.id: s for s in build_slots(cfg)}
     assert set(PICKS) <= set(slots)
     # 200 EMA on 30-minute candles, twice over: 12,000 one-minute candles
-    for sid in ("ema200_reversal_1m", "ema200_reversal_1m_last1", "ema200_reversal_1m_avg3"):
-        assert slots[sid].warm_1m == 12000
-    # the immediate-entry version was dropped (D79): no plugin, so it cannot be switched on
-    assert "ema200_reversal" not in slots and get_plugin("ema200_reversal") is None
-    assert not can_activate("ema200_reversal")[0]
+    assert slots["ema200_reversal_1m_avg3"].warm_1m == 12000
+    assert slots["nr7_r1.5"].warm_1m == 9 * 375  # needs the last 7 daily ranges
+    assert slots["pinbar_vwap_15m"].warm_1m == 1500  # the 50-EMA on 15m candles
+    # dropped from paper (D79-D81): no plugin, so they cannot be switched on
+    for sid in DROPPED:
+        assert sid not in slots and get_plugin(sid) is None and not can_activate(sid)[0]
     assert slots["ema9_21_15m"].warm_1m == 4 * 21 * 15
     assert slots["pivot_r1s1_15m"].warm_1m == 750
     assert Ema200Reversal.data_needs(Ema200ReversalParams()).needs_futures_volume
@@ -357,14 +365,18 @@ def _vols(data: list[tuple[Bar, int]], prev3: list[int], setup: int) -> list[tup
 )
 def test_volume_rules_of_the_three_pullback_versions(setup_vol: int, expected: set[str]) -> None:
     fired = set()
-    for sid in ("ema200_reversal_1m", "ema200_reversal_1m_last1", "ema200_reversal_1m_avg3"):
-        cls = get_plugin(sid)
-        assert cls is not None
-        params = STRATEGY_PARAMS[sid](ema_period=20, timeframes=(15,))
+    versions = {
+        "ema200_reversal_1m": Ema200PullbackParams(vol_lookback=3, vol_rule="above_each"),
+        "ema200_reversal_1m_last1": Ema200PullbackParams(vol_lookback=1),
+        "ema200_reversal_1m_avg3": Ema200PullbackParams(vol_rule="above_average"),
+    }
+    for sid, p in versions.items():
+        params = p.model_copy(update={"ema_period": 20, "timeframes": (15,)})
         setup = _vols(_scenario(3000), [1000, 2000, 1000], setup_vol)
-        sigs = _run(cls(params, "h"), setup + _after(setup, [(0, -20), (-20, -12)]))  # type: ignore[arg-type]
+        sigs = _run(
+            Ema200ReversalPullback(params, "h"), setup + _after(setup, [(0, -20), (-20, -12)])
+        )
         if sigs:
-            assert sigs[0].strategy_id == sid
             fired.add(sid)
     assert fired == expected
 

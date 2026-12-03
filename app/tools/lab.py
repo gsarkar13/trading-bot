@@ -109,6 +109,7 @@ def run(ids: list[str], a: dt.date, b: dt.date, job: str = "") -> dict[str, Any]
             v: sum(1 for r in results if r.verdict == v) for v in {r.verdict for r in results}
         },
         "top": summary_rows(results),
+        "paper_combined": meta.get("paper_combined") or {},
         # the paper strategies on their own, plus the PDH/PDL baseline they must beat
         "paper": [
             _row(i, r)

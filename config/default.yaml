@@ -3,16 +3,18 @@
 schema_version: 1
 
 risk:
-  capital_inr: "50000"
-  daily_loss:   {pct_of_capital: 3}
-  weekly_loss:  {pct_of_capital: 8}
-  monthly_loss: {pct_of_capital: 12}
-  max_trades_per_day: 3
-  max_consecutive_losses: 3
-  # Decided by the trader 2026-11-27 (DECISIONS.md D12): 2% of capital.
-  risk_per_trade_inr: "1000"
+  # Decided by the trader 2026-12-04 (DECISIONS.md D81): ₹2 lakh, nine strategies running
+  # together, 1 lot each. Was ₹50,000 / one position (D12).
+  capital_inr: "200000"
+  daily_loss:   {pct_of_capital: 5}     # ₹10,000
+  weekly_loss:  {pct_of_capital: 8}     # ₹16,000
+  monthly_loss: {pct_of_capital: 12}    # ₹24,000
+  max_trades_per_day: 10
+  max_consecutive_losses: 6
+  risk_per_trade_inr: "4000"            # 2% of capital
   max_lots: 1
-  max_concurrent_positions: 1
+  max_concurrent_positions: 6
+  positions_per_underlying: one_per_strategy
   max_premium_pct_of_capital: 40
 
 time_guards:
@@ -52,8 +54,8 @@ strategies:
     requested_mode: PAPER
     allow_semi: false
     params: {}          # defaults from PdhPdlParams
-  # The nine paper strategies (DECISIONS.md D77-D80): the trader's EMA200 reversal and the
-  # four Backtest Lab Candidates. Switch each on in the dashboard's Strategies tab.
+  # The nine paper strategies (DECISIONS.md D77-D81), chosen from the Backtest Lab by
+  # the trader. Switch each on in the dashboard's Strategies tab.
   - id: pivot_r1s1_15m
     active: false
     requested_mode: PAPER
@@ -74,31 +76,31 @@ strategies:
     requested_mode: PAPER
     allow_semi: false
     params: {}          # defaults from EmaCrossParams
-  - id: ema200_reversal_1m
-    active: false
-    requested_mode: PAPER
-    allow_semi: false
-    params: {}          # defaults from Ema200PullbackParams (1-minute pullback entry)
-  - id: ema200_reversal_1m_last1
-    active: false
-    requested_mode: PAPER
-    allow_semi: false
-    params: {}          # defaults from Ema200PullbackLast1Params (volume > last candle)
   - id: ema200_reversal_1m_avg3
     active: false
     requested_mode: PAPER
     allow_semi: false
     params: {}          # defaults from Ema200PullbackAvg3Params (volume > average of 3)
-  - id: pdh_pdl_reversal_15m
+  - id: supertrend_7_3_15m
     active: false
     requested_mode: PAPER
     allow_semi: false
-    params: {}          # defaults from PdhPdlReversalParams (entry at the 15m close)
-  - id: pdh_pdl_reversal_1m
+    params: {}          # defaults from SupertrendParams (7, 3, 15m)
+  - id: nr7_r1.5
     active: false
     requested_mode: PAPER
     allow_semi: false
-    params: {}          # defaults from PdhPdlReversalPullbackParams (1-minute pullback)
+    params: {}          # defaults from Nr7Params
+  - id: orb30_adx
+    active: false
+    requested_mode: PAPER
+    allow_semi: false
+    params: {}          # defaults from OrbAdxParams
+  - id: pinbar_vwap_15m
+    active: false
+    requested_mode: PAPER
+    allow_semi: false
+    params: {}          # defaults from PinBarVwapParams
 
 research:
   # Fixed in Phase 1 BEFORE any data was downloaded (DECISIONS.md D39). Data before this

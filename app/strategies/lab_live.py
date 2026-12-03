@@ -1,6 +1,8 @@
-"""The paper strategies (DECISIONS.md D77-D80): four Backtest Lab picks, three versions
-of the trader's EMA200 reversal with a 1-minute pullback entry, and the PDH/PDL reversal
-(entry at the candle's close, and with the 1-minute pullback entry).
+"""The nine paper strategies (DECISIONS.md D77-D81): Pivot R1/S1, Narrow CPR, Camarilla
+H4/L4, EMA 9/21, Supertrend (7,3), NR7, ORB 30 + ADX, Hammer/shooting star at VWAP, and the
+trader's EMA200 reversal with a 1-minute pullback entry (volume above the average of 3).
+Unregistered classes here (immediate-entry EMA200, the other EMA200 volume versions, the
+PDH/PDL reversals) are kept as bases and for the Backtest Lab.
 
 Each one runs the lab's own rule class (`app.research.lab.families`), so paper trading
 executes exactly the rule that was backtested. The wrapper adds what the live engine
@@ -27,9 +29,13 @@ from app.config.schema import (
     Ema200ReversalParams,
     EmaCrossParams,
     NarrowCprParams,
+    Nr7Params,
+    OrbAdxParams,
     PdhPdlReversalParams,
     PdhPdlReversalPullbackParams,
+    PinBarVwapParams,
     PivotR1S1Params,
+    SupertrendParams,
 )
 from app.core.types import Segment
 from app.research.lab import families as F
@@ -192,7 +198,6 @@ class Ema200Reversal(LabLive):
         return 2 * params.ema_period * max(params.timeframes)
 
 
-@register
 class Ema200ReversalPullback(Ema200Reversal):
     """The EMA200 reversal setup, entered on a 1-minute pullback (smaller stop)."""
 
@@ -209,7 +214,6 @@ class Ema200ReversalPullback(Ema200Reversal):
         ]
 
 
-@register
 class Ema200ReversalPullbackLast1(Ema200ReversalPullback):
     """Pullback version; setup volume above the previous candle's only."""
 
@@ -225,7 +229,6 @@ class Ema200ReversalPullbackAvg3(Ema200ReversalPullback):
     params_model: ClassVar[type[BaseModel]] = Ema200PullbackAvg3Params
 
 
-@register
 class PdhPdlReversal(LabLive):
     """Reversal candle at yesterday's high / low, entered at the candle's close."""
 
@@ -249,7 +252,6 @@ class PdhPdlReversal(LabLive):
         ]
 
 
-@register
 class PdhPdlReversalPullback(PdhPdlReversal):
     """The PDH/PDL reversal setup, entered on a 1-minute pullback (smaller stop)."""
 
@@ -264,3 +266,62 @@ class PdhPdlReversalPullback(PdhPdlReversal):
             lp.model_copy(update={"pullback_pct": params.pullback_pct})
             for lp in super().lab_params(params)
         ]
+
+
+@register
+class Supertrend(LabLive):
+    id: ClassVar[str] = "supertrend_7_3_15m"
+    params_model: ClassVar[type[BaseModel]] = SupertrendParams
+    family_cls = F.SupertrendFlip
+
+    @classmethod
+    def lab_params(cls, params: BaseModel) -> list[LabParams]:
+        assert isinstance(params, SupertrendParams)
+        return [_lp(tf=params.tf, rr=params.rr, n=params.period, mult=params.mult)]
+
+
+@register
+class Nr7(LabLive):
+    id: ClassVar[str] = "nr7_r1.5"
+    params_model: ClassVar[type[BaseModel]] = Nr7Params
+    family_cls = F.NRBreakout
+
+    @classmethod
+    def lab_params(cls, params: BaseModel) -> list[LabParams]:
+        assert isinstance(params, Nr7Params)
+        return [_lp(tf=params.tf, rr=params.rr, n=params.days)]
+
+    @classmethod
+    def warm_minutes(cls, params: BaseModel) -> int:
+        assert isinstance(params, Nr7Params)
+        return (params.days + 2) * DAY  # needs the last N daily ranges
+
+
+@register
+class OrbAdx(LabLive):
+    id: ClassVar[str] = "orb30_adx"
+    params_model: ClassVar[type[BaseModel]] = OrbAdxParams
+    family_cls = F.OpeningRange
+
+    @classmethod
+    def lab_params(cls, params: BaseModel) -> list[LabParams]:
+        assert isinstance(params, OrbAdxParams)
+        return [_lp(tf=params.tf, rr=params.rr, or_min=params.or_minutes, adx_min=params.adx_min)]
+
+
+@register
+class PinBarVwap(LabLive):
+    id: ClassVar[str] = "pinbar_vwap_15m"
+    params_model: ClassVar[type[BaseModel]] = PinBarVwapParams
+    family_cls = F.PinBar
+    uses_volume = True  # VWAP is weighted by the future's volume
+
+    @classmethod
+    def lab_params(cls, params: BaseModel) -> list[LabParams]:
+        assert isinstance(params, PinBarVwapParams)
+        return [_lp(tf=params.tf, rr=params.rr, at="vwap")]
+
+    @classmethod
+    def warm_minutes(cls, params: BaseModel) -> int:
+        assert isinstance(params, PinBarVwapParams)
+        return max(2 * DAY, 2 * 50 * params.tf)  # the 50-EMA trend filter

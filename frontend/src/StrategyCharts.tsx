@@ -16,11 +16,11 @@ const STRATS: { id: string; name: string }[] = [
   { id: "pivot_cpr_15m", name: "Narrow CPR 15m" },
   { id: "camarilla_breakout_5m", name: "Camarilla H4/L4 5m" },
   { id: "ema9_21_15m", name: "EMA 9/21 15m" },
-  { id: "ema200_reversal_1m", name: "EMA200 1m pullback, vol > each of 3" },
-  { id: "ema200_reversal_1m_last1", name: "EMA200 1m pullback, vol > last" },
   { id: "ema200_reversal_1m_avg3", name: "EMA200 1m pullback, vol > avg of 3" },
-  { id: "pdh_pdl_reversal_15m", name: "PDH/PDL reversal 15m" },
-  { id: "pdh_pdl_reversal_1m", name: "PDH/PDL reversal, 1m pullback" },
+  { id: "supertrend_7_3_15m", name: "Supertrend (7,3) 15m" },
+  { id: "nr7_r1.5", name: "NR7 breakout" },
+  { id: "orb30_adx", name: "ORB 30 + ADX" },
+  { id: "pinbar_vwap_15m", name: "Hammer/star at VWAP 15m" },
 ];
 
 const yes = (v: unknown) => (v ? <span className="text-emerald-400">yes</span> : <span className="text-slate-500">no</span>);

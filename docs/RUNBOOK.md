@@ -143,13 +143,12 @@ baseline). The spreadsheet's **Paper** sheet ranks them on their own. Command li
 `sudo algo-tool lab run --ids paper,pdh_pdl_breakout`.
 Status: `systemctl status algo-lab`; a run started by the tab logs to `reports/lab/last_run.log`.
 
-## 3.3 The paper strategies (D77-D80)
-Nine strategies are configured for paper trading: three versions of the **EMA200
-reversal with a 1-minute pullback entry** (setup volume above each of the last 3 candles /
-above the last candle / above the average of the last 3), the **PDH/PDL reversal 15m**
-(entry at the candle's close) and the **PDH/PDL reversal with a 1-minute pullback entry**,
-**Pivot R1/S1 15m**, **Narrow CPR 15m**, **Camarilla H4/L4 5m**, **EMA 9/21 15m**, plus the
-**PDH/PDL breakout** as the baseline. A new
+## 3.3 The paper strategies (D77-D81)
+Paper plan (D81): **₹2 lakh, nine strategies running together, 1 lot each** - Pivot R1/S1
+15m, Narrow CPR 15m, Camarilla H4/L4 5m, EMA 9/21 15m, EMA200 1-minute pullback (volume >
+average of 3), Supertrend (7,3) 15m, NR7 breakout, ORB 30 + ADX, Hammer/shooting star at
+VWAP 15m - plus the **PDH/PDL breakout** as the baseline. Risk: ₹4,000 a trade (2%), 5% a
+day, up to 6 positions and 10 trades a day, each strategy its own NIFTY position. A new
 strategy starts switched OFF. After `update.sh`, on the next trading morning (the
 dashboard runs from 08:50): dashboard -> **Strategies** tab -> switch ON the nine and the PDH/PDL breakout, switch OFF *EMA200 hammer + RVOL + OI pulse* (the old
 1-minute version). Entries start at 09:30. Each strategy has its own shadow book, so the

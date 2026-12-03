@@ -163,8 +163,17 @@ def test_every_strategy_runs_and_the_spreadsheet_has_all_sheets(
     p = write_report(tmp_path / "lab_test.xlsx", res, meta)
     wb = load_workbook(p, read_only=True)
     assert wb.sheetnames == ["Ranking", "Paper", "Read me", "Monthly", "Trades", "Strategies"]
-    paper_rows = list(wb["Paper"].iter_rows(min_row=2, values_only=True))
-    assert len(paper_rows) == 10 and paper_rows[-1][0] == "baseline"  # 9 + PDH/PDL
+    rows = list(wb["Paper"].iter_rows(min_row=2, values_only=True))
+    table = rows[: next(i for i, r in enumerate(rows) if not any(r))]
+    assert len(table) == 10 and table[-1][0] == "baseline"  # 9 + PDH/PDL
+    labels = {r[1]: r[2] for r in rows if len(r) > 2 and r[1]}
+    together = meta["paper_combined"]
+    assert together["strategies"] == 9 and together["trades"] > 0
+    assert labels["Trades"] == together["trades"]
+    assert labels["Net ₹ (after charges)"] == together["net"]
+    paper_trades = sum(r.all_.trades for r in res if r.sdef.bucket == "paper")
+    assert together["trades"] == paper_trades
+    assert together["max_positions_at_once"] >= 1 and together["max_premium_at_once"] > 0
     head = next(wb["Ranking"].iter_rows(max_row=1, values_only=True))
     for col in (
         "Verdict",

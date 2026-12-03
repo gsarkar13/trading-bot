@@ -22,11 +22,11 @@ from app.strategies.base import (
 
 def test_seed_rows_match_brief_section_6_3() -> None:
     rows = registry.SEED_ROWS
-    assert [r.priority for r in rows] == list(range(1, 22))
-    assert len({r.id for r in rows}) == 21
+    assert [r.priority for r in rows] == list(range(1, 26))
+    assert len({r.id for r in rows}) == 25
     assert rows[0].id == "ema200_hammer_rvol_oi" and rows[1].id == "pdh_pdl_breakout"
     implemented = {r.id for r in rows if r.target_code_status is CodeStatus.IMPLEMENTED}
-    # the brief's two + the nine paper strategies picked on 2026-12-03 (D77-D80)
+    # the brief's two + the nine paper strategies (D77-D81)
     assert implemented == {
         "ema200_hammer_rvol_oi",
         "pdh_pdl_breakout",
@@ -34,16 +34,18 @@ def test_seed_rows_match_brief_section_6_3() -> None:
         "pivot_cpr_15m",
         "camarilla_breakout_5m",
         "ema9_21_15m",
-        "ema200_reversal_1m",
-        "ema200_reversal_1m_last1",
         "ema200_reversal_1m_avg3",
-        "pdh_pdl_reversal_15m",
-        "pdh_pdl_reversal_1m",
+        "supertrend_7_3_15m",
+        "nr7_r1.5",
+        "orb30_adx",
+        "pinbar_vwap_15m",
     }
-    paper = [r for r in rows if r.priority >= 13]
+    paper = [r for r in rows if r.id in implemented and r.priority >= 13]
+    assert len(paper) == 9
     assert all(r.underlyings == ("NIFTY",) and r.stage is StrategyStage.PAPER for r in paper)
-    dropped = next(r for r in rows if r.id == "ema200_reversal")
-    assert dropped.stage is StrategyStage.DROPPED and registry.get_plugin(dropped.id) is None
+    for sid in ("ema200_reversal", "ema200_reversal_1m", "pdh_pdl_reversal_15m"):
+        dropped = next(r for r in rows if r.id == sid)
+        assert dropped.stage is StrategyStage.DROPPED and registry.get_plugin(sid) is None
     stock = {r.id for r in rows if r.segment is Segment.STOCK}
     assert stock == {"monthly_momentum", "swing_pullback", "intraday_stock_breakout"}
     assert next(r for r in rows if r.id == "initial_balance").stage is StrategyStage.DROPPED

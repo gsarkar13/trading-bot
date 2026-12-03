@@ -23,7 +23,7 @@ class StrategyDef:
     make: Callable[[], StrategyPlugin]
     params: dict[str, Any] = field(default_factory=dict)
     production: bool = False  # one of the platform's live strategies
-    bucket: str = "research"  # "paper": the paper strategies (D77-D80)
+    bucket: str = "research"  # "paper": the paper strategies (D77-D81)
 
 
 def _lab(cls: type[LabStrategy], sid: str, name: str, desc: str, **params: Any) -> StrategyDef:
@@ -453,7 +453,57 @@ def build_catalog() -> list[StrategyDef]:
                 pullback_pct=0.3,
             )
         )
+    # dropped from paper on 2026-12-04 (D79-D81); still tested here under the same ids
+    for sid, label, lookback in (
+        ("ema200_reversal_1m", "volume > each of last 3", 3),
+        ("ema200_reversal_1m_last1", "volume > last candle", 1),
+    ):
+        add(_ema200_both(sid, f"EMA200 reversal 15m + 30m, 1-minute pullback, {label}", lookback))
+    pdh = {"touch_tol_atr": 0.25, "vol_lookback": 3, "vol_rule": "above_average"}
+    add(
+        _lab(
+            F.PrevDayReversal,
+            "pdh_pdl_reversal_15m",
+            "PDH/PDL reversal candle, 15m, 2R",
+            "15m reversal pattern at yesterday's high/low, volume above the average of 3.",
+            tf=15,
+            rr=2.0,
+            min_range_atr=0.5,
+            **pdh,
+        )
+    )
+    add(
+        _lab(
+            F.PrevDayReversalPullback,
+            "pdh_pdl_reversal_1m",
+            "PDH/PDL reversal 15m, 1-minute pullback entry",
+            "Same setup; entry on a 1-minute candle after a 30% pullback into it.",
+            tf=15,
+            rr=2.0,
+            min_range_atr=0.5,
+            pullback_pct=0.3,
+            **pdh,
+        )
+    )
     return out
+
+
+def _ema200_both(sid: str, name: str, lookback: int) -> StrategyDef:
+    """The EMA200 1-minute pullback rule on 15m and 30m together (as the engine plugin
+    runs it), with the "above each of the last N candles" volume rule."""
+    from app.config.schema import Ema200PullbackParams
+    from app.strategies.lab_live import Ema200ReversalPullback
+
+    params = Ema200PullbackParams(vol_lookback=lookback, vol_rule="above_each")
+    cls = type(f"Lab_{sid}", (Ema200ReversalPullback,), {"id": sid})
+    return StrategyDef(
+        sid,
+        name,
+        F.Ema200ReversalPullback.family,
+        "Same as the paper version with this volume rule (both timeframes).",
+        _maker(cls, params, "lab"),
+        params.model_dump(),
+    )
 
 
 def production_defs(cfg: Any) -> list[StrategyDef]:
@@ -503,34 +553,32 @@ PAPER_PICKS = {
         "Candle opens inside and closes beyond H4 / L4.",
     ),
     "ema9_21_15m": ("EMA 9/21 crossover, 15m, 2R (paper)", "Fast EMA crosses the slow EMA."),
-    "ema200_reversal_1m": (
-        "EMA200 reversal 15m + 30m, 1-minute pullback, volume > each of last 3 (paper)",
-        "Same setup as the EMA200 reversal; entry on a 1-minute candle after a pullback into "
-        "the setup candle, stop beyond the pattern, target = the original target.",
-    ),
-    "ema200_reversal_1m_last1": (
-        "EMA200 reversal 15m + 30m, 1-minute pullback, volume > last candle (paper)",
-        "As above, but the setup candle's volume only has to beat the candle before it.",
-    ),
     "ema200_reversal_1m_avg3": (
         "EMA200 reversal 15m + 30m, 1-minute pullback, volume > average of 3 (paper)",
-        "As above, but the setup candle's volume has to beat the average of the last 3.",
+        "15m/30m candle touches its 200 EMA with a reversal pattern on volume above the "
+        "average of the last 3; entry on a 1-minute candle after a pullback into it.",
     ),
-    "pdh_pdl_reversal_15m": (
-        "PDH/PDL reversal candle, 15m, 2R (paper)",
-        "15m reversal pattern at yesterday's high/low (touch or poke through, close back "
-        "inside), volume above the average of 3; entry at the candle's close.",
+    "supertrend_7_3_15m": (
+        "Supertrend (7,3) flip, 15m, 2R (paper)",
+        "Trade the Supertrend direction change; stop at the line.",
     ),
-    "pdh_pdl_reversal_1m": (
-        "PDH/PDL reversal 15m, 1-minute pullback entry (paper)",
-        "Same setup; entry on a 1-minute candle after a 30% pullback into the setup "
-        "candle, stop beyond the pattern, target = the original target.",
+    "nr7_r1.5": (
+        "NR7 day breakout, 1.5R (paper)",
+        "Yesterday had the narrowest range of 7 days: trade its breakout.",
+    ),
+    "orb30_adx": (
+        "ORB 30-min + ADX>20, 2R (paper)",
+        "Break of the first 30 minutes' range, only when the 5m ADX(14) is above 20.",
+    ),
+    "pinbar_vwap_15m": (
+        "Hammer/shooting star at VWAP, 15m, 2R (paper)",
+        "Pin bar rejecting VWAP, in the 50-EMA's direction.",
     ),
 }
 
 
 def paper_defs(cfg: Any) -> list[StrategyDef]:
-    """The paper strategies (D77-D80), run through the engine's own plugin classes with
+    """The paper strategies (D77-D81), run through the engine's own plugin classes with
     the configured settings, so the lab tests exactly what paper trading runs."""
     from app.config.loader import trade_config_hash
     from app.config.schema import STRATEGY_PARAMS
