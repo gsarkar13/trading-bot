@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { createChart, ColorType, LineStyle, type IChartApi } from "lightweight-charts";
+import { createChart, ColorType, LineStyle, type IChartApi, type IPriceLine } from "lightweight-charts";
 import { get } from "./api";
 
 interface Candles {
@@ -39,6 +39,7 @@ export function Chart({ underlyings }: { underlyings: string[] }) {
     const candles = chart.addCandlestickSeries();
     const ema = chart.addLineSeries({ color: "#38bdf8", lineWidth: 1 });
     let alive = true;
+    let levels: IPriceLine[] = [];
     const load = () =>
       get<Candles>(`/api/candles?u=${u}&tf=${tf}`)
         .then((d) => {
@@ -46,8 +47,11 @@ export function Chart({ underlyings }: { underlyings: string[] }) {
           setErr(null);
           candles.setData(d.bars as never);
           ema.setData(d.ema200 as never);
+          // replace, not add: this reloads every 30 s (PDH/PDL used to pile up)
+          for (const l of levels) candles.removePriceLine(l);
+          levels = [];
           for (const [p, c] of [[d.pdh, "#22c55e"], [d.pdl, "#ef4444"]] as const)
-            if (p !== null) candles.createPriceLine({ price: p, color: c, lineStyle: LineStyle.Dashed, lineWidth: 1, title: c === "#22c55e" ? "PDH" : "PDL", axisLabelVisible: true });
+            if (p !== null) levels.push(candles.createPriceLine({ price: p, color: c, lineStyle: LineStyle.Dashed, lineWidth: 1, title: c === "#22c55e" ? "PDH" : "PDL", axisLabelVisible: true }));
         })
         .catch((e: Error) => alive && setErr(e.message));
     load();

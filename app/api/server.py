@@ -802,7 +802,11 @@ def create_app(ctx: ApiContext) -> FastAPI:
         hit = sc_cache.get(ck)
         if hit is not None and now_l - hit[0] < 15:
             return hit[1]
-        params = cfg.strategy_params(sid)
+        params = (
+            cfg.strategy_params(sid)
+            if any(x.id == sid for x in cfg.strategies)
+            else STRATEGY_PARAMS[sid]()  # not in this config: its default settings
+        )
         today = to_ist(eng.now()).date()
         warm_days = 50 if sid == "ema200_hammer_rvol_oi" else 6
         a = today - dt.timedelta(days=warm_days + days)
