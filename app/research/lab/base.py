@@ -11,7 +11,8 @@ What the base keeps for every strategy:
   * the day: open, running high/low, VWAP (futures volume; equal-weighted when a minute
     has none), opening ranges of 5/15/30/60 minutes, first 5- and 15-minute candles
   * yesterday's daily candle (`prior`) and the day before (`prior2`)
-  * ATR(14) on the strategy's timeframe, for stops and buffers
+  * ATR(14) on the strategy's timeframe, for stops and buffers; each candle's `volume`
+    is the near-month future's volume over the candle (an index has no volume)
   * at most one trade per direction per day (rules re-trigger otherwise)
 Stops come from the rule; the target is `rr` x risk. Risk under 5 index points or over
 3 x ATR is skipped (noise / unaffordable), and so is anything before the ATR is ready.
@@ -20,7 +21,7 @@ Stops come from the rule; the target is `rr` x risk. Risk under 5 index points o
 from __future__ import annotations
 
 import datetime as dt
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any, ClassVar, Literal
 
@@ -151,7 +152,9 @@ class LabStrategy(StrategyPlugin):
             if day.minutes <= m:
                 lo, hi = day.ranges.get(m, (b.low, b.high))
                 day.ranges[m] = (min(lo, b.low), max(hi, b.high))
-        tb = b if self.agg is None else self.agg.add(b)
+        # the strategy's candles carry the futures volume (an index has none)
+        fb = replace(b, volume=int(vol))
+        tb = fb if self.agg is None else self.agg.add(fb)
         if day.minutes == 5:
             day.first5 = Bar(
                 b.ts - dt.timedelta(minutes=4),

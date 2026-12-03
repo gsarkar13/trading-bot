@@ -13,6 +13,15 @@ A plugin never talks to a broker, never sizes a position and never places an ord
 jobs belong to the engine, risk and execution layers. The same plugin code therefore runs
 unchanged in backtest, replay, paper and live (section 14.1).
 
+## Shortcut: promoting a Backtest Lab strategy
+
+A lab rule (a `LabStrategy` subclass in `app/research/lab/families.py`) becomes a paper
+strategy without rewriting it: add a params model (step 1), a small `LabLive` subclass in
+`app/strategies/lab_live.py` that maps the params to the lab rule's settings and states
+its warm-up, a config block (step 3) and a table row (step 4), and add its id to
+`PAPER_PICKS` in `app/research/lab/catalog.py` so the lab keeps testing the live version.
+`tests/test_paper_picks.py` shows the tests to copy.
+
 ## Step 1: parameters (`app/config/schema.py`)
 
 Add a Pydantic model holding every tunable number, with its default. The PDH/PDL one:

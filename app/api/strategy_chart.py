@@ -5,7 +5,9 @@ stored 1-minute candles, with the strategy's own parameters, so the chart shows 
 strategy sees: for EMA200 hammer the 1m EMA200 with its touch band, the 15m EMA200
 trend, ATR, futures RVOL against the threshold and every hammer / shooting star in the
 trend's direction; for PDH/PDL the previous day's high/low and the breakout levels
-(level +- buffer). Signals and trades are drawn from the database. Pure and read-only.
+(level +- buffer); for the five paper strategies (D77) their levels: pivot P/R1/S1,
+CPR top/bottom, Camarilla H3/H4/L3/L4, the 9/21 EMAs, or the 200 EMA on 15m and 30m.
+Signals and trades are drawn from the database. Pure and read-only.
 
 Display timeframes above 1 minute show resampled candles; each overlay takes the value
 at the bucket's last minute, and markers move to the bucket's start.
@@ -19,12 +21,20 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from app.config.schema import Ema200HammerParams, PdhPdlParams
+from app.config.schema import (
+    CamarillaBreakoutParams,
+    Ema200HammerParams,
+    Ema200ReversalParams,
+    EmaCrossParams,
+    NarrowCprParams,
+    PdhPdlParams,
+    PivotR1S1Params,
+)
 from app.core.timeutil import to_ist
 from app.data.bars import Bar
 from app.data.resample import bucket_start, resample
 from app.indicators.core import ATR, EMA, RVOLSma, RVOLTimeOfDay, is_hammer, is_shooting_star
-from app.strategies.common import TrendFilter15
+from app.strategies.common import Aggregator, TrendFilter15
 
 Point = dict[str, Any]
 
@@ -125,6 +135,78 @@ def _pdh_pdl(p: PdhPdlParams, bars: list[Bar]) -> dict[str, Any]:
     return {"rows": rows}
 
 
+LAB_PARAMS = (
+    PivotR1S1Params,
+    NarrowCprParams,
+    CamarillaBreakoutParams,
+    EmaCrossParams,
+    Ema200ReversalParams,
+)
+
+
+def _lab_levels(params: BaseModel, bars: list[Bar]) -> dict[str, Any]:
+    """Levels of the five paper strategies, as their rules compute them (yesterday's
+    daily candle; EMAs on completed candles of the strategy's timeframe)."""
+    by_day: dict[dt.date, list[float]] = {}
+    for b in bars:
+        d = to_ist(b.ts).date()
+        v = by_day.get(d)
+        if v is None:
+            by_day[d] = [b.high, b.low, b.close]
+        else:
+            v[0], v[1], v[2] = max(v[0], b.high), min(v[1], b.low), b.close
+    days = sorted(by_day)
+    prior = {d: by_day[days[i - 1]] for i, d in enumerate(days) if i > 0}
+    emas: list[tuple[str, Aggregator, EMA, int]] = []
+    if isinstance(params, EmaCrossParams):
+        emas = [
+            (f"ema{params.fast}", Aggregator(params.tf), EMA(params.fast, 1), params.slow * 2),
+            (f"ema{params.slow}", Aggregator(params.tf), EMA(params.slow, 1), params.slow * 2),
+        ]
+    elif isinstance(params, Ema200ReversalParams):
+        emas = [
+            (
+                f"ema{params.ema_period}_{tf}m",
+                Aggregator(tf),
+                EMA(params.ema_period, 1),
+                params.ema_period,
+            )
+            for tf in sorted(set(params.timeframes))
+        ]
+    vals: dict[str, float | None] = {k: None for k, *_ in emas}
+    rows: list[dict[str, Any]] = []
+    for b in bars:
+        row: dict[str, Any] = {"ts": b.ts}
+        pd = prior.get(to_ist(b.ts).date())
+        if pd is not None:
+            h, lo, c = pd
+            p = (h + lo + c) / 3
+            if isinstance(params, PivotR1S1Params):
+                row |= {"pivot": p, "r1": 2 * p - lo, "s1": 2 * p - h}
+            elif isinstance(params, NarrowCprParams):
+                bc = (h + lo) / 2
+                tc = 2 * p - bc
+                top, bot = max(tc, bc), min(tc, bc)
+                row |= {
+                    "cpr_top": top,
+                    "cpr_bottom": bot,
+                    "cpr_width_pct": round((top - bot) / p * 100, 3),
+                    "narrow": (top - bot) / p <= 0.0025,
+                }
+            elif isinstance(params, CamarillaBreakoutParams):
+                r = (h - lo) * 1.1
+                row |= {"h4": c + r / 2, "h3": c + r / 4, "l3": c - r / 4, "l4": c - r / 2}
+        for k, agg, ema, need in emas:
+            done = agg.add(b)
+            if done is not None:
+                ema.update(done.close)
+                vals[k] = ema.value if ema.count > need else None
+        row |= vals
+        row["ready"] = pd is not None and all(v is not None for v in vals.values())
+        rows.append(row)
+    return {"rows": rows}
+
+
 def strategy_chart(
     sid: str,
     params: BaseModel,
@@ -139,6 +221,8 @@ def strategy_chart(
         calc = _ema_hammer(params, bars_1m, fut_vol)
     elif isinstance(params, PdhPdlParams):
         calc = _pdh_pdl(params, bars_1m)
+    elif isinstance(params, LAB_PARAMS):
+        calc = _lab_levels(params, bars_1m)
     else:
         raise ValueError(f"no chart for strategy {sid}")
     shown = [b for b in bars_1m if b.ts >= show_from]
@@ -218,6 +302,29 @@ def strategy_chart(
                         "shape": "circle",
                     }
                 )
+    elif isinstance(params, LAB_PARAMS):
+        colors = {
+            "pivot": "#94a3b8",
+            "r1": "#22c55e",
+            "s1": "#ef4444",
+            "cpr_top": "#22c55e",
+            "cpr_bottom": "#ef4444",
+            "h4": "#22c55e",
+            "h3": "#86efac",
+            "l3": "#fca5a5",
+            "l4": "#ef4444",
+        }
+        keys = [k for k in (calc["rows"][-1] if calc["rows"] else {}) if k not in ("ts", "ready")]
+        palette = ["#38bdf8", "#f59e0b", "#a78bfa"]
+        lines = [
+            {
+                "name": k.upper().replace("_", " "),
+                "color": colors.get(k, palette[i % len(palette)]),
+                "dashed": k in colors,
+                "points": series(k),
+            }
+            for i, k in enumerate(k for k in keys if k not in ("cpr_width_pct", "narrow"))
+        ]
     else:
         lines = [
             {"name": "PDH", "color": "#22c55e", "dashed": True, "points": series("pdh")},

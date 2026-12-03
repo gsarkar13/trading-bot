@@ -729,6 +729,15 @@ class TradingEngine:
         gap = bar.ts < self.gap_until.get(u, bar.ts)
         self.last_bar[u] = bar
         fut = self.fut_bars.get(u, {}).pop(bar.ts, None)
+        fbld = self.fut_builders.get(u)
+        if fut is None and fbld is not None:
+            # the index candle closed first (or both closed on the timer, index first):
+            # this minute is over, so close the future's candle for it now and use its
+            # volume, instead of handing the strategies a minute without volume
+            for x in fbld.close_until(bar.ts + M + fbld.grace):
+                if in_session(x.ts):
+                    self.fut_bars.setdefault(u, {})[x.ts] = x
+            fut = self.fut_bars.get(u, {}).pop(bar.ts, None)
         # bounded memory over a long session: old candles' bookkeeping is dropped
         for k in [k for k in self.taken_this_candle if k[1] < bar.ts]:
             del self.taken_this_candle[k]

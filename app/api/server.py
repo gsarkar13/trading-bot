@@ -808,7 +808,8 @@ def create_app(ctx: ApiContext) -> FastAPI:
             else STRATEGY_PARAMS[sid]()  # not in this config: its default settings
         )
         today = to_ist(eng.now()).date()
-        warm_days = 50 if sid == "ema200_hammer_rvol_oi" else 6
+        # long EMAs need history: EMA200 on 15m candles ~50 days, on 30m candles ~70
+        warm_days = {"ema200_hammer_rvol_oi": 50, "ema200_reversal": 70}.get(sid, 6)
         a = today - dt.timedelta(days=warm_days + days)
 
         def build() -> dict[str, Any]:

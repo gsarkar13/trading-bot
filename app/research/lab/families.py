@@ -9,10 +9,12 @@ skips risk < 5 points or > 3 x ATR, and allows one trade per direction per day.
 from __future__ import annotations
 
 import datetime as dt
+from collections import deque
 
+from app.core.timeutil import to_ist
 from app.data.bars import Bar
 from app.indicators.core import is_hammer, is_shooting_star
-from app.research.lab.base import Entry, LabStrategy
+from app.research.lab.base import Dir, Entry, LabStrategy
 from app.research.lab.ind import (
     ADX,
     EMA,
@@ -756,4 +758,140 @@ class SMAPullback(LabStrategy):
             return Entry("LONG_CE", b.close - 1.5 * self.a)
         if s20 < s50 and p[0] > p[1] and b.close < s20:
             return Entry("LONG_PE", b.close + 1.5 * self.a)
+        return None
+
+
+# ------------------------------------------------------------------ EMA200 reversal
+def _body(b: Bar) -> float:
+    return abs(b.close - b.open)
+
+
+def bullish_reversal(c: list[Bar], atr: float, min_range_atr: float) -> tuple[str, int] | None:
+    """The bullish reversal pattern ending at the last candle of `c`, if any, and how
+    many candles it spans. Checked in order: hammer, engulfing, morning star, piercing."""
+    b = c[-1]
+    p = c[-2] if len(c) >= 2 else None
+    q = c[-3] if len(c) >= 3 else None
+    kw = {"min_range_atr": min_range_atr, "wick_to_body_min": 2.0, "opposite_wick_max": 0.25}
+    if is_hammer(b, atr, **kw):
+        return "hammer", 1
+    if p is not None and _bear(p) and _bull(b):
+        if b.close > p.open and b.open <= p.close:
+            return "bullish engulfing", 2
+        mid = (p.open + p.close) / 2
+        if b.open <= p.close and mid < b.close <= p.open and _body(p) >= 0.3 * atr:
+            return "piercing line", 2
+    if (
+        q is not None
+        and p is not None
+        and _bear(q)
+        and _bull(b)
+        and _body(q) >= 0.3 * atr
+        and _body(p) <= 0.35 * _body(q)
+        and b.close > (q.open + q.close) / 2
+    ):
+        return "morning star", 3
+    return None
+
+
+def bearish_reversal(c: list[Bar], atr: float, min_range_atr: float) -> tuple[str, int] | None:
+    """Mirror of `bullish_reversal`: shooting star, engulfing, evening star, dark cloud."""
+    b = c[-1]
+    p = c[-2] if len(c) >= 2 else None
+    q = c[-3] if len(c) >= 3 else None
+    kw = {"min_range_atr": min_range_atr, "wick_to_body_min": 2.0, "opposite_wick_max": 0.25}
+    if is_shooting_star(b, atr, **kw):
+        return "shooting star", 1
+    if p is not None and _bull(p) and _bear(b):
+        if b.close < p.open and b.open >= p.close:
+            return "bearish engulfing", 2
+        mid = (p.open + p.close) / 2
+        if b.open >= p.close and p.open <= b.close < mid and _body(p) >= 0.3 * atr:
+            return "dark cloud cover", 2
+    if (
+        q is not None
+        and p is not None
+        and _bull(q)
+        and _bear(b)
+        and _body(q) >= 0.3 * atr
+        and _body(p) <= 0.35 * _body(q)
+        and b.close < (q.open + q.close) / 2
+    ):
+        return "evening star", 3
+    return None
+
+
+class Ema200Reversal(LabStrategy):
+    """Trader's rule (2026-12-03). On this timeframe's candles: price comes down to the
+    200 EMA from above, a pattern candle touches it (low within `touch_tol_atr` x ATR of
+    the EMA) and a bullish reversal pattern closes back above it -> CE; mirror -> PE.
+    The signal candle's futures volume must be higher than each of the previous
+    `vol_lookback` candles' (or than their average, `vol_rule`=above_average).
+    Stop just beyond the pattern; target rr x risk."""
+
+    family = "EMA200 reversal candle"
+
+    def setup(self) -> None:
+        x = self.p.model_extra or {}
+        self.period = int(x.get("ema_period", 200))
+        self.ema = EMA(self.period, 1)
+        self.tol_k = float(x.get("touch_tol_atr", 0.25))
+        self.vol_n = int(x.get("vol_lookback", 3))
+        self.vol_rule = str(x.get("vol_rule", "above_each"))
+        self.min_range = float(x.get("min_range_atr", 0.5))
+        self.hist: deque[tuple[Bar, float]] = deque(maxlen=max(4, self.vol_n + 1))
+        self.last_info: dict[str, object] = {}
+
+    def _volume_ok(self, b: Bar, before: list[Bar]) -> bool:
+        if b.volume <= 0 or len(before) < self.vol_n or any(x.volume <= 0 for x in before):
+            return False  # no futures volume: cannot confirm
+        if self.vol_rule == "above_average":
+            return b.volume > sum(x.volume for x in before) / len(before)
+        return all(b.volume > x.volume for x in before)
+
+    def on_tf_bar(self, b: Bar) -> Entry | None:
+        e = self.ema.update(b.close)
+        prev = list(self.hist)
+        self.hist.append((b, e))
+        self.last_info = {"ema": round(e, 2)}
+        if self.ema.count <= self.period or self.a <= 0 or len(prev) < 4:
+            return None
+        if self.day is None or to_ist(b.ts).date() != self.day.date:
+            return None  # yesterday's last (partial) 30m candle, completed this morning
+        tol = self.tol_k * self.a
+        candles = [x for x, _ in prev[-2:]] + [b]
+        before = [x for x, _ in prev[-self.vol_n :]]
+        vol_ok = self._volume_ok(b, before)
+        self.last_info.update(volume=b.volume, volume_ok=vol_ok)
+        directions: tuple[Dir, ...] = ("LONG_CE", "LONG_PE")
+        for direction in directions:
+            bull = direction == "LONG_CE"
+            hit = (bullish_reversal if bull else bearish_reversal)(candles, self.a, self.min_range)
+            if hit is None:
+                continue
+            name, n = hit
+            pat = candles[-n:]
+            # the candle before the pattern closed on the far side of the EMA:
+            # price came DOWN to it (bullish) or UP to it (bearish)
+            c0, e0 = prev[-n]
+            if bull:
+                touched = min(x.low for x in pat) <= e + tol and b.close > e and c0.close > e0
+                stop = min(x.low for x in pat) - 0.1 * self.a
+            else:
+                touched = max(x.high for x in pat) >= e - tol and b.close < e and c0.close < e0
+                stop = max(x.high for x in pat) + 0.1 * self.a
+            self.last_info.update(pattern=name, touched=touched)
+            if not touched or not vol_ok:
+                continue
+            vols = [x.volume for x in before]
+            return Entry(
+                direction,
+                stop,
+                {
+                    "pattern": name,
+                    "ema200": round(e, 2),
+                    "volume": b.volume,
+                    "prev_volumes": vols,
+                },
+            )
         return None

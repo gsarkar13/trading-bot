@@ -139,6 +139,58 @@ SEED_ROWS: tuple[SeedRow, ...] = (
         CodeStatus.PLACEHOLDER,
         "Excluded: signal rules are subjective, can't be backtested fairly",
     ),
+    SeedRow(
+        12,
+        "ema200_reversal",
+        "EMA200 reversal candle, 15m/30m (+ volume)",
+        Segment.OPTIONS,
+        ("NIFTY",),
+        StrategyStage.PAPER,
+        CodeStatus.IMPLEMENTED,
+        "Trader's rule (2026-12-03): 15m or 30m candle touches that timeframe's 200 EMA "
+        "with a reversal pattern on higher volume; replaces the 1-minute EMA200 hammer",
+    ),
+    SeedRow(
+        13,
+        "pivot_r1s1_15m",
+        "Pivot R1/S1 breakout, 15m, 2R",
+        Segment.OPTIONS,
+        ("NIFTY",),
+        StrategyStage.PAPER,
+        CodeStatus.IMPLEMENTED,
+        "Backtest Lab Candidate (2026-12-03): +1,122/+883 per trade older/unseen, 10/13 "
+        "months positive",
+    ),
+    SeedRow(
+        14,
+        "pivot_cpr_15m",
+        "Narrow CPR breakout, 15m, 2R",
+        Segment.OPTIONS,
+        ("NIFTY",),
+        StrategyStage.PAPER,
+        CodeStatus.IMPLEMENTED,
+        "Backtest Lab Candidate (2026-12-03): +884/+858 per trade older/unseen, 9/13 months",
+    ),
+    SeedRow(
+        15,
+        "camarilla_breakout_5m",
+        "Camarilla H4/L4 breakout, 5m, 1.5R",
+        Segment.OPTIONS,
+        ("NIFTY",),
+        StrategyStage.PAPER,
+        CodeStatus.IMPLEMENTED,
+        "Backtest Lab Candidate (2026-12-03): +478/+879 per trade older/unseen, 9/13 months",
+    ),
+    SeedRow(
+        16,
+        "ema9_21_15m",
+        "EMA 9/21 crossover, 15m, 2R",
+        Segment.OPTIONS,
+        ("NIFTY",),
+        StrategyStage.PAPER,
+        CodeStatus.IMPLEMENTED,
+        "Backtest Lab Candidate (2026-12-03): +524/+605 per trade older/unseen, 8/13 months",
+    ),
 )
 
 SEED_IDS = frozenset(r.id for r in SEED_ROWS)

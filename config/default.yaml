@@ -52,6 +52,33 @@ strategies:
     requested_mode: PAPER
     allow_semi: false
     params: {}          # defaults from PdhPdlParams
+  # The five paper strategies (DECISIONS.md D77): the trader's EMA200 reversal and the
+  # four Backtest Lab Candidates. Switch each on in the dashboard's Strategies tab.
+  - id: ema200_reversal
+    active: false
+    requested_mode: PAPER
+    allow_semi: false
+    params: {}          # defaults from Ema200ReversalParams (15m and 30m)
+  - id: pivot_r1s1_15m
+    active: false
+    requested_mode: PAPER
+    allow_semi: false
+    params: {}          # defaults from PivotR1S1Params
+  - id: pivot_cpr_15m
+    active: false
+    requested_mode: PAPER
+    allow_semi: false
+    params: {}          # defaults from NarrowCprParams
+  - id: camarilla_breakout_5m
+    active: false
+    requested_mode: PAPER
+    allow_semi: false
+    params: {}          # defaults from CamarillaBreakoutParams
+  - id: ema9_21_15m
+    active: false
+    requested_mode: PAPER
+    allow_semi: false
+    params: {}          # defaults from EmaCrossParams
 
 research:
   # Fixed in Phase 1 BEFORE any data was downloaded (DECISIONS.md D39). Data before this
