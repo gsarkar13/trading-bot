@@ -222,10 +222,68 @@ class PdhPdlParams(_Strict):
     target_rr: Annotated[float, Field(gt=0)] = 2.0
 
 
+# The five paper strategies chosen from the Backtest Lab (DECISIONS.md D77). The rules
+# are the lab's own classes (`app.research.lab.families`), so paper trading runs exactly
+# what was backtested. NIFTY only: the lab tested nothing else (and D50).
+class PivotR1S1Params(_Strict):
+    underlyings: tuple[str, ...] = ("NIFTY",)
+    tf: Literal[5, 15] = 15
+    rr: Annotated[float, Field(gt=0)] = 2.0
+
+
+class NarrowCprParams(_Strict):
+    underlyings: tuple[str, ...] = ("NIFTY",)
+    tf: Literal[5, 15] = 15
+    rr: Annotated[float, Field(gt=0)] = 2.0
+
+
+class CamarillaBreakoutParams(_Strict):
+    underlyings: tuple[str, ...] = ("NIFTY",)
+    tf: Literal[5, 15] = 5
+    rr: Annotated[float, Field(gt=0)] = 1.5
+
+
+class EmaCrossParams(_Strict):
+    underlyings: tuple[str, ...] = ("NIFTY",)
+    tf: Literal[5, 15] = 15
+    rr: Annotated[float, Field(gt=0)] = 2.0
+    fast: PosInt = 9
+    slow: PosInt = 21
+
+
+class Ema200ReversalParams(_Strict):
+    """Trader's rule (2026-12-03): on 15- or 30-minute candles, price touches that
+    timeframe's 200 EMA and prints a reversal candle (hammer / shooting star, engulfing,
+    morning / evening star, piercing / dark cloud), on volume higher than the candles
+    before it."""
+
+    underlyings: tuple[str, ...] = ("NIFTY",)
+    timeframes: tuple[Literal[15, 30], ...] = (15, 30)
+    rr: Annotated[float, Field(gt=0)] = 2.0
+    ema_period: PosInt = 200
+    touch_tol_atr: NonNegFloat = 0.25  # "touch" = within this x ATR of the EMA
+    vol_lookback: PosInt = 3  # compared with this many previous candles
+    vol_rule: Literal["above_each", "above_average"] = "above_each"
+    min_range_atr: NonNegFloat = 0.5  # hammer / star: candle range >= this x ATR
+
+
+class Ema200PullbackParams(Ema200ReversalParams):
+    """Trader's refinement (2026-12-03): the same 15m/30m setup, entered on a 1-minute
+    pullback into the setup candle for a smaller stop; target = the original target."""
+
+    pullback_pct: Annotated[float, Field(gt=0, lt=1)] = 0.3
+
+
 # Params model for each implemented strategy id. Placeholders have none.
 STRATEGY_PARAMS: dict[str, type[BaseModel]] = {
     "ema200_hammer_rvol_oi": Ema200HammerParams,
     "pdh_pdl_breakout": PdhPdlParams,
+    "pivot_r1s1_15m": PivotR1S1Params,
+    "pivot_cpr_15m": NarrowCprParams,
+    "camarilla_breakout_5m": CamarillaBreakoutParams,
+    "ema9_21_15m": EmaCrossParams,
+    "ema200_reversal": Ema200ReversalParams,
+    "ema200_reversal_1m": Ema200PullbackParams,
 }
 
 

@@ -11,7 +11,8 @@ What the base keeps for every strategy:
   * the day: open, running high/low, VWAP (futures volume; equal-weighted when a minute
     has none), opening ranges of 5/15/30/60 minutes, first 5- and 15-minute candles
   * yesterday's daily candle (`prior`) and the day before (`prior2`)
-  * ATR(14) on the strategy's timeframe, for stops and buffers
+  * ATR(14) on the strategy's timeframe, for stops and buffers; each candle's `volume`
+    is the near-month future's volume over the candle (an index has no volume)
   * at most one trade per direction per day (rules re-trigger otherwise)
 Stops come from the rule; the target is `rr` x risk. Risk under 5 index points or over
 3 x ATR is skipped (noise / unaffordable), and so is anything before the ATR is ready.
@@ -20,7 +21,7 @@ Stops come from the rule; the target is `rr` x risk. Risk under 5 index points o
 from __future__ import annotations
 
 import datetime as dt
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any, ClassVar, Literal
 
@@ -76,6 +77,7 @@ class Entry:
     direction: Dir
     stop: float
     note: dict[str, Any] = field(default_factory=dict)
+    target: float | None = None  # a fixed index target; None = rr x risk from the entry
 
 
 class LabStrategy(StrategyPlugin):
@@ -109,6 +111,11 @@ class LabStrategy(StrategyPlugin):
     def on_tf_bar(self, b: Bar) -> Entry | None:
         """Called on each completed candle of the strategy's timeframe."""
         raise NotImplementedError
+
+    def on_1m(self, b: Bar) -> Entry | None:
+        """Called on every 1-minute candle BEFORE that minute's timeframe candle (if one
+        completes), for rules that time their entry on the 1-minute chart."""
+        return None
 
     # ---------------------------------------------------------------- plugin API
     @classmethod
@@ -151,7 +158,9 @@ class LabStrategy(StrategyPlugin):
             if day.minutes <= m:
                 lo, hi = day.ranges.get(m, (b.low, b.high))
                 day.ranges[m] = (min(lo, b.low), max(hi, b.high))
-        tb = b if self.agg is None else self.agg.add(b)
+        # the strategy's candles carry the futures volume (an index has none)
+        fb = replace(b, volume=int(vol))
+        tb = fb if self.agg is None else self.agg.add(fb)
         if day.minutes == 5:
             day.first5 = Bar(
                 b.ts - dt.timedelta(minutes=4),
@@ -168,12 +177,12 @@ class LabStrategy(StrategyPlugin):
                 day.ranges[15][0],
                 b.close,
             )
-        if tb is None:
-            return []
-        self.atr.update(tb)
-        self.atr_n += 1
-        self.bars_today.append(tb)
-        e = self.on_tf_bar(tb)
+        e = self.on_1m(fb)
+        if tb is not None:
+            self.atr.update(tb)
+            self.atr_n += 1
+            self.bars_today.append(tb)
+            e = self.on_tf_bar(tb) or e
         if e is None or self.atr_n < 15 or self.atr.value is None:
             return []
         if self.one_per_direction_per_day and e.direction in self.taken:
@@ -185,6 +194,10 @@ class LabStrategy(StrategyPlugin):
         if risk < 5 or risk > 3 * self.atr.value:
             return []
         target = b.close + self.rr * risk if long else b.close - self.rr * risk
+        if e.target is not None:
+            if (long and e.target <= b.close) or (not long and e.target >= b.close):
+                return []
+            target = e.target
         return [
             Signal(
                 strategy_id=self.sid,

@@ -12,6 +12,12 @@ interface StratChart {
 const STRATS: { id: string; name: string }[] = [
   { id: "ema200_hammer_rvol_oi", name: "EMA200 hammer + RVOL + OI" },
   { id: "pdh_pdl_breakout", name: "PDH/PDL breakout" },
+  { id: "ema200_reversal", name: "EMA200 reversal 15m/30m" },
+  { id: "pivot_r1s1_15m", name: "Pivot R1/S1 15m" },
+  { id: "pivot_cpr_15m", name: "Narrow CPR 15m" },
+  { id: "camarilla_breakout_5m", name: "Camarilla H4/L4 5m" },
+  { id: "ema9_21_15m", name: "EMA 9/21 15m" },
+  { id: "ema200_reversal_1m", name: "EMA200 reversal, 1m pullback entry" },
 ];
 
 const yes = (v: unknown) => (v ? <span className="text-emerald-400">yes</span> : <span className="text-slate-500">no</span>);
@@ -32,6 +38,11 @@ function Now({ sid, now }: { sid: string; now: Record<string, unknown> }) {
           ["ATR14", num(now.atr)],
           ["all conditions (before OI)", yes(now.setup)],
         ]
+      : sid !== "pdh_pdl_breakout"
+      ? Object.entries(now).map(([k, v]): [string, React.ReactNode] => [
+          k === "ready" ? "warmed up" : k.replace(/_/g, " "),
+          typeof v === "boolean" ? yes(v) : typeof v === "number" ? num(v) : String(v ?? "-"),
+        ])
       : [
           ["warmed up", yes(now.ready)],
           ["PDH", num(now.pdh)],

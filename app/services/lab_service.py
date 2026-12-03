@@ -203,6 +203,7 @@ def create_lab_app(cfg: PlatformConfig, auth: Auth, jobs: Jobs) -> FastAPI:
                 "family": d.family,
                 "description": d.description,
                 "production": d.production,
+                "bucket": d.bucket,
             }
             for d in catalog
         ]

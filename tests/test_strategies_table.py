@@ -22,11 +22,23 @@ from app.strategies.base import (
 
 def test_seed_rows_match_brief_section_6_3() -> None:
     rows = registry.SEED_ROWS
-    assert [r.priority for r in rows] == list(range(1, 12))
-    assert len({r.id for r in rows}) == 11
+    assert [r.priority for r in rows] == list(range(1, 18))
+    assert len({r.id for r in rows}) == 17
     assert rows[0].id == "ema200_hammer_rvol_oi" and rows[1].id == "pdh_pdl_breakout"
     implemented = {r.id for r in rows if r.target_code_status is CodeStatus.IMPLEMENTED}
-    assert implemented == {"ema200_hammer_rvol_oi", "pdh_pdl_breakout"}
+    # the brief's two + the six paper strategies picked on 2026-12-03 (D77, D78)
+    assert implemented == {
+        "ema200_hammer_rvol_oi",
+        "pdh_pdl_breakout",
+        "ema200_reversal",
+        "pivot_r1s1_15m",
+        "pivot_cpr_15m",
+        "camarilla_breakout_5m",
+        "ema9_21_15m",
+        "ema200_reversal_1m",
+    }
+    paper = [r for r in rows if r.priority >= 12]
+    assert all(r.underlyings == ("NIFTY",) and r.stage is StrategyStage.PAPER for r in paper)
     stock = {r.id for r in rows if r.segment is Segment.STOCK}
     assert stock == {"monthly_momentum", "swing_pullback", "intraday_stock_breakout"}
     assert next(r for r in rows if r.id == "initial_balance").stage is StrategyStage.DROPPED

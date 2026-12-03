@@ -23,6 +23,7 @@ class StrategyDef:
     make: Callable[[], StrategyPlugin]
     params: dict[str, Any] = field(default_factory=dict)
     production: bool = False  # one of the platform's live strategies
+    bucket: str = "research"  # "paper": the six paper strategies (D77, D78)
 
 
 def _lab(cls: type[LabStrategy], sid: str, name: str, desc: str, **params: Any) -> StrategyDef:
@@ -415,6 +416,42 @@ def build_catalog() -> list[StrategyDef]:
                     at=at,
                 )
             )
+    # the trader's EMA200 reversal rule, each timeframe on its own (the paper strategy
+    # `ema200_reversal` runs both together)
+    for tf in (15, 30):
+        add(
+            _lab(
+                F.Ema200Reversal,
+                f"ema200_rev_{tf}m",
+                f"EMA200 reversal candle, {_tfn(tf)} only, 2R",
+                "Touch of this timeframe's 200 EMA + hammer/star, engulfing, morning/evening "
+                "star, piercing/dark cloud, on volume above each of the last 3 candles.",
+                tf=tf,
+                rr=2.0,
+                ema_period=200,
+                touch_tol_atr=0.25,
+                vol_lookback=3,
+                vol_rule="above_each",
+                min_range_atr=0.5,
+            )
+        )
+        add(
+            _lab(
+                F.Ema200ReversalPullback,
+                f"ema200_pb_{tf}m",
+                f"EMA200 reversal, {_tfn(tf)} only, 1-minute pullback entry",
+                "Same setup; enter on a 1-minute candle after a 30% pullback into the "
+                "setup candle; stop beyond the pattern; target = the original 2R target.",
+                tf=tf,
+                rr=2.0,
+                ema_period=200,
+                touch_tol_atr=0.25,
+                vol_lookback=3,
+                vol_rule="above_each",
+                min_range_atr=0.5,
+                pullback_pct=0.3,
+            )
+        )
     return out
 
 
@@ -453,5 +490,64 @@ def production_defs(cfg: Any) -> list[StrategyDef]:
     ]
 
 
+def _maker(cls: type[StrategyPlugin], params: Any, h: str) -> Callable[[], StrategyPlugin]:
+    return lambda: cls(params, h)
+
+
+PAPER_PICKS = {
+    "ema200_reversal": (
+        "EMA200 reversal candle, 15m + 30m (paper)",
+        "Trader's rule: 15m or 30m candle touches that timeframe's 200 EMA with a reversal "
+        "pattern, on volume above each of the last 3 candles.",
+    ),
+    "pivot_r1s1_15m": ("Pivot R1/S1 breakout, 15m, 2R (paper)", "Close beyond R1 / S1."),
+    "pivot_cpr_15m": ("Narrow CPR breakout, 15m, 2R (paper)", "Narrow-CPR day: close beyond it."),
+    "camarilla_breakout_5m": (
+        "Camarilla H4/L4 breakout, 5m, 1.5R (paper)",
+        "Candle opens inside and closes beyond H4 / L4.",
+    ),
+    "ema9_21_15m": ("EMA 9/21 crossover, 15m, 2R (paper)", "Fast EMA crosses the slow EMA."),
+    "ema200_reversal_1m": (
+        "EMA200 reversal 15m + 30m, 1-minute pullback entry (paper)",
+        "Same setup as the EMA200 reversal; entry on a 1-minute candle after a pullback into "
+        "the setup candle, stop beyond the pattern, target = the original target.",
+    ),
+}
+
+
+def paper_defs(cfg: Any) -> list[StrategyDef]:
+    """The six paper strategies (D77, D78), run through the engine's own plugin classes with
+    the configured settings, so the lab tests exactly what paper trading runs."""
+    from app.config.loader import trade_config_hash
+    from app.config.schema import STRATEGY_PARAMS
+    from app.strategies.lab_live import LabLive
+    from app.strategies.registry import get_plugin
+
+    out = []
+    configured = {s.id for s in cfg.strategies}
+    for sid, (name, desc) in PAPER_PICKS.items():
+        cls = get_plugin(sid)
+        assert cls is not None and issubclass(cls, LabLive)
+        params = cfg.strategy_params(sid) if sid in configured else STRATEGY_PARAMS[sid]()
+        h = trade_config_hash(cfg, sid) if sid in configured else "default"
+        out.append(
+            StrategyDef(
+                sid,
+                name,
+                cls.family_cls.family,
+                desc,
+                _maker(cls, params, h),
+                params.model_dump(),
+                True,
+                "paper",
+            )
+        )
+    return out
+
+
 def full_catalog(cfg: Any) -> list[StrategyDef]:
-    return [*production_defs(cfg), *build_catalog()]
+    import app.strategies.plugins  # noqa: F401  (registers the plugins)
+
+    paper = paper_defs(cfg)
+    ids = {d.id for d in paper}
+    return [*production_defs(cfg), *paper, *(d for d in build_catalog() if d.id not in ids)]

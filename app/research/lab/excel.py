@@ -73,39 +73,60 @@ def write_report(path: Path, results: Sequence[StratResult], meta: dict[str, Any
     ws = wb.active
     assert ws is not None
     ws.title = "Ranking"
-    rows = []
-    for i, r in enumerate(rank, start=1):
-        rows.append(
-            {
-                "Rank": i,
-                "Verdict": r.verdict,
-                "Strategy": r.sdef.name,
-                "Why": "; ".join(r.reasons),
-                "Family": r.sdef.family,
-                "Score (₹/trade, unseen, adjusted)": r.score,
-                **_m("Unseen", r.oos),
-                **_m("Older", r.is_),
-                "All trades": r.all_.trades,
-                "All trades/day": r.all_.trades_per_day,
-                "All win %": _pct(r.all_.win_rate),
-                "All net ₹": r.all_.net,
-                "All charges ₹": r.all_.charges,
-                "Target hit %": _pct(r.all_.target_hit_rate),
-                "Avg R (index)": r.all_.avg_r,
-                "Max losing streak": r.all_.max_loss_streak,
-                "Best trade ₹": r.all_.best,
-                "Worst trade ₹": r.all_.worst,
-                "Signals": r.signals,
-                "Live strategy": "yes" if r.sdef.production else "",
-                "Id": r.sdef.id,
-            }
-        )
+    rows = [_rank_row(i, r) for i, r in enumerate(rank, start=1)]
+    _ranking(ws, rows)
+    # --- Paper 6: the paper strategies on their own, with the gate's baseline
+    paper = [r for r in rank if r.sdef.bucket == "paper"]
+    if paper:
+        ps = wb.create_sheet("Paper 6")
+        prow = [_rank_row(i, r) for i, r in enumerate(paper, start=1)]
+        base = next((r for r in rank if r.sdef.id == "pdh_pdl_breakout"), None)
+        if base is not None:
+            prow.append({**_rank_row(0, base), "Rank": "baseline"})
+        _ranking(ps, prow)
+    _rest(wb, rank, meta)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(path)
+    return path
+
+
+def _rank_row(i: int, r: StratResult) -> dict[str, Any]:
+    return {
+        "Rank": i,
+        "Verdict": r.verdict,
+        "Bucket": "Paper 6" if r.sdef.bucket == "paper" else "Research",
+        "Strategy": r.sdef.name,
+        "Why": "; ".join(r.reasons),
+        "Family": r.sdef.family,
+        "Score (₹/trade, unseen, adjusted)": r.score,
+        **_m("Unseen", r.oos),
+        **_m("Older", r.is_),
+        "All trades": r.all_.trades,
+        "All trades/day": r.all_.trades_per_day,
+        "All win %": _pct(r.all_.win_rate),
+        "All net ₹": r.all_.net,
+        "All charges ₹": r.all_.charges,
+        "Target hit %": _pct(r.all_.target_hit_rate),
+        "Avg R (index)": r.all_.avg_r,
+        "Max losing streak": r.all_.max_loss_streak,
+        "Best trade ₹": r.all_.best,
+        "Worst trade ₹": r.all_.worst,
+        "Signals": r.signals,
+        "Live strategy": "yes" if r.sdef.production else "",
+        "Id": r.sdef.id,
+    }
+
+
+def _ranking(ws: Any, rows: list[dict[str, Any]]) -> None:
     _sheet(ws, rows, {"Strategy": 42, "Why": 70, "Family": 26})
     for row in ws.iter_rows(min_row=2, max_row=ws.max_row):
         v = str(row[1].value)
         if v in VERDICT_FILL:
             row[1].fill = PatternFill("solid", fgColor=VERDICT_FILL[v])
-        row[3].alignment = Alignment(wrap_text=True, vertical="top")
+        row[4].alignment = Alignment(wrap_text=True, vertical="top")
+
+
+def _rest(wb: Any, rank: list[StratResult], meta: dict[str, Any]) -> None:
     # --- Read me
     rm = wb.create_sheet("Read me")
     notes = [
@@ -125,6 +146,10 @@ def write_report(path: Path, results: Sequence[StratResult], meta: dict[str, Any
         (
             "How it is ranked",
             "On the UNSEEN period only: ₹ per trade after charges, discounted when there are few trades (<60) or when the older period disagrees. Verdicts: Candidate = profitable in both periods with profit factor >= 1.2; Marginal = small edge; Unstable = profitable only in the unseen period; Collapsed = worked on older data, lost on unseen; Reject = loses money; Not enough trades = fewer than 15 unseen trades.",
+        ),
+        (
+            "Buckets",
+            "Paper 6 = the six strategies on paper trading (EMA200 reversal, EMA200 reversal with 1-minute pullback entry, Pivot R1/S1 15m, Narrow CPR 15m, Camarilla H4/L4 5m, EMA 9/21 15m); the 'Paper 6' sheet ranks them on their own next to the PDH/PDL baseline they must beat. Research = every other strategy.",
         ),
         (
             "P&L is MODELLED",
@@ -213,6 +238,7 @@ def write_report(path: Path, results: Sequence[StratResult], meta: dict[str, Any
         [
             {
                 "Id": r.sdef.id,
+                "Bucket": "Paper 6" if r.sdef.bucket == "paper" else "Research",
                 "Name": r.sdef.name,
                 "Family": r.sdef.family,
                 "Rule": r.sdef.description,
@@ -225,6 +251,3 @@ def write_report(path: Path, results: Sequence[StratResult], meta: dict[str, Any
         ],
         {"Name": 42, "Rule": 70, "Settings": 50, "Rejected signals": 50},
     )
-    path.parent.mkdir(parents=True, exist_ok=True)
-    wb.save(path)
-    return path
