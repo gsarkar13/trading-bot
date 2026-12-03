@@ -56,7 +56,7 @@ from app.brokers.poller import OrderPoller
 from app.brokers.semi import SemiBroker, semi_mechanics
 from app.config.schema import PlatformConfig, StrategyEntry
 from app.core.ratelimit import RateLimiter
-from app.core.timeutil import to_ist
+from app.core.timeutil import in_session, to_ist
 from app.core.types import (
     GateStatus,
     InstrumentKey,
@@ -642,7 +642,8 @@ class TradingEngine:
                 u, CandleBuilder(self.cfg.freshness.candle_close_grace_s)
             )
             for bar in fb.add(t):
-                self.fut_bars.setdefault(u, {})[bar.ts] = bar
+                if in_session(bar.ts):
+                    self.fut_bars.setdefault(u, {})[bar.ts] = bar
         elif k.kind == "OPT":
             d = Depth(t.bid, t.ask, t.bid_qty or 0, t.ask_qty or 0, t.ltp, now)
             await self.on_option_depth(k, d)
@@ -673,7 +674,8 @@ class TradingEngine:
                     await self.on_bar(u, bar)
             for u, fb in self.fut_builders.items():
                 for bar in fb.close_until(now):
-                    self.fut_bars.setdefault(u, {})[bar.ts] = bar
+                    if in_session(bar.ts):
+                        self.fut_bars.setdefault(u, {})[bar.ts] = bar
 
         async def brokers() -> None:
             for pb in self.paper.values():
@@ -713,6 +715,10 @@ class TradingEngine:
 
     # ------------------------------------------------------------ candles
     async def on_bar(self, u: str, bar: Bar) -> None:
+        if not in_session(bar.ts):
+            # regular session only, as in backtests (dataset.py): the 09:00-09:15
+            # pre-open and anything after 15:30 never reach the strategies
+            return
         now = bar.ts + M
         d = to_ist(bar.ts).date()
         prev = self.last_bar.get(u)

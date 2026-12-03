@@ -36,7 +36,7 @@ from app.ai.advisor import what_if
 from app.api.auth import Auth
 from app.config.schema import PlatformConfig
 from app.config.secrets import Secrets
-from app.core.timeutil import IST, to_ist
+from app.core.timeutil import IST, in_session, to_ist
 from app.core.types import InstrumentKey, Mode
 from app.data.bars import Bar
 from app.data.resample import daily, resample
@@ -595,7 +595,7 @@ def create_app(ctx: ApiContext) -> FastAPI:
             raise HTTPException(400, "unknown underlying or timeframe")
         today = to_ist(eng.now()).date()
         a = today - dt.timedelta(days=max(1, min(days, 30)) + (40 if tf == 15 else 0))
-        bars = load_bars(db, f"INDEX|{u}", "1m", SOURCES, a, today)
+        bars = [b for b in load_bars(db, f"INDEX|{u}", "1m", SOURCES, a, today) if in_session(b.ts)]
         if tf == 15:
             bars = [b for b, complete in resample(bars, 15) if complete]
         ema, out_ema = EMA(200), []
@@ -802,13 +802,19 @@ def create_app(ctx: ApiContext) -> FastAPI:
         hit = sc_cache.get(ck)
         if hit is not None and now_l - hit[0] < 15:
             return hit[1]
-        params = cfg.strategy_params(sid)
+        params = (
+            cfg.strategy_params(sid)
+            if any(x.id == sid for x in cfg.strategies)
+            else STRATEGY_PARAMS[sid]()  # not in this config: its default settings
+        )
         today = to_ist(eng.now()).date()
         warm_days = 50 if sid == "ema200_hammer_rvol_oi" else 6
         a = today - dt.timedelta(days=warm_days + days)
 
         def build() -> dict[str, Any]:
-            bars = load_bars(db, f"INDEX|{u}", "1m", SOURCES, a, today)
+            bars = [
+                b for b in load_bars(db, f"INDEX|{u}", "1m", SOURCES, a, today) if in_session(b.ts)
+            ]
             fut = {
                 int(b.ts.timestamp()): b.volume
                 for b in load_bars(db, f"FUTC|{u}", "1m", SOURCES, a, today)
@@ -906,7 +912,11 @@ def create_app(ctx: ApiContext) -> FastAPI:
             a = today - dt.timedelta(days=days)
 
             def load() -> list[Bar]:
-                raw = load_bars(db, f"INDEX|{u}", "1m", SOURCES, a, today)
+                raw = [
+                    b
+                    for b in load_bars(db, f"INDEX|{u}", "1m", SOURCES, a, today)
+                    if in_session(b.ts)
+                ]
                 vol = {b.ts: b.volume for b in load_bars(db, f"FUTC|{u}", "1m", SOURCES, a, today)}
                 return [Bar(b.ts, b.open, b.high, b.low, b.close, vol.get(b.ts, 0)) for b in raw]
 
