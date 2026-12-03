@@ -9,7 +9,7 @@ import { Books, Events, Gate, Journal, Ledger, Settings, Strategies } from "./Ta
 import { TopBar } from "./TopBar";
 import type { SignalOut, Status } from "./types";
 
-function Login({ done }: { done: () => void }) {
+export function Login({ done, title = "Algo Desk" }: { done: () => void; title?: string }) {
   const [pw, setPw] = useState("");
   const [err, setErr] = useState<string | null>(null);
   return (
@@ -17,7 +17,7 @@ function Login({ done }: { done: () => void }) {
       e.preventDefault();
       post("/api/login", { password: pw }).then(done).catch((x: Error) => setErr(x.message));
     }}>
-      <h1 className="text-lg font-semibold">Algo Desk</h1>
+      <h1 className="text-lg font-semibold">{title}</h1>
       <input className="inp w-full" type="password" autoFocus placeholder="dashboard password" value={pw} onChange={(e) => setPw(e.target.value)} />
       <button className="btn w-full" type="submit">Log in</button>
       {err && <p className="text-sm text-red-400">{err}</p>}
@@ -25,7 +25,7 @@ function Login({ done }: { done: () => void }) {
   );
 }
 
-const TABS = ["Trade", "Live", "Charts", "Options", "Strategies", "Ledger", "Events", "Review", "Settings"] as const;
+const TABS = ["Trade", "Live", "Charts", "Options", "Backtest", "Strategies", "Ledger", "Events", "Review", "Settings"] as const;
 
 export default function App() {
   const [s, setS] = useState<Status | null>(null);
@@ -114,6 +114,17 @@ export default function App() {
       )}
       {tab === "Live" && <Live openUids={openUids} nowIso={s.now_ist} />}
       {tab === "Charts" && <StrategyCharts underlyings={Object.keys(s.last_tick).length ? Object.keys(s.last_tick) : ["NIFTY", "BANKNIFTY"]} />}
+      {tab === "Backtest" && (
+        <div className="space-y-2">
+          <p className="text-xs text-slate-400">
+            The Backtest Lab is its own always-on service, so it also works in the evening and at weekends when this dashboard is off:{" "}
+            <a className="text-sky-400 underline" href={`${location.protocol}//${location.hostname}:8601/`} target="_blank" rel="noreferrer">
+              {location.hostname}:8601
+            </a>{" "}(same password).
+          </p>
+          <iframe title="Backtest Lab" className="h-[80vh] w-full rounded border border-slate-800" src={`${location.protocol}//${location.hostname}:8601/`} />
+        </div>
+      )}
       {tab === "Options" && <OptionChain underlyings={Object.keys(s.last_tick).length ? Object.keys(s.last_tick) : ["NIFTY", "BANKNIFTY"]} />}
       {tab === "Strategies" && <><Strategies onError={setErr} /><Gate onError={setErr} /><Books /></>}
       {tab === "Ledger" && <Ledger />}

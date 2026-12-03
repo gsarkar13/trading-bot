@@ -1,0 +1,239 @@
+"""Run many lab strategies over the stored NIFTY history and score them (read-only).
+
+All strategies share one dataset load and one set of candle views; each runs as its own
+"book" through the platform backtester (`simulate`), so fills, time guards, risk limits
+and modelled option P&L after charges are exactly those of the Phase 1 backtests.
+
+P&L is the MODELLED option P&L for 1 lot at the base IV (India VIX x scale 1.0), after
+all charges: expired option prices are not available, so the option is repriced
+(Black-Scholes) from the index move. Points and R come from the index itself.
+
+Periods: in-sample (before `research.out_of_sample_from`) and out-of-sample (from it).
+The ranking uses the out-of-sample period, so a strategy cannot rank high by having
+been lucky on the data it would be chosen on; with ~100 strategies some will still look
+good by chance, which is why the report shows both periods and flags collapses.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import statistics
+from collections import Counter, defaultdict
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from sqlalchemy import Engine
+
+from app.config.loader import REPO_ROOT
+from app.config.schema import Ema200HammerParams, PlatformConfig
+from app.core.timeutil import to_ist
+from app.research.backtest import BookSpec, Pricer, Trade, build_views, simulate
+from app.research.contracts import ExpiryCalendar, load_specs
+from app.research.costs import ChargesTable
+from app.research.dataset import load_dataset
+from app.research.lab.catalog import StrategyDef
+from app.research.stats import max_drawdown
+
+WARMUP_DAYS = 45
+MIN_TRADES_OOS = 15  # fewer out-of-sample trades than this: "not enough trades" to rank
+
+
+@dataclass
+class Metrics:
+    trades: int = 0
+    days: int = 0
+    trades_per_day: float = 0.0
+    win_rate: float | None = None
+    avg_win: float | None = None
+    avg_loss: float | None = None
+    reward_risk: float | None = None  # average win / average loss (₹)
+    avg_r: float | None = None  # average R multiple on the index
+    profit_factor: float | None = None
+    expectancy: float | None = None  # ₹ per trade, 1 lot, after charges
+    net: float = 0.0
+    charges: float = 0.0
+    max_drawdown: float = 0.0
+    max_loss_streak: int = 0
+    best: float | None = None
+    worst: float | None = None
+    target_hit_rate: float | None = None
+    priced: int = 0
+
+
+@dataclass
+class StratResult:
+    sdef: StrategyDef
+    trades: list[Trade]
+    signals: int
+    rejected: Counter[str]
+    is_: Metrics = field(default_factory=Metrics)
+    oos: Metrics = field(default_factory=Metrics)
+    all_: Metrics = field(default_factory=Metrics)
+    monthly: dict[str, float] = field(default_factory=dict)
+    score: float | None = None
+    verdict: str = ""
+    reasons: list[str] = field(default_factory=list)
+
+
+def net_1lot(t: Trade, scale: float = 1.0) -> float | None:
+    leg = t.modeled.get(scale)
+    return None if leg is None else leg.net_1lot
+
+
+def metrics(trades: Sequence[Trade], n_days: int) -> Metrics:
+    m = Metrics(trades=len(trades), days=n_days)
+    if not trades:
+        return m
+    m.trades_per_day = round(len(trades) / n_days, 3) if n_days else 0.0
+    pnl = [x for x in (net_1lot(t) for t in trades) if x is not None]
+    m.priced = len(pnl)
+    rs = [t.r_multiple for t in trades if t.exit is not None]
+    m.avg_r = round(statistics.fmean(rs), 3) if rs else None
+    m.target_hit_rate = round(sum(1 for t in trades if t.exit_reason == "TARGET") / len(trades), 3)
+    if not pnl:
+        return m
+    wins, losses = [x for x in pnl if x > 0], [x for x in pnl if x <= 0]
+    m.win_rate = round(len(wins) / len(pnl), 3)
+    m.avg_win = round(statistics.fmean(wins), 2) if wins else None
+    m.avg_loss = round(statistics.fmean(losses), 2) if losses else None
+    if m.avg_win is not None and m.avg_loss:
+        m.reward_risk = round(m.avg_win / abs(m.avg_loss), 2)
+    gl = -sum(losses)
+    m.profit_factor = round(sum(wins) / gl, 2) if gl > 0 else None
+    m.expectancy = round(statistics.fmean(pnl), 2)
+    m.net = round(sum(pnl), 2)
+    m.charges = round(sum(t.modeled[1.0].charges_1lot for t in trades if 1.0 in t.modeled), 2)
+    m.max_drawdown = round(max_drawdown(pnl), 2)
+    streak = best = 0
+    for x in pnl:
+        streak = streak + 1 if x <= 0 else 0
+        best = max(best, streak)
+    m.max_loss_streak = best
+    m.best, m.worst = round(max(pnl), 2), round(min(pnl), 2)
+    return m
+
+
+def judge(r: StratResult) -> None:
+    """Score on the out-of-sample period and write plain-language reasons."""
+    o, i = r.oos, r.is_
+    reasons: list[str] = []
+    if o.trades < MIN_TRADES_OOS:
+        r.verdict = "Not enough trades"
+        reasons.append(f"only {o.trades} out-of-sample trades (need {MIN_TRADES_OOS}+)")
+        r.reasons, r.score = reasons, None
+        return
+    exp, pf = o.expectancy or 0.0, o.profit_factor or 0.0
+    # score: ₹ per trade, discounted when the sample is small and when in-sample disagrees
+    conf = min(1.0, o.trades / 60)
+    agree = 1.0 if (i.expectancy or 0) > 0 else 0.5
+    r.score = round(exp * conf * agree, 2)
+    if exp > 0 and pf >= 1.2 and (i.expectancy or 0) > 0:
+        r.verdict = "Candidate"
+        reasons.append(
+            f"profitable after charges in BOTH periods (unseen: +₹{exp:.0f}/trade, PF {pf})"
+        )
+    elif exp > 0 and (i.expectancy or 0) <= 0:
+        r.verdict = "Unstable"
+        reasons.append("profitable only in the unseen period: could be luck")
+    elif exp <= 0 and (i.expectancy or 0) > 0:
+        r.verdict = "Collapsed"
+        reasons.append("worked on older data but lost money on the unseen period")
+    elif exp > 0:
+        r.verdict = "Marginal"
+        reasons.append(f"small edge (PF {pf}) - charges and slippage could erase it")
+    else:
+        r.verdict = "Reject"
+        reasons.append("loses money after charges")
+    if o.win_rate is not None:
+        reasons.append(f"wins {o.win_rate:.0%}, average win/loss {o.reward_risk or '-'}")
+    if o.max_drawdown and o.net and o.max_drawdown > abs(o.net) * 1.5 and o.net > 0:
+        reasons.append("drawdown is large relative to profit")
+    r.reasons = reasons
+
+
+def run_lab(
+    engine: Engine,
+    cfg: PlatformConfig,
+    defs: Sequence[StrategyDef],
+    a: dt.date,
+    b: dt.date,
+    progress: Callable[[int, int, str], None] = lambda i, n, s: None,
+) -> tuple[list[StratResult], dict[str, Any]]:
+    oos_cfg = cfg.research.out_of_sample_from
+    ds = load_dataset(
+        engine,
+        ("NIFTY",),
+        a - dt.timedelta(days=WARMUP_DAYS),
+        b,
+        with_options=False,
+        on_expiry_day=cfg.contracts.nifty_expiry_day,
+    )
+    d = ds.per_underlying["NIFTY"]
+    if not d.bars:
+        raise ValueError("no NIFTY candles stored for this range: run the backfill first")
+    specs = load_specs(REPO_ROOT / "config" / "contracts.yaml")
+    cals = {"NIFTY": ExpiryCalendar(specs["NIFTY"], d.trading_days)}
+    s1 = cfg.strategy_params("ema200_hammer_rvol_oi")
+    assert isinstance(s1, Ema200HammerParams)
+    views = {
+        "NIFTY": build_views(
+            d,
+            cals["NIFTY"],
+            s1.oi_window_min,
+            s1.oi_strikes_each_side,
+            cfg.freshness.max_chain_age_s,
+            s1.futures_roll_days_before_expiry,
+        )
+    }
+    pricer = Pricer(cfg, ds, specs, cals, ChargesTable(REPO_ROOT / "config" / "charges.yaml"))
+    days = [x for x in d.trading_days if a <= x <= b]
+    # the unseen period starts at the configured date (fixed in advance, D39); without
+    # one, the last third of the days
+    oos_from = oos_cfg or (days[len(days) * 2 // 3] if days else b)
+    is_days = [x for x in days if x < oos_from]
+    oos_days = [x for x in days if x >= oos_from]
+    out: list[StratResult] = []
+    for k, sd in enumerate(defs):
+        progress(k, len(defs), sd.name)
+        [res] = simulate(cfg, ds, [BookSpec(sd.id, sd.id, sd.make)], views, pricer, a, b)
+        r = StratResult(sd, res.trades, res.signals, res.rejected)
+        ins = [t for t in res.trades if to_ist(t.entry_at).date() < oos_from]
+        oos = [t for t in res.trades if to_ist(t.entry_at).date() >= oos_from]
+        r.is_, r.oos = metrics(ins, len(is_days)), metrics(oos, len(oos_days))
+        r.all_ = metrics(res.trades, len(days))
+        mon: dict[str, float] = defaultdict(float)
+        for t in res.trades:
+            x = net_1lot(t)
+            if x is not None:
+                mon[to_ist(t.entry_at).strftime("%Y-%m")] += x
+        r.monthly = {m: round(v, 2) for m, v in sorted(mon.items())}
+        judge(r)
+        out.append(r)
+    progress(len(defs), len(defs), "done")
+    meta = {
+        "from": str(days[0]) if days else str(a),
+        "to": str(days[-1]) if days else str(b),
+        "trading_days": len(days),
+        "in_sample": f"{is_days[0]} .. {is_days[-1]} ({len(is_days)} days)" if is_days else "none",
+        "out_of_sample": f"{oos_days[0]} .. {oos_days[-1]} ({len(oos_days)} days)"
+        if oos_days
+        else "none",
+        "out_of_sample_from": str(oos_from),
+        "risk": cfg.risk.model_dump(mode="json"),
+        "time_guards": cfg.time_guards.model_dump(mode="json"),
+        "pricing_notes": dict(pricer.notes),
+    }
+    return out, meta
+
+
+def ranked(results: Sequence[StratResult]) -> list[StratResult]:
+    order = {
+        "Candidate": 0,
+        "Marginal": 1,
+        "Unstable": 2,
+        "Collapsed": 3,
+        "Reject": 4,
+        "Not enough trades": 5,
+    }
+    return sorted(results, key=lambda r: (order.get(r.verdict, 9), -(r.score or -1e9)))

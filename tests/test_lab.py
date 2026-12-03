@@ -1,0 +1,234 @@
+"""Backtest Lab: indicators, every catalog strategy runs, verdicts, spreadsheet, service."""
+
+from __future__ import annotations
+
+import datetime as dt
+import random
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from openpyxl import load_workbook
+from sqlalchemy import Engine
+
+from app.api.auth import Auth, hash_password
+from app.config.loader import load_config
+from app.data.bars import Bar
+from app.data.store import upsert_bars
+from app.research.lab import ind
+from app.research.lab.catalog import full_catalog
+from app.research.lab.excel import write_report
+from app.research.lab.runner import Metrics, StratResult, judge, run_lab
+from app.services import lab_service
+from app.services.lab_service import Jobs, create_lab_app, market_hours
+
+IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+T0 = dt.datetime(2026, 7, 1, 3, 45, tzinfo=dt.UTC)
+
+
+def bars(closes: list[float], step: int = 5) -> list[Bar]:
+    out, prev = [], closes[0]
+    for i, c in enumerate(closes):
+        out.append(
+            Bar(T0 + dt.timedelta(minutes=step * i), prev, max(prev, c) + 1, min(prev, c) - 1, c)
+        )
+        prev = c
+    return out
+
+
+# ------------------------------------------------------------------ indicators
+def test_rsi_extremes_and_balance() -> None:
+    up = ind.RSI(14)
+    for x in range(1, 40):
+        up.update(float(x))
+    assert up.value == 100.0
+    zig = ind.RSI(14)
+    for i in range(60):
+        zig.update(100.0 + (1 if i % 2 else 0))
+    assert zig.value == pytest.approx(50, abs=2)
+
+
+def test_macd_bollinger_on_flat_and_trend() -> None:
+    m, bb = ind.MACD(), ind.Bollinger(20, 2)
+    for _ in range(60):
+        m.update(100.0)
+        bb.update(100.0)
+    assert m.line == pytest.approx(0) and bb.width == 0 and bb.mid == 100
+    for x in range(60):
+        m.update(100.0 + x)
+    assert m.line is not None and m.line > 0
+
+
+def test_donchian_excludes_the_current_candle() -> None:
+    dc = ind.Donchian(3)
+    seen = []
+    for b in bars([10, 12, 11, 30]):
+        seen.append(dc.high)  # read before update: the 3 candles before this one
+        dc.update(b)
+    assert seen == [None, None, None, 13]  # 30's breakout is measured against highs 11, 13, 13
+
+
+def test_supertrend_psar_flip_and_adx_strength() -> None:
+    seq = [100 + i * 2.0 for i in range(60)] + [220 - i * 3.0 for i in range(60)]
+    st, ps, adx = ind.Supertrend(10, 3), ind.PSAR(), ind.ADX(14)
+    ups_st, ups_ps = [], []
+    for b in bars(seq):
+        st.update(b)
+        ps.update(b)
+        adx.update(b)
+        ups_st.append(st.up)
+        ups_ps.append(ps.up)
+    assert ups_st[59] and not ups_st[-1] and ups_ps[59] and not ups_ps[-1]  # both flipped down
+    assert adx.adx is not None and adx.adx > 40  # a strong trend
+    flat, rnd = ind.ADX(14), random.Random(2)
+    for b in bars([100 + rnd.gauss(0, 1) for _ in range(300)]):  # no trend at all
+        flat.update(b)
+    assert flat.adx is not None and flat.adx < 25
+
+
+# ------------------------------------------------------------------ verdicts
+def _res(oos: Metrics, ins: Metrics) -> StratResult:
+    r = StratResult(full_catalog(load_config())[2], [], 0, __import__("collections").Counter())
+    r.oos, r.is_ = oos, ins
+    judge(r)
+    return r
+
+
+def test_verdicts() -> None:
+    good = Metrics(
+        trades=80, expectancy=300.0, profit_factor=1.5, win_rate=0.45, reward_risk=2.0, net=24000
+    )
+    assert _res(good, Metrics(trades=150, expectancy=200.0)).verdict == "Candidate"
+    assert _res(good, Metrics(trades=150, expectancy=-50.0)).verdict == "Unstable"
+    assert (
+        _res(Metrics(trades=80, expectancy=-100.0), Metrics(trades=150, expectancy=150.0)).verdict
+        == "Collapsed"
+    )
+    assert (
+        _res(Metrics(trades=80, expectancy=-100.0), Metrics(trades=150, expectancy=-80.0)).verdict
+        == "Reject"
+    )
+    few = _res(Metrics(trades=5, expectancy=900.0), Metrics(trades=150, expectancy=200.0))
+    assert few.verdict == "Not enough trades" and few.score is None
+    # a small sample is discounted against a large one with the same ₹/trade
+    small = _res(Metrics(trades=20, expectancy=300.0, profit_factor=1.5), Metrics(expectancy=200.0))
+    assert (small.score or 0) < (_res(good, Metrics(expectancy=200.0)).score or 0)
+
+
+# ------------------------------------------------------------------ the whole catalog
+@pytest.fixture
+def history(migrated_engine: Engine) -> Engine:
+    rnd = random.Random(3)
+    idx, fut, vix = [], [], []
+    px, d, n = 24000.0, dt.date(2026, 6, 1), 0
+    while n < 50:
+        if d.weekday() < 5:
+            n += 1
+            drift = rnd.gauss(0, 0.5)
+            t0 = dt.datetime.combine(d, dt.time(9, 15), IST).astimezone(dt.UTC)
+            px += rnd.gauss(0, 60)
+            for i in range(375):
+                o = px
+                px += rnd.gauss(drift, 4)
+                h, lo = max(o, px) + abs(rnd.gauss(0, 2.5)), min(o, px) - abs(rnd.gauss(0, 2.5))
+                ts = t0 + dt.timedelta(minutes=i)
+                idx.append(Bar(ts, o, h, lo, px))
+                fut.append(Bar(ts, o, h, lo, px, int(rnd.uniform(3e3, 9e3))))
+                vix.append(Bar(ts, 14, 14, 14, 14))
+        d += dt.timedelta(days=1)
+    upsert_bars(migrated_engine, "INDEX|NIFTY", "1m", "fyers_hist", idx)
+    upsert_bars(migrated_engine, "FUTC|NIFTY", "1m", "fyers_hist", fut)
+    upsert_bars(migrated_engine, "INDEX|INDIAVIX", "1m", "fyers_hist", vix)
+    return migrated_engine
+
+
+def test_every_strategy_runs_and_the_spreadsheet_has_all_sheets(
+    history: Engine, tmp_path: Path
+) -> None:
+    cfg = load_config()
+    cat = full_catalog(cfg)
+    assert len(cat) >= 100 and len({c.id for c in cat}) == len(cat)
+    seen: list[int] = []
+    res, meta = run_lab(
+        history, cfg, cat, dt.date(2026, 6, 1), dt.date(2026, 8, 31), lambda i, n, s: seen.append(i)
+    )
+    assert len(res) == len(cat) and seen[-1] == len(cat)
+    traded = [r for r in res if r.all_.trades > 0]
+    assert len(traded) >= 0.8 * len(cat)  # nearly every rule fires on 50 days of data
+    for r in traded:
+        assert r.verdict and r.all_.trades == r.is_.trades + r.oos.trades
+        assert all(t.strategy_id == r.sdef.id or r.sdef.production for t in r.trades)
+    assert meta["out_of_sample_from"] == "2026-08-01"
+    p = write_report(tmp_path / "lab_test.xlsx", res, meta)
+    wb = load_workbook(p, read_only=True)
+    assert wb.sheetnames == ["Ranking", "Read me", "Monthly", "Trades", "Strategies"]
+    head = next(wb["Ranking"].iter_rows(max_row=1, values_only=True))
+    for col in (
+        "Verdict",
+        "Strategy",
+        "Why",
+        "Unseen trades",
+        "Unseen trades/day",
+        "Unseen win %",
+        "Unseen reward:risk",
+        "Unseen profit factor",
+        "Unseen expectancy ₹/trade",
+        "Unseen net ₹",
+    ):
+        assert col in head
+    assert wb["Ranking"].max_row == len(cat) + 1
+
+
+# ------------------------------------------------------------------ the service
+class FakeProc:
+    def __init__(self, *a: Any, **k: Any) -> None:
+        self.args = a[0]
+
+    def poll(self) -> None:
+        return None
+
+
+def test_market_hours() -> None:
+    assert market_hours(dt.datetime(2026, 12, 3, 10, 0, tzinfo=IST))
+    assert not market_hours(dt.datetime(2026, 12, 3, 16, 0, tzinfo=IST))
+    assert not market_hours(dt.datetime(2026, 12, 5, 11, 0, tzinfo=IST))  # Saturday
+
+
+def test_service_queues_in_market_hours_and_serves_reports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(lab_service, "REPORTS", tmp_path)
+    monkeypatch.setattr(lab_service, "STATUS", tmp_path / "status.json")
+    started: list[FakeProc] = []
+    monkeypatch.setattr(
+        lab_service.subprocess,
+        "Popen",
+        lambda *a, **k: started.append(FakeProc(*a, **k)) or started[-1],
+    )
+    clock = [dt.datetime(2026, 12, 3, 11, 0, tzinfo=IST)]
+    jobs = Jobs(lambda: clock[0])
+    c = TestClient(create_lab_app(load_config(), Auth(hash_password("pw-1234567890")), jobs))
+    assert c.get("/api/lab/catalog").status_code == 401
+    assert c.post("/api/login", json={"password": "pw-1234567890"}).status_code == 403  # no X-Algo
+    assert (
+        c.post(
+            "/api/login", json={"password": "pw-1234567890"}, headers={"X-Algo": "1"}
+        ).status_code
+        == 200
+    )
+    assert c.get("/api/me").json() == {"mode": "lab", "logged_in": True}
+    ids = [x["id"] for x in c.get("/api/lab/catalog").json()]
+    assert len(ids) >= 100
+    r = c.post("/api/lab/run", json={"ids": [*ids[:3], "nope"]}, headers={"X-Algo": "1"}).json()
+    assert r["state"] == "queued" and r["ids"] == ids[:3] and not started  # market hours: waits
+    clock[0] = dt.datetime(2026, 12, 3, 15, 50, tzinfo=IST)
+    jobs.tick()
+    assert started and "nice" in started[0].args and ",".join(ids[:3]) in started[0].args
+    assert c.post("/api/lab/run", json={"ids": ids[:1]}, headers={"X-Algo": "1"}).status_code == 409
+    (tmp_path / "lab_x.json").write_text('{"file": "lab_x.xlsx", "top": []}', encoding="utf-8")
+    (tmp_path / "lab_x.xlsx").write_bytes(b"PK")
+    assert c.get("/api/lab/reports").json()[0]["file"] == "lab_x.xlsx"
+    assert c.get("/api/lab/file/lab_x.xlsx").content == b"PK"
+    assert c.get("/api/lab/file/..%2Fstatus.json").status_code == 404
+    assert c.post("/api/lab/run", json={"ids": []}, headers={"X-Algo": "1"}).status_code == 400

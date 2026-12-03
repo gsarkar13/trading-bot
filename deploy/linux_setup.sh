@@ -42,6 +42,7 @@ systemctl daemon-reload
 systemctl enable --now algo-engine.timer >/dev/null
 # the watchdog waits for `algo-unlock` (its unit needs /run/algo/vault.env)
 systemctl enable algo-watchdog.service >/dev/null
+systemctl enable --now algo-lab.service >/dev/null  # always on (Backtest Lab, port 8601)
 
 echo
 echo "Done. Next (docs/RUNBOOK.md 1.4): the guided settings, where you type your keys:"

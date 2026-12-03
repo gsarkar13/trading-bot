@@ -1,0 +1,157 @@
+"""Strategy lab: backtest many strategies on stored NIFTY history -> spreadsheet.
+
+    python -m app.tools.lab list
+    python -m app.tools.lab run --ids all --from 2025-12-01 --to 2026-12-02
+    python -m app.tools.lab run --ids orb15_r2,supertrend_10_3_5m
+
+Writes reports/lab/lab_<from>_<to>_<stamp>.xlsx (+ a .json summary) and keeps progress in
+data/lab/status.json, which the Backtest tab reads. Read-only on the trading database.
+Run outside market hours on the server (the Backtest tab queues it until 15:45).
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import sys
+import time
+from typing import Any
+
+from app.config.loader import REPO_ROOT, load_config
+from app.core.timeutil import IST
+from app.research.lab.catalog import full_catalog
+from app.research.lab.excel import write_report
+from app.research.lab.runner import StratResult, ranked, run_lab
+
+STATUS = REPO_ROOT / "data" / "lab" / "status.json"
+OUT = REPO_ROOT / "reports" / "lab"
+
+
+def write_status(**kw: Any) -> None:
+    STATUS.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STATUS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(kw, default=str), encoding="utf-8")
+    os.replace(tmp, STATUS)
+
+
+def summary_rows(results: list[StratResult], top: int = 15) -> list[dict[str, Any]]:
+    out = []
+    for i, r in enumerate(ranked(results)[:top], start=1):
+        o = r.oos
+        out.append(
+            {
+                "rank": i,
+                "id": r.sdef.id,
+                "name": r.sdef.name,
+                "verdict": r.verdict,
+                "why": r.reasons,
+                "oos_trades": o.trades,
+                "oos_trades_per_day": o.trades_per_day,
+                "oos_win_rate": o.win_rate,
+                "oos_reward_risk": o.reward_risk,
+                "oos_profit_factor": o.profit_factor,
+                "oos_expectancy": o.expectancy,
+                "oos_net": o.net,
+                "is_expectancy": r.is_.expectancy,
+                "all_net": r.all_.net,
+                "all_trades": r.all_.trades,
+            }
+        )
+    return out
+
+
+def run(ids: list[str], a: dt.date, b: dt.date, job: str = "") -> dict[str, Any]:
+    from app.db.session import make_engine
+
+    cfg = load_config()
+    cat = full_catalog(cfg)
+    defs = cat if ids == ["all"] else [d for d in cat if d.id in set(ids)]
+    unknown = set(ids) - {d.id for d in cat} - {"all"}
+    if unknown:
+        raise SystemExit(f"unknown strategy ids: {', '.join(sorted(unknown))}")
+    t0 = time.monotonic()
+    started = dt.datetime.now(IST).isoformat(timespec="seconds")
+
+    def progress(i: int, n: int, name: str) -> None:
+        write_status(
+            state="running",
+            job=job,
+            done=i,
+            total=n,
+            current=name,
+            started=started,
+            elapsed_s=round(time.monotonic() - t0),
+        )
+
+    write_status(
+        state="running", job=job, done=0, total=len(defs), current="loading data", started=started
+    )
+    engine = make_engine(cfg.database.url, cfg.database.sqlite_busy_timeout_ms)
+    results, meta = run_lab(engine, cfg, defs, a, b, progress)
+    stamp = dt.datetime.now(IST).strftime("%Y%m%d_%H%M")
+    xlsx = OUT / f"lab_{meta['from']}_{meta['to']}_{stamp}.xlsx"
+    write_report(xlsx, results, meta)
+    summ = {
+        "job": job,
+        "file": xlsx.name,
+        "meta": meta,
+        "strategies": len(results),
+        "verdicts": {
+            v: sum(1 for r in results if r.verdict == v) for v in {r.verdict for r in results}
+        },
+        "top": summary_rows(results),
+        "finished": dt.datetime.now(IST).isoformat(timespec="seconds"),
+        "elapsed_s": round(time.monotonic() - t0),
+    }
+    xlsx.with_suffix(".json").write_text(json.dumps(summ, default=str, indent=1), encoding="utf-8")
+    write_status(
+        state="done",
+        job=job,
+        done=len(defs),
+        total=len(defs),
+        current="",
+        started=started,
+        elapsed_s=summ["elapsed_s"],
+        file=xlsx.name,
+    )
+    return summ
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("list")
+    r = sub.add_parser("run")
+    r.add_argument("--ids", default="all", help="'all' or comma-separated ids")
+    r.add_argument("--from", dest="a", type=dt.date.fromisoformat, default=None)
+    r.add_argument("--to", dest="b", type=dt.date.fromisoformat, default=None)
+    r.add_argument("--job", default="")
+    a = ap.parse_args(argv)
+    if a.cmd == "list":
+        for d in full_catalog(load_config()):
+            print(f"{d.id:32} {d.family:34} {d.name}")
+        return 0
+    today = dt.datetime.now(IST).date()
+    b = a.b or today - dt.timedelta(days=1)
+    start = a.a or b - dt.timedelta(days=400)
+    try:
+        s = run([x.strip() for x in a.ids.split(",") if x.strip()], start, b, a.job)
+    except Exception as e:
+        write_status(state="failed", job=a.job, error=f"{type(e).__name__}: {e}")
+        raise
+    print(json.dumps({k: v for k, v in s.items() if k != "top"}, default=str, indent=1))
+    for row in s["top"][:10]:
+        print(
+            f"{row['rank']:>3}. {row['verdict']:<18} {row['name']}  "
+            f"(unseen ₹{row['oos_expectancy']}/trade, {row['oos_trades']} trades)"
+        )
+    print(f"\nSpreadsheet: reports/lab/{s['file']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
