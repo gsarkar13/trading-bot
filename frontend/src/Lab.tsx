@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { get, post } from "./api";
 
-interface Def { id: string; name: string; family: string; description: string; production: boolean }
+interface Def { id: string; name: string; family: string; description: string; production: boolean; bucket: string }
 interface Top {
-  rank: number; id: string; name: string; verdict: string; why: string[];
+  rank: number; id: string; bucket?: string; name: string; verdict: string; why: string[];
   oos_trades: number; oos_trades_per_day: number; oos_win_rate: number | null; oos_reward_risk: number | null;
   oos_profit_factor: number | null; oos_expectancy: number | null; oos_net: number; is_expectancy: number | null;
   all_net: number; all_trades: number;
 }
 interface Report {
-  job: string; file: string; strategies: number; verdicts: Record<string, number>; top: Top[];
+  job: string; file: string; strategies: number; verdicts: Record<string, number>; top: Top[]; paper?: Top[];
   finished: string; elapsed_s: number;
   meta: { from: string; to: string; trading_days: number; in_sample: string; out_of_sample: string };
 }
@@ -26,20 +26,9 @@ const VCOL: Record<string, string> = {
 const pct = (x: number | null) => (x === null ? "-" : `${Math.round(x * 100)}%`);
 const rs = (x: number | null | undefined) => (x === null || x === undefined ? "-" : `₹${Math.round(x).toLocaleString("en-IN")}`);
 
-function ReportCard({ r, open }: { r: Report; open: boolean }) {
-  const [show, setShow] = useState(open);
+function TopTable({ rows }: { rows: Top[] }) {
   return (
-    <div className="card space-y-2 text-xs">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-sm font-semibold">{r.meta.from} → {r.meta.to}</span>
-        <span className="text-slate-400">{r.meta.trading_days} days · {r.strategies} strategies · {Math.round(r.elapsed_s / 60)} min</span>
-        {Object.entries(r.verdicts).map(([v, n]) => <span key={v} className={`pill ${VCOL[v] ?? "bg-slate-700"}`}>{v} {n}</span>)}
-        <a className="btn ml-auto text-xs" href={`/api/lab/file/${r.file}`}>Download spreadsheet</a>
-        <button className="btn text-xs" onClick={() => setShow(!show)}>{show ? "hide" : "top strategies"}</button>
-      </div>
-      <div className="text-slate-500">older period (studied): {r.meta.in_sample} · unseen period (ranked on): {r.meta.out_of_sample}</div>
-      {show && (
-        <div className="overflow-x-auto">
+    <div className="overflow-x-auto">
           <table className="tbl whitespace-nowrap">
             <thead><tr>
               <th>#</th><th>verdict</th><th>strategy</th><th>why</th><th className="text-right">unseen trades</th><th className="text-right">/day</th>
@@ -47,9 +36,9 @@ function ReportCard({ r, open }: { r: Report; open: boolean }) {
               <th className="text-right">₹/trade</th><th className="text-right">unseen net</th><th className="text-right">older ₹/trade</th><th className="text-right">total net</th>
             </tr></thead>
             <tbody>
-              {r.top.map((t) => (
+              {rows.map((t) => (
                 <tr key={t.id}>
-                  <td>{t.rank}</td>
+                  <td>{t.id === "pdh_pdl_breakout" && t.bucket !== "paper" ? "base" : t.rank}</td>
                   <td><span className={`pill ${VCOL[t.verdict] ?? ""}`}>{t.verdict}</span></td>
                   <td className="font-medium">{t.name}</td>
                   <td className="max-w-md whitespace-normal text-slate-300">{t.why.join("; ")}</td>
@@ -66,6 +55,32 @@ function ReportCard({ r, open }: { r: Report; open: boolean }) {
               ))}
             </tbody>
           </table>
+        </div>
+  );
+}
+
+function ReportCard({ r, open }: { r: Report; open: boolean }) {
+  const [show, setShow] = useState(open);
+  return (
+    <div className="card space-y-2 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-semibold">{r.meta.from} → {r.meta.to}</span>
+        <span className="text-slate-400">{r.meta.trading_days} days · {r.strategies} strategies · {Math.round(r.elapsed_s / 60)} min</span>
+        {Object.entries(r.verdicts).map(([v, n]) => <span key={v} className={`pill ${VCOL[v] ?? "bg-slate-700"}`}>{v} {n}</span>)}
+        <a className="btn ml-auto text-xs" href={`/api/lab/file/${r.file}`}>Download spreadsheet</a>
+        <button className="btn text-xs" onClick={() => setShow(!show)}>{show ? "hide" : "top strategies"}</button>
+      </div>
+      <div className="text-slate-500">older period (studied): {r.meta.in_sample} · unseen period (ranked on): {r.meta.out_of_sample}</div>
+      {r.paper && r.paper.length > 0 && (
+        <div>
+          <div className="mb-1 font-semibold text-violet-300">Paper 6 (with the PDH/PDL baseline they must beat)</div>
+          <TopTable rows={r.paper} />
+        </div>
+      )}
+      {show && (
+        <div>
+          <div className="mb-1 font-semibold">Top strategies (all selected)</div>
+          <TopTable rows={r.top} />
         </div>
       )}
     </div>
@@ -94,9 +109,11 @@ export function Lab() {
     return () => clearInterval(t);
   }, []);
 
+  const paper = useMemo(() => defs.filter((d) => d.bucket === "paper"), [defs]);
   const families = useMemo(() => {
     const m = new Map<string, Def[]>();
     for (const d of defs) {
+      if (d.bucket === "paper") continue;
       if (q && !`${d.name} ${d.family} ${d.id}`.toLowerCase().includes(q.toLowerCase())) continue;
       m.set(d.family, [...(m.get(d.family) ?? []), d]);
     }
@@ -148,10 +165,27 @@ export function Lab() {
       <div className="card space-y-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold">Strategies ({sel.size}/{defs.length} selected)</span>
+          <button className="btn text-xs" onClick={() => setSel(new Set(defs.filter((d) => d.bucket === "paper").map((d) => d.id)))}>Paper 6 only</button>
+          <button className="btn text-xs" onClick={() => setSel(new Set(defs.filter((d) => d.bucket !== "paper").map((d) => d.id)))}>Research only</button>
           <button className="btn text-xs" onClick={() => setSel(new Set(defs.map((d) => d.id)))}>all</button>
           <button className="btn text-xs" onClick={() => setSel(new Set())}>none</button>
           <input className="inp ml-auto text-xs" placeholder="search…" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
+        <div className="rounded border border-violet-800 p-2">
+          <label className="flex items-center gap-2 font-semibold text-violet-300">
+            <input type="checkbox" checked={paper.length > 0 && paper.every((d) => sel.has(d.id))} onChange={(e) => toggle(paper.map((d) => d.id), e.target.checked)} />
+            Paper 6: the strategies on paper trading <span className="font-normal text-slate-500">({paper.length})</span>
+          </label>
+          <div className="grid md:grid-cols-2 xl:grid-cols-3">
+            {paper.map((d) => (
+              <label key={d.id} className="ml-5 flex items-start gap-2 py-0.5" title={d.description}>
+                <input type="checkbox" className="mt-0.5" checked={sel.has(d.id)} onChange={(e) => toggle([d.id], e.target.checked)} />
+                <span>{d.name}</span>
+              </label>
+            ))}
+          </div>
+        </div>
+        <div className="font-semibold">Research ({defs.length - paper.length})</div>
         <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
           {families.map(([fam, ds]) => {
             const all = ds.every((d) => sel.has(d.id));

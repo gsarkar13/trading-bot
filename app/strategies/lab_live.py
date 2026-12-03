@@ -19,6 +19,7 @@ from pydantic import BaseModel
 
 from app.config.schema import (
     CamarillaBreakoutParams,
+    Ema200PullbackParams,
     Ema200ReversalParams,
     EmaCrossParams,
     NarrowCprParams,
@@ -180,3 +181,20 @@ class Ema200Reversal(LabLive):
         # 200 x 30 min x 2 = 12,000 one-minute candles, about 32 trading days
         assert isinstance(params, Ema200ReversalParams)
         return 2 * params.ema_period * max(params.timeframes)
+
+
+@register
+class Ema200ReversalPullback(Ema200Reversal):
+    """The EMA200 reversal setup, entered on a 1-minute pullback (smaller stop)."""
+
+    id: ClassVar[str] = "ema200_reversal_1m"
+    params_model: ClassVar[type[BaseModel]] = Ema200PullbackParams
+    family_cls = F.Ema200ReversalPullback
+
+    @classmethod
+    def lab_params(cls, params: BaseModel) -> list[LabParams]:
+        assert isinstance(params, Ema200PullbackParams)
+        return [
+            lp.model_copy(update={"pullback_pct": params.pullback_pct})
+            for lp in super().lab_params(params)
+        ]

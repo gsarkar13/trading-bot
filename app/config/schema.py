@@ -267,6 +267,13 @@ class Ema200ReversalParams(_Strict):
     min_range_atr: NonNegFloat = 0.5  # hammer / star: candle range >= this x ATR
 
 
+class Ema200PullbackParams(Ema200ReversalParams):
+    """Trader's refinement (2026-12-03): the same 15m/30m setup, entered on a 1-minute
+    pullback into the setup candle for a smaller stop; target = the original target."""
+
+    pullback_pct: Annotated[float, Field(gt=0, lt=1)] = 0.3
+
+
 # Params model for each implemented strategy id. Placeholders have none.
 STRATEGY_PARAMS: dict[str, type[BaseModel]] = {
     "ema200_hammer_rvol_oi": Ema200HammerParams,
@@ -276,6 +283,7 @@ STRATEGY_PARAMS: dict[str, type[BaseModel]] = {
     "camarilla_breakout_5m": CamarillaBreakoutParams,
     "ema9_21_15m": EmaCrossParams,
     "ema200_reversal": Ema200ReversalParams,
+    "ema200_reversal_1m": Ema200PullbackParams,
 }
 
 

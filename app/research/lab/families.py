@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 from collections import deque
+from dataclasses import dataclass
 
 from app.core.timeutil import to_ist
 from app.data.bars import Bar
@@ -892,6 +893,89 @@ class Ema200Reversal(LabStrategy):
                     "ema200": round(e, 2),
                     "volume": b.volume,
                     "prev_volumes": vols,
+                    "pattern_low": round(min(x.low for x in pat), 2),
+                    "pattern_high": round(max(x.high for x in pat), 2),
                 },
             )
         return None
+
+
+@dataclass
+class _Pending:
+    """A confirmed 15m/30m setup waiting for its 1-minute entry."""
+
+    entry: Entry  # the setup as the immediate-entry rule would have taken it
+    extreme: float  # the pattern's low (CE) / high (PE): broken = setup cancelled
+    setup_close: float
+    target: float  # the original target: setup close + rr x the original risk
+    pull_level: float  # the pullback must reach this before an entry counts
+    expires: dt.datetime  # end of the next candle of the setup's timeframe
+    pulled: bool = False
+
+
+class Ema200ReversalPullback(Ema200Reversal):
+    """Trader's refinement (2026-12-03) of `Ema200Reversal`: the 15m/30m setup only
+    gives the direction. Do not enter at its close; wait for price to pull back at least
+    `pullback_pct` of the way from the setup's close toward the pattern's extreme, then
+    enter on the first 1-minute candle that closes in the trade's direction while still
+    inside the setup candle's range (below its close for a CE). Same stop as the setup
+    (beyond the pattern), so the risk is smaller; target = the ORIGINAL target (setup
+    close + rr x the original risk), so a win pays more R. The setup is cancelled if the
+    pattern's extreme breaks, if price reaches the target first, or when the next candle
+    of the setup's timeframe ends without an entry."""
+
+    family = "EMA200 reversal, 1-minute pullback entry"
+
+    def setup(self) -> None:
+        super().setup()
+        x = self.p.model_extra or {}
+        self.pull_pct = float(x.get("pullback_pct", 0.3))
+        self.pending: _Pending | None = None
+
+    def on_tf_bar(self, b: Bar) -> Entry | None:
+        e = super().on_tf_bar(b)
+        if e is not None and e.direction not in self.taken:
+            bull = e.direction == "LONG_CE"
+            ext = float(e.note["pattern_low" if bull else "pattern_high"])
+            risk = abs(b.close - e.stop)
+            self.pending = _Pending(
+                e,
+                ext,
+                b.close,
+                b.close + self.rr * risk if bull else b.close - self.rr * risk,
+                b.close - self.pull_pct * (b.close - ext),
+                b.ts + dt.timedelta(minutes=2 * self.tf),
+            )
+        return None  # never enter on the setup candle itself
+
+    def on_1m(self, b: Bar) -> Entry | None:
+        pd = self.pending
+        if pd is None:
+            return None
+        if b.ts >= pd.expires or self.day is None or to_ist(b.ts).date() != self.day.date:
+            self.pending = None
+            return None
+        bull = pd.entry.direction == "LONG_CE"
+        broken = b.low <= pd.extreme if bull else b.high >= pd.extreme
+        ran = b.high >= pd.target if bull else b.low <= pd.target
+        if broken or ran:
+            self.pending = None
+            return None
+        if (b.low <= pd.pull_level) if bull else (b.high >= pd.pull_level):
+            pd.pulled = True
+        inside = b.close < pd.setup_close if bull else b.close > pd.setup_close
+        turned = b.close > b.open if bull else b.close < b.open
+        if not (pd.pulled and inside and turned):
+            return None
+        self.pending = None
+        return Entry(
+            pd.entry.direction,
+            pd.entry.stop,
+            {
+                **pd.entry.note,
+                "entry": "1m pullback",
+                "setup_close": round(pd.setup_close, 2),
+                "pullback_to": round(pd.pull_level, 2),
+            },
+            target=pd.target,
+        )

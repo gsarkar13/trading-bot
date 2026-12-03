@@ -23,6 +23,7 @@ class StrategyDef:
     make: Callable[[], StrategyPlugin]
     params: dict[str, Any] = field(default_factory=dict)
     production: bool = False  # one of the platform's live strategies
+    bucket: str = "research"  # "paper": the six paper strategies (D77, D78)
 
 
 def _lab(cls: type[LabStrategy], sid: str, name: str, desc: str, **params: Any) -> StrategyDef:
@@ -434,6 +435,23 @@ def build_catalog() -> list[StrategyDef]:
                 min_range_atr=0.5,
             )
         )
+        add(
+            _lab(
+                F.Ema200ReversalPullback,
+                f"ema200_pb_{tf}m",
+                f"EMA200 reversal, {_tfn(tf)} only, 1-minute pullback entry",
+                "Same setup; enter on a 1-minute candle after a 30% pullback into the "
+                "setup candle; stop beyond the pattern; target = the original 2R target.",
+                tf=tf,
+                rr=2.0,
+                ema_period=200,
+                touch_tol_atr=0.25,
+                vol_lookback=3,
+                vol_rule="above_each",
+                min_range_atr=0.5,
+                pullback_pct=0.3,
+            )
+        )
     return out
 
 
@@ -489,11 +507,16 @@ PAPER_PICKS = {
         "Candle opens inside and closes beyond H4 / L4.",
     ),
     "ema9_21_15m": ("EMA 9/21 crossover, 15m, 2R (paper)", "Fast EMA crosses the slow EMA."),
+    "ema200_reversal_1m": (
+        "EMA200 reversal 15m + 30m, 1-minute pullback entry (paper)",
+        "Same setup as the EMA200 reversal; entry on a 1-minute candle after a pullback into "
+        "the setup candle, stop beyond the pattern, target = the original target.",
+    ),
 }
 
 
 def paper_defs(cfg: Any) -> list[StrategyDef]:
-    """The five paper strategies (D77), run through the engine's own plugin classes with
+    """The six paper strategies (D77, D78), run through the engine's own plugin classes with
     the configured settings, so the lab tests exactly what paper trading runs."""
     from app.config.loader import trade_config_hash
     from app.config.schema import STRATEGY_PARAMS
@@ -516,6 +539,7 @@ def paper_defs(cfg: Any) -> list[StrategyDef]:
                 _maker(cls, params, h),
                 params.model_dump(),
                 True,
+                "paper",
             )
         )
     return out

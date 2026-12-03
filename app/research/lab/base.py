@@ -77,6 +77,7 @@ class Entry:
     direction: Dir
     stop: float
     note: dict[str, Any] = field(default_factory=dict)
+    target: float | None = None  # a fixed index target; None = rr x risk from the entry
 
 
 class LabStrategy(StrategyPlugin):
@@ -110,6 +111,11 @@ class LabStrategy(StrategyPlugin):
     def on_tf_bar(self, b: Bar) -> Entry | None:
         """Called on each completed candle of the strategy's timeframe."""
         raise NotImplementedError
+
+    def on_1m(self, b: Bar) -> Entry | None:
+        """Called on every 1-minute candle BEFORE that minute's timeframe candle (if one
+        completes), for rules that time their entry on the 1-minute chart."""
+        return None
 
     # ---------------------------------------------------------------- plugin API
     @classmethod
@@ -171,12 +177,12 @@ class LabStrategy(StrategyPlugin):
                 day.ranges[15][0],
                 b.close,
             )
-        if tb is None:
-            return []
-        self.atr.update(tb)
-        self.atr_n += 1
-        self.bars_today.append(tb)
-        e = self.on_tf_bar(tb)
+        e = self.on_1m(fb)
+        if tb is not None:
+            self.atr.update(tb)
+            self.atr_n += 1
+            self.bars_today.append(tb)
+            e = self.on_tf_bar(tb) or e
         if e is None or self.atr_n < 15 or self.atr.value is None:
             return []
         if self.one_per_direction_per_day and e.direction in self.taken:
@@ -188,6 +194,10 @@ class LabStrategy(StrategyPlugin):
         if risk < 5 or risk > 3 * self.atr.value:
             return []
         target = b.close + self.rr * risk if long else b.close - self.rr * risk
+        if e.target is not None:
+            if (long and e.target <= b.close) or (not long and e.target >= b.close):
+                return []
+            target = e.target
         return [
             Signal(
                 strategy_id=self.sid,

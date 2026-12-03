@@ -191,6 +191,17 @@ SEED_ROWS: tuple[SeedRow, ...] = (
         CodeStatus.IMPLEMENTED,
         "Backtest Lab Candidate (2026-12-03): +524/+605 per trade older/unseen, 8/13 months",
     ),
+    SeedRow(
+        17,
+        "ema200_reversal_1m",
+        "EMA200 reversal 15m/30m, 1-minute pullback entry",
+        Segment.OPTIONS,
+        ("NIFTY",),
+        StrategyStage.PAPER,
+        CodeStatus.IMPLEMENTED,
+        "Trader's refinement (2026-12-03): same setup as ema200_reversal, entry on a "
+        "1-minute candle after a pullback into the setup candle (smaller stop)",
+    ),
 )
 
 SEED_IDS = frozenset(r.id for r in SEED_ROWS)

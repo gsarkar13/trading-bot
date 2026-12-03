@@ -3,6 +3,8 @@
     python -m app.tools.lab list
     python -m app.tools.lab run --ids all --from 2025-12-01 --to 2026-12-02
     python -m app.tools.lab run --ids orb15_r2,supertrend_10_3_5m
+    python -m app.tools.lab run --ids paper        (the six paper strategies + nothing else)
+    python -m app.tools.lab run --ids paper,pdh_pdl_breakout   (... and the baseline)
 
 Writes reports/lab/lab_<from>_<to>_<stamp>.xlsx (+ a .json summary) and keeps progress in
 data/lab/status.json, which the Backtest tab reads. Read-only on the trading database.
@@ -39,27 +41,30 @@ def write_status(**kw: Any) -> None:
 def summary_rows(results: list[StratResult], top: int = 15) -> list[dict[str, Any]]:
     out = []
     for i, r in enumerate(ranked(results)[:top], start=1):
-        o = r.oos
-        out.append(
-            {
-                "rank": i,
-                "id": r.sdef.id,
-                "name": r.sdef.name,
-                "verdict": r.verdict,
-                "why": r.reasons,
-                "oos_trades": o.trades,
-                "oos_trades_per_day": o.trades_per_day,
-                "oos_win_rate": o.win_rate,
-                "oos_reward_risk": o.reward_risk,
-                "oos_profit_factor": o.profit_factor,
-                "oos_expectancy": o.expectancy,
-                "oos_net": o.net,
-                "is_expectancy": r.is_.expectancy,
-                "all_net": r.all_.net,
-                "all_trades": r.all_.trades,
-            }
-        )
+        out.append(_row(i, r))
     return out
+
+
+def _row(i: int, r: StratResult) -> dict[str, Any]:
+    o = r.oos
+    return {
+        "rank": i,
+        "id": r.sdef.id,
+        "bucket": r.sdef.bucket,
+        "name": r.sdef.name,
+        "verdict": r.verdict,
+        "why": r.reasons,
+        "oos_trades": o.trades,
+        "oos_trades_per_day": o.trades_per_day,
+        "oos_win_rate": o.win_rate,
+        "oos_reward_risk": o.reward_risk,
+        "oos_profit_factor": o.profit_factor,
+        "oos_expectancy": o.expectancy,
+        "oos_net": o.net,
+        "is_expectancy": r.is_.expectancy,
+        "all_net": r.all_.net,
+        "all_trades": r.all_.trades,
+    }
 
 
 def run(ids: list[str], a: dt.date, b: dt.date, job: str = "") -> dict[str, Any]:
@@ -67,8 +72,10 @@ def run(ids: list[str], a: dt.date, b: dt.date, job: str = "") -> dict[str, Any]
 
     cfg = load_config()
     cat = full_catalog(cfg)
-    defs = cat if ids == ["all"] else [d for d in cat if d.id in set(ids)]
-    unknown = set(ids) - {d.id for d in cat} - {"all"}
+    groups = {"all": cat, **{b: [d for d in cat if d.bucket == b] for b in ("paper", "research")}}
+    want = {d.id for g in ids if g in groups for d in groups[g]} | set(ids)
+    defs = [d for d in cat if d.id in want]
+    unknown = set(ids) - {d.id for d in cat} - set(groups)
     if unknown:
         raise SystemExit(f"unknown strategy ids: {', '.join(sorted(unknown))}")
     t0 = time.monotonic()
@@ -102,6 +109,15 @@ def run(ids: list[str], a: dt.date, b: dt.date, job: str = "") -> dict[str, Any]
             v: sum(1 for r in results if r.verdict == v) for v in {r.verdict for r in results}
         },
         "top": summary_rows(results),
+        # the paper strategies on their own, plus the PDH/PDL baseline they must beat
+        "paper": [
+            _row(i, r)
+            for i, r in enumerate(
+                [r for r in ranked(results) if r.sdef.bucket == "paper"]
+                + [r for r in results if r.sdef.id == "pdh_pdl_breakout"],
+                start=1,
+            )
+        ],
         "finished": dt.datetime.now(IST).isoformat(timespec="seconds"),
         "elapsed_s": round(time.monotonic() - t0),
     }
@@ -126,14 +142,14 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list")
     r = sub.add_parser("run")
-    r.add_argument("--ids", default="all", help="'all' or comma-separated ids")
+    r.add_argument("--ids", default="all", help="'all', 'paper', 'research' or comma-separated ids")
     r.add_argument("--from", dest="a", type=dt.date.fromisoformat, default=None)
     r.add_argument("--to", dest="b", type=dt.date.fromisoformat, default=None)
     r.add_argument("--job", default="")
     a = ap.parse_args(argv)
     if a.cmd == "list":
         for d in full_catalog(load_config()):
-            print(f"{d.id:32} {d.family:34} {d.name}")
+            print(f"{d.id:32} {d.bucket:9} {d.family:34} {d.name}")
         return 0
     today = dt.datetime.now(IST).date()
     b = a.b or today - dt.timedelta(days=1)

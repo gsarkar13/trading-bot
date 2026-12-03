@@ -18,6 +18,7 @@ from app.adapters.base import TickData
 from app.config.loader import load_config
 from app.config.schema import (
     STRATEGY_PARAMS,
+    Ema200PullbackParams,
     Ema200ReversalParams,
     PdhPdlParams,
     PlatformConfig,
@@ -30,7 +31,7 @@ from app.research.lab.families import bearish_reversal, bullish_reversal
 from app.services.engine_service import build_slots
 from app.strategies import plugins  # noqa: F401  (registers every plugin)
 from app.strategies.base import MarketView, Signal
-from app.strategies.lab_live import Ema200Reversal, LabLive
+from app.strategies.lab_live import Ema200Reversal, Ema200ReversalPullback, LabLive
 from app.strategies.registry import can_activate, get_plugin
 from tests.engine_harness import Harness, ScriptedStrategy, ist
 
@@ -40,6 +41,7 @@ PICKS = (
     "pivot_cpr_15m",
     "camarilla_breakout_5m",
     "ema9_21_15m",
+    "ema200_reversal_1m",
 )
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 U = dt.UTC
@@ -58,6 +60,7 @@ def test_the_five_are_registered_configured_and_can_be_switched_on() -> None:
     assert set(PICKS) <= set(slots)
     # 200 EMA on 30-minute candles, twice over: 12,000 one-minute candles
     assert slots["ema200_reversal"].warm_1m == 12000
+    assert slots["ema200_reversal_1m"].warm_1m == 12000
     assert slots["ema9_21_15m"].warm_1m == 4 * 21 * 15
     assert slots["pivot_r1s1_15m"].warm_1m == 750
     assert Ema200Reversal.data_needs(Ema200ReversalParams()).needs_futures_volume
@@ -243,7 +246,7 @@ def test_strategy_chart_draws_each_paper_strategy(sid: str) -> None:
 
     params = (
         STRATEGY_PARAMS[sid](timeframes=(15,), ema_period=20)
-        if sid == "ema200_reversal"
+        if sid.startswith("ema200_reversal")
         else (STRATEGY_PARAMS[sid]())
     )
     data = [b for b, _ in _scenario(3000)]
@@ -251,3 +254,67 @@ def test_strategy_chart_draws_each_paper_strategy(sid: str) -> None:
     names = {ln["name"] for ln in out["lines"]}
     assert out["bars"] and names and all(ln["points"] for ln in out["lines"]), names
     assert out["now"]["ready"] is True
+
+
+# ------------------------------------------------------------------ 1-minute pullback entry
+PB = Ema200PullbackParams(ema_period=20, timeframes=(15,))
+
+
+def _after(data: list[tuple[Bar, int]], moves: list[tuple[float, float]]) -> list[tuple[Bar, int]]:
+    """1-minute candles after the setup: (open offset, close offset) from the setup close."""
+    last = data[-1][0]
+    out = []
+    for i, (o, cl) in enumerate(moves, start=1):
+        a, b = last.close + o, last.close + cl
+        out.append(
+            (Bar(last.ts + dt.timedelta(minutes=i), a, max(a, b) + 1, min(a, b) - 1, b), 500)
+        )
+    return out
+
+
+def test_pullback_entry_waits_for_the_pullback_and_keeps_the_original_target() -> None:
+    setup = _scenario(3000)
+    hammer = [b for b, _ in setup[-15:]]
+    close, low = hammer[-1].close, min(b.low for b in hammer)
+    # immediate version: entry at the hammer's close
+    [imm] = _run(Ema200Reversal(PARAMS, "h"), setup)
+    p = Ema200ReversalPullback(PB, "h")
+    assert _run(p, setup) == []  # no entry on the setup candle
+    # 1m: drop 20 points (more than 30% of the 52-point close-to-low distance), then a
+    # 1-minute candle that closes up, still below the hammer's close
+    sigs = _run(p, _after(setup, [(0, -20), (-20, -12)]))
+    assert len(sigs) == 1
+    s = sigs[0]
+    assert s.strategy_id == "ema200_reversal_1m" and s.direction == "LONG_CE"
+    assert s.reference_price == D(str(round(close - 12, 2)))
+    assert s.stop_underlying == imm.stop_underlying  # same stop: beyond the hammer
+    assert s.target_underlying == imm.target_underlying  # the ORIGINAL target
+    assert s.reference_price - s.stop_underlying < imm.reference_price - imm.stop_underlying
+    assert s.checklist["entry"] == "1m pullback" and low < float(s.reference_price)
+
+
+@pytest.mark.parametrize(
+    ("moves", "why"),
+    [
+        ([(0, -5), (-5, -2), (-2, 3)], "pullback too shallow"),
+        ([(0, -20), (-20, -60), (-60, -12)], "hammer low broken"),
+        ([(0, -20)] + [(-20, -21)] * 20 + [(-21, -12)], "expired after the next candle"),
+        ([(0, -3), (-3, 150), (150, -20), (-20, -12)], "ran to the target first"),
+    ],
+)
+def test_pullback_setup_cancelled(moves: list[tuple[float, float]], why: str) -> None:
+    setup = _scenario(3000)
+    p = Ema200ReversalPullback(PB, "h")
+    assert _run(p, setup + _after(setup, moves)) == [], why
+
+
+def test_lab_buckets_and_spreadsheet_sheet() -> None:
+    from app.research.lab.catalog import full_catalog
+
+    cat = full_catalog(load_config())
+    paper = [d.id for d in cat if d.bucket == "paper"]
+    assert sorted(paper) == sorted(PICKS)
+    assert sum(d.bucket == "research" for d in cat) == 113
+    assert {"ema200_pb_15m", "ema200_pb_30m", "ema200_rev_15m", "ema200_rev_30m"} <= {
+        d.id for d in cat
+    }

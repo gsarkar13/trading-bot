@@ -17,6 +17,7 @@ const STRATS: { id: string; name: string }[] = [
   { id: "pivot_cpr_15m", name: "Narrow CPR 15m" },
   { id: "camarilla_breakout_5m", name: "Camarilla H4/L4 5m" },
   { id: "ema9_21_15m", name: "EMA 9/21 15m" },
+  { id: "ema200_reversal_1m", name: "EMA200 reversal, 1m pullback entry" },
 ];
 
 const yes = (v: unknown) => (v ? <span className="text-emerald-400">yes</span> : <span className="text-slate-500">no</span>);
