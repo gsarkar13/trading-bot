@@ -112,6 +112,11 @@ class LabStrategy(StrategyPlugin):
         """Called on each completed candle of the strategy's timeframe."""
         raise NotImplementedError
 
+    def detect(self, b: Bar) -> Entry | None:
+        """Rules that split setup and entry (`PullbackEntry`): the setup on a completed
+        candle of the strategy's timeframe, or None."""
+        return None
+
     def on_1m(self, b: Bar) -> Entry | None:
         """Called on every 1-minute candle BEFORE that minute's timeframe candle (if one
         completes), for rules that time their entry on the 1-minute chart."""

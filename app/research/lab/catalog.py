@@ -23,7 +23,7 @@ class StrategyDef:
     make: Callable[[], StrategyPlugin]
     params: dict[str, Any] = field(default_factory=dict)
     production: bool = False  # one of the platform's live strategies
-    bucket: str = "research"  # "paper": the paper strategies (D77-D79)
+    bucket: str = "research"  # "paper": the paper strategies (D77-D80)
 
 
 def _lab(cls: type[LabStrategy], sid: str, name: str, desc: str, **params: Any) -> StrategyDef:
@@ -516,11 +516,21 @@ PAPER_PICKS = {
         "EMA200 reversal 15m + 30m, 1-minute pullback, volume > average of 3 (paper)",
         "As above, but the setup candle's volume has to beat the average of the last 3.",
     ),
+    "pdh_pdl_reversal_15m": (
+        "PDH/PDL reversal candle, 15m, 2R (paper)",
+        "15m reversal pattern at yesterday's high/low (touch or poke through, close back "
+        "inside), volume above the average of 3; entry at the candle's close.",
+    ),
+    "pdh_pdl_reversal_1m": (
+        "PDH/PDL reversal 15m, 1-minute pullback entry (paper)",
+        "Same setup; entry on a 1-minute candle after a 30% pullback into the setup "
+        "candle, stop beyond the pattern, target = the original target.",
+    ),
 }
 
 
 def paper_defs(cfg: Any) -> list[StrategyDef]:
-    """The seven paper strategies (D77-D79), run through the engine's own plugin classes with
+    """The paper strategies (D77-D80), run through the engine's own plugin classes with
     the configured settings, so the lab tests exactly what paper trading runs."""
     from app.config.loader import trade_config_hash
     from app.config.schema import STRATEGY_PARAMS

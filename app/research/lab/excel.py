@@ -149,7 +149,7 @@ def _rest(wb: Any, rank: list[StratResult], meta: dict[str, Any]) -> None:
         ),
         (
             "Buckets",
-            "Paper = the strategies on paper trading (three versions of the EMA200 reversal with a 1-minute pullback entry - volume above each of the last 3 candles, above the last candle, above the average of the last 3 - plus Pivot R1/S1 15m, Narrow CPR 15m, Camarilla H4/L4 5m, EMA 9/21 15m); the 'Paper' sheet ranks them on their own next to the PDH/PDL baseline they must beat. Research = every other strategy.",
+            "Paper = the strategies on paper trading (EMA200 reversal with a 1-minute pullback entry in three volume versions, PDH/PDL reversal at the 15m close and with the 1-minute pullback entry, Pivot R1/S1 15m, Narrow CPR 15m, Camarilla H4/L4 5m, EMA 9/21 15m); the 'Paper' sheet ranks them on their own next to the PDH/PDL breakout baseline they must beat. Research = every other strategy.",
         ),
         (
             "P&L is MODELLED",

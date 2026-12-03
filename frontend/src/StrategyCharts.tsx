@@ -19,6 +19,8 @@ const STRATS: { id: string; name: string }[] = [
   { id: "ema200_reversal_1m", name: "EMA200 1m pullback, vol > each of 3" },
   { id: "ema200_reversal_1m_last1", name: "EMA200 1m pullback, vol > last" },
   { id: "ema200_reversal_1m_avg3", name: "EMA200 1m pullback, vol > avg of 3" },
+  { id: "pdh_pdl_reversal_15m", name: "PDH/PDL reversal 15m" },
+  { id: "pdh_pdl_reversal_1m", name: "PDH/PDL reversal, 1m pullback" },
 ];
 
 const yes = (v: unknown) => (v ? <span className="text-emerald-400">yes</span> : <span className="text-slate-500">no</span>);

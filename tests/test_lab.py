@@ -164,7 +164,7 @@ def test_every_strategy_runs_and_the_spreadsheet_has_all_sheets(
     wb = load_workbook(p, read_only=True)
     assert wb.sheetnames == ["Ranking", "Paper", "Read me", "Monthly", "Trades", "Strategies"]
     paper_rows = list(wb["Paper"].iter_rows(min_row=2, values_only=True))
-    assert len(paper_rows) == 8 and paper_rows[-1][0] == "baseline"  # 7 + PDH/PDL
+    assert len(paper_rows) == 10 and paper_rows[-1][0] == "baseline"  # 9 + PDH/PDL
     head = next(wb["Ranking"].iter_rows(max_row=1, values_only=True))
     for col in (
         "Verdict",

@@ -21,9 +21,12 @@ from app.config.schema import (
     Ema200PullbackParams,
     Ema200ReversalParams,
     PdhPdlParams,
+    PdhPdlReversalParams,
+    PdhPdlReversalPullbackParams,
     PlatformConfig,
     StrategyEntry,
 )
+from app.core.timeutil import to_ist
 from app.core.types import InstrumentKey
 from app.data.bars import Bar
 from app.indicators.core import EMA
@@ -31,7 +34,13 @@ from app.research.lab.families import bearish_reversal, bullish_reversal
 from app.services.engine_service import build_slots
 from app.strategies import plugins  # noqa: F401  (registers every plugin)
 from app.strategies.base import MarketView, Signal
-from app.strategies.lab_live import Ema200Reversal, Ema200ReversalPullback, LabLive
+from app.strategies.lab_live import (
+    Ema200Reversal,
+    Ema200ReversalPullback,
+    LabLive,
+    PdhPdlReversal,
+    PdhPdlReversalPullback,
+)
 from app.strategies.registry import can_activate, get_plugin
 from tests.engine_harness import Harness, ScriptedStrategy, ist
 
@@ -43,12 +52,14 @@ PICKS = (
     "ema200_reversal_1m",
     "ema200_reversal_1m_last1",
     "ema200_reversal_1m_avg3",
+    "pdh_pdl_reversal_15m",
+    "pdh_pdl_reversal_1m",
 )
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 U = dt.UTC
 
 
-def test_the_seven_are_registered_configured_and_can_be_switched_on() -> None:
+def test_the_paper_strategies_are_registered_configured_and_can_be_switched_on() -> None:
     cfg = load_config()
     for sid in PICKS:
         cls = get_plugin(sid)
@@ -356,3 +367,85 @@ def test_volume_rules_of_the_three_pullback_versions(setup_vol: int, expected: s
             assert sigs[0].strategy_id == sid
             fired.add(sid)
     assert fired == expected
+
+
+# ------------------------------------------------------------------ PDH/PDL reversal
+def _pdh_days(setup_vol: int, open_above: bool = False) -> tuple[list[tuple[Bar, int]], Bar]:
+    """Day 1: a range 24000-24200. Day 2: opens inside it, rises to the PDH and prints a
+    shooting star that pokes through the PDH and closes back below it. Returns the
+    1-minute candles (with futures volume per minute) and day 1's daily candle."""
+    d1 = dt.datetime.combine(dt.date(2026, 7, 1), dt.time(9, 15), IST)
+    out: list[tuple[Bar, int]] = []
+    for k in range(25):
+        c = 24100 + (20 if k % 2 else -20)
+        o = 24100 - (c - 24100)
+        h, lo = max(o, c) + 10, min(o, c) - 10
+        if k == 12:
+            h = 24200.0
+        if k == 13:
+            lo = 23990.0
+        out += [(b, 1000) for b in _minutes(d1 + dt.timedelta(minutes=15 * k), o, h, lo, c)]
+    day1 = [b for b, _ in out]
+    prior = Bar(
+        day1[0].ts,
+        day1[0].open,
+        max(b.high for b in day1),
+        min(b.low for b in day1),
+        day1[-1].close,
+    )
+    pdh = prior.high
+    d2 = d1 + dt.timedelta(days=1)
+    px, k = 24060.0, 0
+    if open_above:
+        out += [(b, 1000) for b in _minutes(d2, pdh + 40, pdh + 45, px - 5, px)]
+        k = 1
+    while px + 20 < pdh - 30:
+        o, c = px, px + 20
+        out += [(b, 1000) for b in _minutes(d2 + dt.timedelta(minutes=15 * k), o, c + 3, o - 3, c)]
+        px, k = c, k + 1
+    star = _minutes(d2 + dt.timedelta(minutes=15 * k), pdh - 25, pdh + 15, pdh - 32, pdh - 30)
+    out += [(b, setup_vol) for b in star]
+    return out, prior
+
+
+def _run_days(plugin: LabLive, data: list[tuple[Bar, int]], prior: Bar) -> list[Signal]:
+    sigs: list[Signal] = []
+    for b, v in data:
+        fut = Bar(b.ts, b.open, b.high, b.low, b.close, v)
+        pd = prior if to_ist(b.ts).date() > to_ist(prior.ts).date() else None
+        view = MarketView("NIFTY", b.ts + dt.timedelta(minutes=1), b, futures_bar=fut, prior_day=pd)
+        sigs += plugin.on_candle("1m", view)
+    return sigs
+
+
+def test_pdh_reversal_shooting_star_through_the_pdh_signals_a_pe() -> None:
+    data, prior = _pdh_days(3000)
+    [s] = _run_days(PdhPdlReversal(PdhPdlReversalParams(), "h"), data, prior)
+    assert s.strategy_id == "pdh_pdl_reversal_15m" and s.direction == "LONG_PE"
+    assert s.checklist["level"] == "PDH" and s.checklist["poked_through"] is True
+    assert s.checklist["pattern"] == "shooting star"
+    assert s.stop_underlying > D(str(prior.high + 15))  # beyond the wick
+    assert s.reference_price == D(str(round(prior.high - 30, 2)))
+
+
+def test_pdh_reversal_needs_volume_and_a_day_that_came_from_inside() -> None:
+    data, prior = _pdh_days(1100)  # not above the average of the last 3 (1000 x 15 each)
+    assert len(_run_days(PdhPdlReversal(PdhPdlReversalParams(), "h"), data, prior)) == 1
+    data, prior = _pdh_days(900)
+    assert _run_days(PdhPdlReversal(PdhPdlReversalParams(), "h"), data, prior) == []
+    data, prior = _pdh_days(3000, open_above=True)  # gap above the PDH: not a reversal
+    assert _run_days(PdhPdlReversal(PdhPdlReversalParams(), "h"), data, prior) == []
+
+
+def test_pdh_reversal_pullback_entry() -> None:
+    data, prior = _pdh_days(3000)
+    [imm] = _run_days(PdhPdlReversal(PdhPdlReversalParams(), "h"), data, prior)
+    p = PdhPdlReversalPullback(PdhPdlReversalPullbackParams(), "h")
+    assert _run_days(p, data, prior) == []  # no entry on the setup candle
+    # 1m: up 15 (beyond 30% of the 45 points to the star's high), then a down candle
+    more = _after(data, [(0, 15), (15, 8)])
+    [s] = _run_days(p, more, prior)
+    assert s.strategy_id == "pdh_pdl_reversal_1m" and s.direction == "LONG_PE"
+    assert s.stop_underlying == imm.stop_underlying
+    assert s.target_underlying == imm.target_underlying
+    assert s.reference_price == imm.reference_price + 8  # sold 8 points higher: less risk

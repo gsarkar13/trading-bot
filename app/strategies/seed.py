@@ -221,6 +221,28 @@ SEED_ROWS: tuple[SeedRow, ...] = (
         CodeStatus.IMPLEMENTED,
         "Trader's variant (2026-12-03): setup candle's volume above the average of the previous 3",
     ),
+    SeedRow(
+        20,
+        "pdh_pdl_reversal_15m",
+        "PDH/PDL reversal candle, 15m (+ volume)",
+        Segment.OPTIONS,
+        ("NIFTY",),
+        StrategyStage.PAPER,
+        CodeStatus.IMPLEMENTED,
+        "Trader's rule (2026-12-03): 15m reversal pattern at yesterday's high/low (touch "
+        "or poke through, close back inside), volume above the average of 3",
+    ),
+    SeedRow(
+        21,
+        "pdh_pdl_reversal_1m",
+        "PDH/PDL reversal 15m, 1-minute pullback entry",
+        Segment.OPTIONS,
+        ("NIFTY",),
+        StrategyStage.PAPER,
+        CodeStatus.IMPLEMENTED,
+        "Same setup as pdh_pdl_reversal_15m, entry on a 1-minute candle after a pullback "
+        "into the setup candle (smaller stop)",
+    ),
 )
 
 SEED_IDS = frozenset(r.id for r in SEED_ROWS)
