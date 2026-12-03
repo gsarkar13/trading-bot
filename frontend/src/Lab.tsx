@@ -73,7 +73,7 @@ function ReportCard({ r, open }: { r: Report; open: boolean }) {
       <div className="text-slate-500">older period (studied): {r.meta.in_sample} · unseen period (ranked on): {r.meta.out_of_sample}</div>
       {r.paper && r.paper.length > 0 && (
         <div>
-          <div className="mb-1 font-semibold text-violet-300">Paper 6 (with the PDH/PDL baseline they must beat)</div>
+          <div className="mb-1 font-semibold text-violet-300">Paper strategies (with the PDH/PDL baseline they must beat)</div>
           <TopTable rows={r.paper} />
         </div>
       )}
@@ -182,7 +182,7 @@ export function Lab() {
       <div className="card space-y-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold">Strategies ({sel.size}/{defs.length} selected)</span>
-          <button className="btn text-xs" onClick={() => setSel(new Set(defs.filter((d) => d.bucket === "paper").map((d) => d.id)))}>Paper 6 only</button>
+          <button className="btn text-xs" onClick={() => setSel(new Set(defs.filter((d) => d.bucket === "paper").map((d) => d.id)))}>Paper only</button>
           <button className="btn text-xs" onClick={() => setSel(new Set(defs.filter((d) => d.bucket !== "paper").map((d) => d.id)))}>Research only</button>
           <button className="btn text-xs" onClick={() => setSel(new Set(defs.map((d) => d.id)))}>all</button>
           <button className="btn text-xs" onClick={() => setSel(new Set())}>none</button>
@@ -191,7 +191,7 @@ export function Lab() {
         <div className="rounded border border-violet-800 p-2">
           <label className="flex items-center gap-2 font-semibold text-violet-300">
             <input type="checkbox" checked={paper.length > 0 && paper.every((d) => sel.has(d.id))} onChange={(e) => toggle(paper.map((d) => d.id), e.target.checked)} />
-            Paper 6: the strategies on paper trading <span className="font-normal text-slate-500">({paper.length})</span>
+            Paper: the strategies on paper trading <span className="font-normal text-slate-500">({paper.length})</span>
           </label>
           <div className="grid md:grid-cols-2 xl:grid-cols-3">
             {paper.map((d) => (

@@ -145,10 +145,9 @@ SEED_ROWS: tuple[SeedRow, ...] = (
         "EMA200 reversal candle, 15m/30m (+ volume)",
         Segment.OPTIONS,
         ("NIFTY",),
-        StrategyStage.PAPER,
-        CodeStatus.IMPLEMENTED,
-        "Trader's rule (2026-12-03): 15m or 30m candle touches that timeframe's 200 EMA "
-        "with a reversal pattern on higher volume; replaces the 1-minute EMA200 hammer",
+        StrategyStage.DROPPED,
+        CodeStatus.PLACEHOLDER,
+        "Dropped 2026-12-03 (D79): replaced by the 1-minute pullback-entry versions",
     ),
     SeedRow(
         13,
@@ -201,6 +200,26 @@ SEED_ROWS: tuple[SeedRow, ...] = (
         CodeStatus.IMPLEMENTED,
         "Trader's refinement (2026-12-03): same setup as ema200_reversal, entry on a "
         "1-minute candle after a pullback into the setup candle (smaller stop)",
+    ),
+    SeedRow(
+        18,
+        "ema200_reversal_1m_last1",
+        "EMA200 reversal 1m pullback, volume > last candle",
+        Segment.OPTIONS,
+        ("NIFTY",),
+        StrategyStage.PAPER,
+        CodeStatus.IMPLEMENTED,
+        "Trader's variant (2026-12-03): setup candle's volume above the previous candle's",
+    ),
+    SeedRow(
+        19,
+        "ema200_reversal_1m_avg3",
+        "EMA200 reversal 1m pullback, volume > average of last 3",
+        Segment.OPTIONS,
+        ("NIFTY",),
+        StrategyStage.PAPER,
+        CodeStatus.IMPLEMENTED,
+        "Trader's variant (2026-12-03): setup candle's volume above the average of the previous 3",
     ),
 )
 

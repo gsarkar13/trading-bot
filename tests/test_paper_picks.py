@@ -36,18 +36,19 @@ from app.strategies.registry import can_activate, get_plugin
 from tests.engine_harness import Harness, ScriptedStrategy, ist
 
 PICKS = (
-    "ema200_reversal",
     "pivot_r1s1_15m",
     "pivot_cpr_15m",
     "camarilla_breakout_5m",
     "ema9_21_15m",
     "ema200_reversal_1m",
+    "ema200_reversal_1m_last1",
+    "ema200_reversal_1m_avg3",
 )
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 U = dt.UTC
 
 
-def test_the_five_are_registered_configured_and_can_be_switched_on() -> None:
+def test_the_seven_are_registered_configured_and_can_be_switched_on() -> None:
     cfg = load_config()
     for sid in PICKS:
         cls = get_plugin(sid)
@@ -59,8 +60,11 @@ def test_the_five_are_registered_configured_and_can_be_switched_on() -> None:
     slots = {s.id: s for s in build_slots(cfg)}
     assert set(PICKS) <= set(slots)
     # 200 EMA on 30-minute candles, twice over: 12,000 one-minute candles
-    assert slots["ema200_reversal"].warm_1m == 12000
-    assert slots["ema200_reversal_1m"].warm_1m == 12000
+    for sid in ("ema200_reversal_1m", "ema200_reversal_1m_last1", "ema200_reversal_1m_avg3"):
+        assert slots[sid].warm_1m == 12000
+    # the immediate-entry version was dropped (D79): no plugin, so it cannot be switched on
+    assert "ema200_reversal" not in slots and get_plugin("ema200_reversal") is None
+    assert not can_activate("ema200_reversal")[0]
     assert slots["ema9_21_15m"].warm_1m == 4 * 21 * 15
     assert slots["pivot_r1s1_15m"].warm_1m == 750
     assert Ema200Reversal.data_needs(Ema200ReversalParams()).needs_futures_volume
@@ -318,3 +322,37 @@ def test_lab_buckets_and_spreadsheet_sheet() -> None:
     assert {"ema200_pb_15m", "ema200_pb_30m", "ema200_rev_15m", "ema200_rev_30m"} <= {
         d.id for d in cat
     }
+
+
+# ------------------------------------------------------------------ the three volume rules
+def _vols(data: list[tuple[Bar, int]], prev3: list[int], setup: int) -> list[tuple[Bar, int]]:
+    """Per-minute futures volume of the 3 candles before the setup and of the setup."""
+    out = list(data)
+    for k, v in enumerate([*prev3, setup]):
+        for j in range(len(out) - 60 + 15 * k, len(out) - 45 + 15 * k):
+            out[j] = (out[j][0], v)
+    return out
+
+
+@pytest.mark.parametrize(
+    ("setup_vol", "expected"),
+    [
+        # previous 3 candles: 1000, 2000, 1000 per minute (average 1333)
+        (2100, {"ema200_reversal_1m", "ema200_reversal_1m_last1", "ema200_reversal_1m_avg3"}),
+        (1400, {"ema200_reversal_1m_last1", "ema200_reversal_1m_avg3"}),
+        (1100, {"ema200_reversal_1m_last1"}),
+        (900, set()),
+    ],
+)
+def test_volume_rules_of_the_three_pullback_versions(setup_vol: int, expected: set[str]) -> None:
+    fired = set()
+    for sid in ("ema200_reversal_1m", "ema200_reversal_1m_last1", "ema200_reversal_1m_avg3"):
+        cls = get_plugin(sid)
+        assert cls is not None
+        params = STRATEGY_PARAMS[sid](ema_period=20, timeframes=(15,))
+        setup = _vols(_scenario(3000), [1000, 2000, 1000], setup_vol)
+        sigs = _run(cls(params, "h"), setup + _after(setup, [(0, -20), (-20, -12)]))  # type: ignore[arg-type]
+        if sigs:
+            assert sigs[0].strategy_id == sid
+            fired.add(sid)
+    assert fired == expected

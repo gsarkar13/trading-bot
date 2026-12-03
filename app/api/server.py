@@ -809,11 +809,9 @@ def create_app(ctx: ApiContext) -> FastAPI:
         )
         today = to_ist(eng.now()).date()
         # long EMAs need history: EMA200 on 15m candles ~50 days, on 30m candles ~70
-        warm_days = {
-            "ema200_hammer_rvol_oi": 50,
-            "ema200_reversal": 70,
-            "ema200_reversal_1m": 70,
-        }.get(sid, 6)
+        warm_days = (
+            70 if sid.startswith("ema200_reversal") else 50 if sid == "ema200_hammer_rvol_oi" else 6
+        )
         a = today - dt.timedelta(days=warm_days + days)
 
         def build() -> dict[str, Any]:

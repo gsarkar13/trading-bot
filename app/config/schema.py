@@ -274,6 +274,18 @@ class Ema200PullbackParams(Ema200ReversalParams):
     pullback_pct: Annotated[float, Field(gt=0, lt=1)] = 0.3
 
 
+class Ema200PullbackLast1Params(Ema200PullbackParams):
+    """Same, but the setup candle's volume only has to beat the candle before it."""
+
+    vol_lookback: PosInt = 1
+
+
+class Ema200PullbackAvg3Params(Ema200PullbackParams):
+    """Same, but the setup candle's volume has to beat the AVERAGE of the last 3."""
+
+    vol_rule: Literal["above_each", "above_average"] = "above_average"
+
+
 # Params model for each implemented strategy id. Placeholders have none.
 STRATEGY_PARAMS: dict[str, type[BaseModel]] = {
     "ema200_hammer_rvol_oi": Ema200HammerParams,
@@ -282,8 +294,9 @@ STRATEGY_PARAMS: dict[str, type[BaseModel]] = {
     "pivot_cpr_15m": NarrowCprParams,
     "camarilla_breakout_5m": CamarillaBreakoutParams,
     "ema9_21_15m": EmaCrossParams,
-    "ema200_reversal": Ema200ReversalParams,
     "ema200_reversal_1m": Ema200PullbackParams,
+    "ema200_reversal_1m_last1": Ema200PullbackLast1Params,
+    "ema200_reversal_1m_avg3": Ema200PullbackAvg3Params,
 }
 
 

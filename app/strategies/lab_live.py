@@ -1,4 +1,5 @@
-"""The five paper strategies chosen from the Backtest Lab (DECISIONS.md D77).
+"""The paper strategies (DECISIONS.md D77-D79): four Backtest Lab picks and three
+versions of the trader's EMA200 reversal with a 1-minute pullback entry.
 
 Each one runs the lab's own rule class (`app.research.lab.families`), so paper trading
 executes exactly the rule that was backtested. The wrapper adds what the live engine
@@ -19,6 +20,8 @@ from pydantic import BaseModel
 
 from app.config.schema import (
     CamarillaBreakoutParams,
+    Ema200PullbackAvg3Params,
+    Ema200PullbackLast1Params,
     Ema200PullbackParams,
     Ema200ReversalParams,
     EmaCrossParams,
@@ -152,8 +155,11 @@ class EmaCross(LabLive):
         return max(2 * DAY, 4 * params.slow * params.tf)
 
 
-@register
 class Ema200Reversal(LabLive):
+    """The trader's EMA200 reversal, entered at the setup candle's close. Not a paper
+    strategy any more (dropped 2026-12-03, D79): kept as the base of the pullback
+    versions; the lab still tests it as `ema200_rev_15m` / `ema200_rev_30m`."""
+
     id: ClassVar[str] = "ema200_reversal"
     params_model: ClassVar[type[BaseModel]] = Ema200ReversalParams
     family_cls = F.Ema200Reversal
@@ -198,3 +204,19 @@ class Ema200ReversalPullback(Ema200Reversal):
             lp.model_copy(update={"pullback_pct": params.pullback_pct})
             for lp in super().lab_params(params)
         ]
+
+
+@register
+class Ema200ReversalPullbackLast1(Ema200ReversalPullback):
+    """Pullback version; setup volume above the previous candle's only."""
+
+    id: ClassVar[str] = "ema200_reversal_1m_last1"
+    params_model: ClassVar[type[BaseModel]] = Ema200PullbackLast1Params
+
+
+@register
+class Ema200ReversalPullbackAvg3(Ema200ReversalPullback):
+    """Pullback version; setup volume above the average of the previous 3 candles."""
+
+    id: ClassVar[str] = "ema200_reversal_1m_avg3"
+    params_model: ClassVar[type[BaseModel]] = Ema200PullbackAvg3Params
