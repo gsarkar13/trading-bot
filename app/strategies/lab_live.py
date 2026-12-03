@@ -1,5 +1,6 @@
-"""The paper strategies (DECISIONS.md D77-D79): four Backtest Lab picks and three
-versions of the trader's EMA200 reversal with a 1-minute pullback entry.
+"""The paper strategies (DECISIONS.md D77-D80): four Backtest Lab picks, three versions
+of the trader's EMA200 reversal with a 1-minute pullback entry, and the PDH/PDL reversal
+(entry at the candle's close, and with the 1-minute pullback entry).
 
 Each one runs the lab's own rule class (`app.research.lab.families`), so paper trading
 executes exactly the rule that was backtested. The wrapper adds what the live engine
@@ -26,6 +27,8 @@ from app.config.schema import (
     Ema200ReversalParams,
     EmaCrossParams,
     NarrowCprParams,
+    PdhPdlReversalParams,
+    PdhPdlReversalPullbackParams,
     PivotR1S1Params,
 )
 from app.core.types import Segment
@@ -220,3 +223,44 @@ class Ema200ReversalPullbackAvg3(Ema200ReversalPullback):
 
     id: ClassVar[str] = "ema200_reversal_1m_avg3"
     params_model: ClassVar[type[BaseModel]] = Ema200PullbackAvg3Params
+
+
+@register
+class PdhPdlReversal(LabLive):
+    """Reversal candle at yesterday's high / low, entered at the candle's close."""
+
+    id: ClassVar[str] = "pdh_pdl_reversal_15m"
+    params_model: ClassVar[type[BaseModel]] = PdhPdlReversalParams
+    family_cls = F.PrevDayReversal
+    uses_volume = True
+
+    @classmethod
+    def lab_params(cls, params: BaseModel) -> list[LabParams]:
+        assert isinstance(params, PdhPdlReversalParams)
+        return [
+            _lp(
+                tf=params.tf,
+                rr=params.rr,
+                touch_tol_atr=params.touch_tol_atr,
+                vol_lookback=params.vol_lookback,
+                vol_rule=params.vol_rule,
+                min_range_atr=params.min_range_atr,
+            )
+        ]
+
+
+@register
+class PdhPdlReversalPullback(PdhPdlReversal):
+    """The PDH/PDL reversal setup, entered on a 1-minute pullback (smaller stop)."""
+
+    id: ClassVar[str] = "pdh_pdl_reversal_1m"
+    params_model: ClassVar[type[BaseModel]] = PdhPdlReversalPullbackParams
+    family_cls = F.PrevDayReversalPullback
+
+    @classmethod
+    def lab_params(cls, params: BaseModel) -> list[LabParams]:
+        assert isinstance(params, PdhPdlReversalPullbackParams)
+        return [
+            lp.model_copy(update={"pullback_pct": params.pullback_pct})
+            for lp in super().lab_params(params)
+        ]

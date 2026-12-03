@@ -286,6 +286,26 @@ class Ema200PullbackAvg3Params(Ema200PullbackParams):
     vol_rule: Literal["above_each", "above_average"] = "above_average"
 
 
+class PdhPdlReversalParams(_Strict):
+    """Trader's request (2026-12-03): a 15-minute reversal candle at yesterday's high or
+    low (touching the line or poking through it and closing back inside), on volume
+    above the average of the previous 3 candles. Entry at the candle's close."""
+
+    underlyings: tuple[str, ...] = ("NIFTY",)
+    tf: Literal[5, 15] = 15
+    rr: Annotated[float, Field(gt=0)] = 2.0
+    touch_tol_atr: NonNegFloat = 0.25
+    vol_lookback: PosInt = 3
+    vol_rule: Literal["above_each", "above_average"] = "above_average"
+    min_range_atr: NonNegFloat = 0.5
+
+
+class PdhPdlReversalPullbackParams(PdhPdlReversalParams):
+    """Same setup, entered on a 1-minute pullback into the setup candle."""
+
+    pullback_pct: Annotated[float, Field(gt=0, lt=1)] = 0.3
+
+
 # Params model for each implemented strategy id. Placeholders have none.
 STRATEGY_PARAMS: dict[str, type[BaseModel]] = {
     "ema200_hammer_rvol_oi": Ema200HammerParams,
@@ -297,6 +317,8 @@ STRATEGY_PARAMS: dict[str, type[BaseModel]] = {
     "ema200_reversal_1m": Ema200PullbackParams,
     "ema200_reversal_1m_last1": Ema200PullbackLast1Params,
     "ema200_reversal_1m_avg3": Ema200PullbackAvg3Params,
+    "pdh_pdl_reversal_15m": PdhPdlReversalParams,
+    "pdh_pdl_reversal_1m": PdhPdlReversalPullbackParams,
 }
 
 

@@ -6,7 +6,8 @@ strategy sees: for EMA200 hammer the 1m EMA200 with its touch band, the 15m EMA2
 trend, ATR, futures RVOL against the threshold and every hammer / shooting star in the
 trend's direction; for PDH/PDL the previous day's high/low and the breakout levels
 (level +- buffer); for the five paper strategies (D77) their levels: pivot P/R1/S1,
-CPR top/bottom, Camarilla H3/H4/L3/L4, the 9/21 EMAs, or the 200 EMA on 15m and 30m.
+CPR top/bottom, Camarilla H3/H4/L3/L4, the 9/21 EMAs, the 200 EMA on 15m and 30m, or
+yesterday's high/low (PDH/PDL reversal).
 Signals and trades are drawn from the database. Pure and read-only.
 
 Display timeframes above 1 minute show resampled candles; each overlay takes the value
@@ -28,6 +29,7 @@ from app.config.schema import (
     EmaCrossParams,
     NarrowCprParams,
     PdhPdlParams,
+    PdhPdlReversalParams,
     PivotR1S1Params,
 )
 from app.core.timeutil import to_ist
@@ -141,6 +143,7 @@ LAB_PARAMS = (
     CamarillaBreakoutParams,
     EmaCrossParams,
     Ema200ReversalParams,
+    PdhPdlReversalParams,
 )
 
 
@@ -193,6 +196,8 @@ def _lab_levels(params: BaseModel, bars: list[Bar]) -> dict[str, Any]:
                     "cpr_width_pct": round((top - bot) / p * 100, 3),
                     "narrow": (top - bot) / p <= 0.0025,
                 }
+            elif isinstance(params, PdhPdlReversalParams):
+                row |= {"pdh": h, "pdl": lo}
             elif isinstance(params, CamarillaBreakoutParams):
                 r = (h - lo) * 1.1
                 row |= {"h4": c + r / 2, "h3": c + r / 4, "l3": c - r / 4, "l4": c - r / 2}
@@ -309,6 +314,8 @@ def strategy_chart(
             "s1": "#ef4444",
             "cpr_top": "#22c55e",
             "cpr_bottom": "#ef4444",
+            "pdh": "#ef4444",
+            "pdl": "#22c55e",
             "h4": "#22c55e",
             "h3": "#86efac",
             "l3": "#fca5a5",

@@ -851,6 +851,10 @@ class Ema200Reversal(LabStrategy):
         return all(b.volume > x.volume for x in before)
 
     def on_tf_bar(self, b: Bar) -> Entry | None:
+        return self.detect(b)
+
+    def detect(self, b: Bar) -> Entry | None:
+        """The setup on a completed candle of this timeframe (or None)."""
         e = self.ema.update(b.close)
         prev = list(self.hist)
         self.hist.append((b, e))
@@ -913,27 +917,20 @@ class _Pending:
     pulled: bool = False
 
 
-class Ema200ReversalPullback(Ema200Reversal):
-    """Trader's refinement (2026-12-03) of `Ema200Reversal`: the 15m/30m setup only
-    gives the direction. Do not enter at its close; wait for price to pull back at least
-    `pullback_pct` of the way from the setup's close toward the pattern's extreme, then
-    enter on the first 1-minute candle that closes in the trade's direction while still
-    inside the setup candle's range (below its close for a CE). Same stop as the setup
-    (beyond the pattern), so the risk is smaller; target = the ORIGINAL target (setup
-    close + rr x the original risk), so a win pays more R. The setup is cancelled if the
-    pattern's extreme breaks, if price reaches the target first, or when the next candle
-    of the setup's timeframe ends without an entry."""
+class PullbackEntry(LabStrategy):
+    """Mixin for the reversal rules (`detect`): the setup only gives the direction."""
 
-    family = "EMA200 reversal, 1-minute pullback entry"
+    pull_pct: float
+    pending: _Pending | None
 
     def setup(self) -> None:
         super().setup()
         x = self.p.model_extra or {}
         self.pull_pct = float(x.get("pullback_pct", 0.3))
-        self.pending: _Pending | None = None
+        self.pending = None
 
     def on_tf_bar(self, b: Bar) -> Entry | None:
-        e = super().on_tf_bar(b)
+        e = self.detect(b)
         if e is not None and e.direction not in self.taken:
             bull = e.direction == "LONG_CE"
             ext = float(e.note["pattern_low" if bull else "pattern_high"])
@@ -979,3 +976,88 @@ class Ema200ReversalPullback(Ema200Reversal):
             },
             target=pd.target,
         )
+
+
+class Ema200ReversalPullback(PullbackEntry, Ema200Reversal):
+    """Trader's refinement (2026-12-03) of `Ema200Reversal`: the 15m/30m setup only
+    gives the direction. Do not enter at its close; wait for price to pull back at least
+    `pullback_pct` of the way from the setup's close toward the pattern's extreme, then
+    enter on the first 1-minute candle that closes in the trade's direction while still
+    inside the setup candle's range (below its close for a CE). Same stop as the setup
+    (beyond the pattern), so the risk is smaller; target = the ORIGINAL target (setup
+    close + rr x the original risk), so a win pays more R. The setup is cancelled if the
+    pattern's extreme breaks, if price reaches the target first, or when the next candle
+    of the setup's timeframe ends without an entry."""
+
+    family = "EMA200 reversal, 1-minute pullback entry"
+
+
+class PrevDayReversal(Ema200Reversal):
+    """Reversal at yesterday's high / low (trader's request, 2026-12-03). On this
+    timeframe's candles, a bullish reversal pattern (hammer, engulfing, morning star,
+    piercing) whose low reaches yesterday's low (within `touch_tol_atr` x ATR, or pokes
+    below it) and that closes back ABOVE it -> CE; the mirror at yesterday's high -> PE.
+    Price must come from inside yesterday's range (today opened above the PDL for a CE,
+    below the PDH for a PE), so a gap day reclaiming the level is not a "reversal".
+    The pattern's candles are all from today. The setup candle's futures volume must beat
+    the previous candles' (`vol_rule`, default the average of 3). Stop beyond the
+    pattern; target rr x risk."""
+
+    family = "PDH/PDL reversal candle"
+
+    def detect(self, b: Bar) -> Entry | None:
+        prev = list(self.hist)
+        self.hist.append((b, 0.0))
+        pdy, day = self.prior, self.day
+        if pdy is None or day is None or self.a <= 0 or len(prev) < 4:
+            return None
+        today = day.date
+        if to_ist(b.ts).date() != today:
+            return None
+        tol = self.tol_k * self.a
+        candles = [x for x, _ in prev[-2:] if to_ist(x.ts).date() == today] + [b]
+        before = [x for x, _ in prev[-self.vol_n :]]
+        vol_ok = self._volume_ok(b, before)
+        self.last_info = {"pdh": pdy.high, "pdl": pdy.low, "volume": b.volume, "volume_ok": vol_ok}
+        directions: tuple[Dir, ...] = ("LONG_CE", "LONG_PE")
+        for direction in directions:
+            bull = direction == "LONG_CE"
+            hit = (bullish_reversal if bull else bearish_reversal)(candles, self.a, self.min_range)
+            if hit is None:
+                continue
+            name, n = hit
+            pat = candles[-n:]
+            lo, hi = min(x.low for x in pat), max(x.high for x in pat)
+            if bull:
+                level, label = pdy.low, "PDL"
+                touched = lo <= level + tol and b.close > level and day.open > level
+                stop = lo - 0.1 * self.a
+            else:
+                level, label = pdy.high, "PDH"
+                touched = hi >= level - tol and b.close < level and day.open < level
+                stop = hi + 0.1 * self.a
+            self.last_info.update(pattern=name, touched=touched)
+            if not touched or not vol_ok:
+                continue
+            return Entry(
+                direction,
+                stop,
+                {
+                    "pattern": name,
+                    "level": label,
+                    "level_price": round(level, 2),
+                    "poked_through": (lo < level) if bull else (hi > level),
+                    "volume": b.volume,
+                    "prev_volumes": [x.volume for x in before],
+                    "pattern_low": round(lo, 2),
+                    "pattern_high": round(hi, 2),
+                },
+            )
+        return None
+
+
+class PrevDayReversalPullback(PullbackEntry, PrevDayReversal):
+    """`PrevDayReversal` entered on a 1-minute pullback into the setup candle, exactly as
+    `Ema200ReversalPullback`: same stop, original target, same cancel rules."""
+
+    family = "PDH/PDL reversal, 1-minute pullback entry"

@@ -143,13 +143,15 @@ baseline). The spreadsheet's **Paper** sheet ranks them on their own. Command li
 `sudo algo-tool lab run --ids paper,pdh_pdl_breakout`.
 Status: `systemctl status algo-lab`; a run started by the tab logs to `reports/lab/last_run.log`.
 
-## 3.3 The paper strategies (D77-D79)
-Seven strategies are configured for paper trading: three versions of the **EMA200
+## 3.3 The paper strategies (D77-D80)
+Nine strategies are configured for paper trading: three versions of the **EMA200
 reversal with a 1-minute pullback entry** (setup volume above each of the last 3 candles /
-above the last candle / above the average of the last 3), **Pivot R1/S1 15m**, **Narrow CPR
-15m**, **Camarilla H4/L4 5m**, **EMA 9/21 15m**, plus **PDH/PDL** as the baseline. A new
+above the last candle / above the average of the last 3), the **PDH/PDL reversal 15m**
+(entry at the candle's close) and the **PDH/PDL reversal with a 1-minute pullback entry**,
+**Pivot R1/S1 15m**, **Narrow CPR 15m**, **Camarilla H4/L4 5m**, **EMA 9/21 15m**, plus the
+**PDH/PDL breakout** as the baseline. A new
 strategy starts switched OFF. After `update.sh`, on the next trading morning (the
-dashboard runs from 08:50): dashboard -> **Strategies** tab -> switch ON the seven and PDH/PDL, switch OFF *EMA200 hammer + RVOL + OI pulse* (the old
+dashboard runs from 08:50): dashboard -> **Strategies** tab -> switch ON the nine and the PDH/PDL breakout, switch OFF *EMA200 hammer + RVOL + OI pulse* (the old
 1-minute version). Entries start at 09:30. Each strategy has its own shadow book, so the
 gate (40 paper trades, 4 weeks, beats PDH/PDL) is judged per strategy. The Strategy
 charts tab draws each one's levels (pivots, CPR, Camarilla, EMAs).

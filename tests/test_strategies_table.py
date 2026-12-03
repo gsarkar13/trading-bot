@@ -22,11 +22,11 @@ from app.strategies.base import (
 
 def test_seed_rows_match_brief_section_6_3() -> None:
     rows = registry.SEED_ROWS
-    assert [r.priority for r in rows] == list(range(1, 20))
-    assert len({r.id for r in rows}) == 19
+    assert [r.priority for r in rows] == list(range(1, 22))
+    assert len({r.id for r in rows}) == 21
     assert rows[0].id == "ema200_hammer_rvol_oi" and rows[1].id == "pdh_pdl_breakout"
     implemented = {r.id for r in rows if r.target_code_status is CodeStatus.IMPLEMENTED}
-    # the brief's two + the seven paper strategies picked on 2026-12-03 (D77-D79)
+    # the brief's two + the nine paper strategies picked on 2026-12-03 (D77-D80)
     assert implemented == {
         "ema200_hammer_rvol_oi",
         "pdh_pdl_breakout",
@@ -37,6 +37,8 @@ def test_seed_rows_match_brief_section_6_3() -> None:
         "ema200_reversal_1m",
         "ema200_reversal_1m_last1",
         "ema200_reversal_1m_avg3",
+        "pdh_pdl_reversal_15m",
+        "pdh_pdl_reversal_1m",
     }
     paper = [r for r in rows if r.priority >= 13]
     assert all(r.underlyings == ("NIFTY",) and r.stage is StrategyStage.PAPER for r in paper)

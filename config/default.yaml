@@ -52,7 +52,7 @@ strategies:
     requested_mode: PAPER
     allow_semi: false
     params: {}          # defaults from PdhPdlParams
-  # The seven paper strategies (DECISIONS.md D77-D79): the trader's EMA200 reversal and the
+  # The nine paper strategies (DECISIONS.md D77-D80): the trader's EMA200 reversal and the
   # four Backtest Lab Candidates. Switch each on in the dashboard's Strategies tab.
   - id: pivot_r1s1_15m
     active: false
@@ -89,6 +89,16 @@ strategies:
     requested_mode: PAPER
     allow_semi: false
     params: {}          # defaults from Ema200PullbackAvg3Params (volume > average of 3)
+  - id: pdh_pdl_reversal_15m
+    active: false
+    requested_mode: PAPER
+    allow_semi: false
+    params: {}          # defaults from PdhPdlReversalParams (entry at the 15m close)
+  - id: pdh_pdl_reversal_1m
+    active: false
+    requested_mode: PAPER
+    allow_semi: false
+    params: {}          # defaults from PdhPdlReversalPullbackParams (1-minute pullback)
 
 research:
   # Fixed in Phase 1 BEFORE any data was downloaded (DECISIONS.md D39). Data before this
