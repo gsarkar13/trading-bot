@@ -75,10 +75,10 @@ def write_report(path: Path, results: Sequence[StratResult], meta: dict[str, Any
     ws.title = "Ranking"
     rows = [_rank_row(i, r) for i, r in enumerate(rank, start=1)]
     _ranking(ws, rows)
-    # --- Paper 6: the paper strategies on their own, with the gate's baseline
+    # --- Paper: the paper strategies on their own, with the gate's baseline
     paper = [r for r in rank if r.sdef.bucket == "paper"]
     if paper:
-        ps = wb.create_sheet("Paper 6")
+        ps = wb.create_sheet("Paper")
         prow = [_rank_row(i, r) for i, r in enumerate(paper, start=1)]
         base = next((r for r in rank if r.sdef.id == "pdh_pdl_breakout"), None)
         if base is not None:
@@ -94,7 +94,7 @@ def _rank_row(i: int, r: StratResult) -> dict[str, Any]:
     return {
         "Rank": i,
         "Verdict": r.verdict,
-        "Bucket": "Paper 6" if r.sdef.bucket == "paper" else "Research",
+        "Bucket": "Paper" if r.sdef.bucket == "paper" else "Research",
         "Strategy": r.sdef.name,
         "Why": "; ".join(r.reasons),
         "Family": r.sdef.family,
@@ -149,7 +149,7 @@ def _rest(wb: Any, rank: list[StratResult], meta: dict[str, Any]) -> None:
         ),
         (
             "Buckets",
-            "Paper 6 = the six strategies on paper trading (EMA200 reversal, EMA200 reversal with 1-minute pullback entry, Pivot R1/S1 15m, Narrow CPR 15m, Camarilla H4/L4 5m, EMA 9/21 15m); the 'Paper 6' sheet ranks them on their own next to the PDH/PDL baseline they must beat. Research = every other strategy.",
+            "Paper = the strategies on paper trading (three versions of the EMA200 reversal with a 1-minute pullback entry - volume above each of the last 3 candles, above the last candle, above the average of the last 3 - plus Pivot R1/S1 15m, Narrow CPR 15m, Camarilla H4/L4 5m, EMA 9/21 15m); the 'Paper' sheet ranks them on their own next to the PDH/PDL baseline they must beat. Research = every other strategy.",
         ),
         (
             "P&L is MODELLED",
@@ -238,7 +238,7 @@ def _rest(wb: Any, rank: list[StratResult], meta: dict[str, Any]) -> None:
         [
             {
                 "Id": r.sdef.id,
-                "Bucket": "Paper 6" if r.sdef.bucket == "paper" else "Research",
+                "Bucket": "Paper" if r.sdef.bucket == "paper" else "Research",
                 "Name": r.sdef.name,
                 "Family": r.sdef.family,
                 "Rule": r.sdef.description,

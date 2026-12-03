@@ -23,7 +23,7 @@ class StrategyDef:
     make: Callable[[], StrategyPlugin]
     params: dict[str, Any] = field(default_factory=dict)
     production: bool = False  # one of the platform's live strategies
-    bucket: str = "research"  # "paper": the six paper strategies (D77, D78)
+    bucket: str = "research"  # "paper": the paper strategies (D77-D79)
 
 
 def _lab(cls: type[LabStrategy], sid: str, name: str, desc: str, **params: Any) -> StrategyDef:
@@ -416,8 +416,9 @@ def build_catalog() -> list[StrategyDef]:
                     at=at,
                 )
             )
-    # the trader's EMA200 reversal rule, each timeframe on its own (the paper strategy
-    # `ema200_reversal` runs both together)
+    # the trader's EMA200 reversal rule, each timeframe on its own, entered at the setup
+    # candle's close and with the 1-minute pullback entry (the paper strategies
+    # `ema200_reversal_1m*` run 15m and 30m together)
     for tf in (15, 30):
         add(
             _lab(
@@ -495,11 +496,6 @@ def _maker(cls: type[StrategyPlugin], params: Any, h: str) -> Callable[[], Strat
 
 
 PAPER_PICKS = {
-    "ema200_reversal": (
-        "EMA200 reversal candle, 15m + 30m (paper)",
-        "Trader's rule: 15m or 30m candle touches that timeframe's 200 EMA with a reversal "
-        "pattern, on volume above each of the last 3 candles.",
-    ),
     "pivot_r1s1_15m": ("Pivot R1/S1 breakout, 15m, 2R (paper)", "Close beyond R1 / S1."),
     "pivot_cpr_15m": ("Narrow CPR breakout, 15m, 2R (paper)", "Narrow-CPR day: close beyond it."),
     "camarilla_breakout_5m": (
@@ -508,15 +504,23 @@ PAPER_PICKS = {
     ),
     "ema9_21_15m": ("EMA 9/21 crossover, 15m, 2R (paper)", "Fast EMA crosses the slow EMA."),
     "ema200_reversal_1m": (
-        "EMA200 reversal 15m + 30m, 1-minute pullback entry (paper)",
+        "EMA200 reversal 15m + 30m, 1-minute pullback, volume > each of last 3 (paper)",
         "Same setup as the EMA200 reversal; entry on a 1-minute candle after a pullback into "
         "the setup candle, stop beyond the pattern, target = the original target.",
+    ),
+    "ema200_reversal_1m_last1": (
+        "EMA200 reversal 15m + 30m, 1-minute pullback, volume > last candle (paper)",
+        "As above, but the setup candle's volume only has to beat the candle before it.",
+    ),
+    "ema200_reversal_1m_avg3": (
+        "EMA200 reversal 15m + 30m, 1-minute pullback, volume > average of 3 (paper)",
+        "As above, but the setup candle's volume has to beat the average of the last 3.",
     ),
 }
 
 
 def paper_defs(cfg: Any) -> list[StrategyDef]:
-    """The six paper strategies (D77, D78), run through the engine's own plugin classes with
+    """The seven paper strategies (D77-D79), run through the engine's own plugin classes with
     the configured settings, so the lab tests exactly what paper trading runs."""
     from app.config.loader import trade_config_hash
     from app.config.schema import STRATEGY_PARAMS
