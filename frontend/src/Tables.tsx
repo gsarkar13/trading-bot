@@ -15,12 +15,13 @@ function useData<T>(path: string, every = 15_000): [T | null, () => void] {
   return [d, load];
 }
 
-export function Strategies({ onError }: { onError: Err }) {
+export function Strategies({ onError, readOnly = false }: { onError: Err; readOnly?: boolean }) {
   const [rows, reload] = useData<StrategyRow[]>("/api/strategies");
   const act = (p: Promise<unknown>) => p.then(reload).catch((e: Error) => onError(e.message));
   return (
     <div className="card overflow-x-auto">
       <h2 className="mb-2 text-sm font-semibold">Strategies</h2>
+      {readOnly && <p className="mb-2 text-xs text-amber-300">Read-only after hours: switch strategies on or off in the trading dashboard (port 8600, from 08:50 on trading days).</p>}
       <table className="tbl">
         <thead>
           <tr><th>#</th><th>strategy</th><th>code</th><th>on</th><th>requested</th><th>effective</th><th>gate</th><th>warm-up</th><th></th></tr>
@@ -32,11 +33,11 @@ export function Strategies({ onError }: { onError: Err }) {
               <td title={r.notes}>{r.name}<div className="text-slate-500">{r.id} · v{r.version}</div></td>
               <td>{r.code_status}</td>
               <td>
-                <input type="checkbox" checked={r.active} disabled={r.code_status !== "implemented"}
+                <input type="checkbox" checked={r.active} disabled={readOnly || r.code_status !== "implemented"}
                   onChange={(e) => act(post(`/api/strategies/${r.id}/active`, { active: e.target.checked }))} />
               </td>
               <td>
-                <select className="inp" value={r.requested_mode} disabled={r.code_status !== "implemented"}
+                <select className="inp" value={r.requested_mode} disabled={readOnly || r.code_status !== "implemented"}
                   onChange={(e) => act(post(`/api/strategies/${r.id}/mode`, { mode: e.target.value as Mode }))}>
                   {["PAPER", "SEMI", "LIVE"].map((m) => <option key={m}>{m}</option>)}
                 </select>
@@ -48,8 +49,10 @@ export function Strategies({ onError }: { onError: Err }) {
               <td>{r.gate_status}{r.gate_passed_on && ` (${r.gate_passed_on})`}</td>
               <td>{r.warm ?? "-"}</td>
               <td className="whitespace-nowrap">
-                <button className="btn" onClick={() => act(post(`/api/strategies/${r.id}/move`, { up: true }))}>↑</button>{" "}
-                <button className="btn" onClick={() => act(post(`/api/strategies/${r.id}/move`, { up: false }))}>↓</button>
+                {!readOnly && <>
+                  <button className="btn" onClick={() => act(post(`/api/strategies/${r.id}/move`, { up: true }))}>↑</button>{" "}
+                  <button className="btn" onClick={() => act(post(`/api/strategies/${r.id}/move`, { up: false }))}>↓</button>
+                </>}
               </td>
             </tr>
           ))}
@@ -179,7 +182,7 @@ interface GateRow {
   metrics: Record<string, unknown> & { failures?: string[] };
 }
 
-export function Gate({ onError }: { onError: Err }) {
+export function Gate({ onError, readOnly = false }: { onError: Err; readOnly?: boolean }) {
   const [rows, reload] = useData<GateRow[]>("/api/gate", 120_000);
   const [phrase, setPhrase] = useState<Record<string, string>>({});
   const act = (p: Promise<unknown>) => p.then(reload).catch((e: Error) => onError(e.message));
@@ -187,7 +190,7 @@ export function Gate({ onError }: { onError: Err }) {
     <div className="card overflow-x-auto text-xs">
       <div className="mb-2 flex items-center gap-2">
         <h2 className="text-sm font-semibold">Real-money gate (Phase 3)</h2>
-        <button className="btn" onClick={() => act(post("/api/gate/evaluate"))}>Re-evaluate</button>
+        {!readOnly && <button className="btn" onClick={() => act(post("/api/gate/evaluate"))}>Re-evaluate</button>}
       </div>
       {(rows ?? []).length === 0 && <p className="text-slate-500">No report yet: it is made after each trading day.</p>}
       {(rows ?? []).map((r) => (
@@ -202,7 +205,7 @@ export function Gate({ onError }: { onError: Err }) {
             {String(r.metrics.trades)} trades · {String(r.metrics.weeks)} weeks · expectancy {String(r.metrics.expectancy_inr ?? "-")} vs baseline {String(r.metrics.baseline_expectancy_inr ?? "-")} · max DD {String(r.metrics.max_drawdown_inr)}
           </div>
           {(r.metrics.failures ?? []).map((f) => <div key={f}>- {f}</div>)}
-          {!r.passed && !r.overridden && (
+          {!readOnly && !r.passed && !r.overridden && (
             <div className="mt-1 flex flex-wrap items-center gap-1">
               <input className="inp w-72" placeholder={`OVERRIDE GATE ${r.strategy} YYYY-MM-DD`} value={phrase[r.strategy] ?? ""}
                 onChange={(e) => setPhrase({ ...phrase, [r.strategy]: e.target.value })} />

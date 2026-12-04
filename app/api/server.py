@@ -32,8 +32,8 @@ from sqlalchemy.orm import Session
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import app.strategies.plugins  # noqa: F401 - registers implemented strategies
-from app.ai.advisor import what_if
 from app.api.auth import Auth
+from app.api.history import _ist, register_history, register_strategy_chart
 from app.config.schema import PlatformConfig
 from app.config.secrets import Secrets
 from app.core.timeutil import IST, in_session, to_ist
@@ -43,18 +43,14 @@ from app.data.resample import daily, resample
 from app.data.store import load_bars
 from app.db.models import (
     AIVerdict,
-    EventLog,
-    JournalEOD,
     RiskState,
     SignalRow,
-    StrategyGateReport,
     Trade,
 )
 from app.db.models import Position as PositionRow
 from app.engine.engine import TradingEngine
 from app.engine.gate import evaluate_all, override_phrase
 from app.engine.gate import override as gate_override_fn
-from app.engine.journal import book_stats
 from app.engine.risk import Breakers
 from app.engine.strategy_table import ChangeRefused, StrategyTable
 from app.indicators.core import EMA
@@ -108,10 +104,6 @@ class ModeBody(BaseModel):
 
 class Move(BaseModel):
     up: bool
-
-
-def _ist(t: dt.datetime | None) -> str | None:
-    return None if t is None else to_ist(t).isoformat(timespec="seconds")
 
 
 CHAIN_TTL_S = 5.0  # option chain cache, shared by every viewer
@@ -456,21 +448,6 @@ def create_app(ctx: ApiContext) -> FastAPI:
         return change(lambda: table.move(sid, body.up, eng.now(), by))
 
     # ------------------------------------------------------------ gate (Phase 3)
-    @app.get("/api/gate")
-    async def gate_reports(_: str = Depends(who)) -> list[dict[str, Any]]:
-        with Session(db) as s:
-            out: dict[str, dict[str, Any]] = {}
-            for g in s.scalars(select(StrategyGateReport).order_by(StrategyGateReport.id.desc())):
-                if g.strategy_id not in out:
-                    out[g.strategy_id] = {
-                        "strategy": g.strategy_id,
-                        "passed": g.passed,
-                        "overridden": g.overridden,
-                        "evaluated_at": _ist(g.evaluated_at),
-                        "metrics": g.metrics,
-                    }
-        return list(out.values())
-
     @app.post("/api/gate/evaluate")
     async def gate_evaluate(by: str = Depends(who)) -> list[dict[str, Any]]:
         rs = evaluate_all(db, cfg, eng.now())
@@ -485,107 +462,7 @@ def create_app(ctx: ApiContext) -> FastAPI:
             raise HTTPException(400, f"type exactly: {override_phrase(sid, eng.now())}")
         return {"overridden": True}
 
-    # ------------------------------------------------------------ data views
-    @app.get("/api/events")
-    async def events(
-        category: str | None = None, limit: int = 200, _: str = Depends(who)
-    ) -> list[dict[str, Any]]:
-        q = select(EventLog).order_by(EventLog.id.desc()).limit(min(limit, 1000))
-        if category:
-            q = q.where(EventLog.category == category.upper())
-        with Session(db) as s:
-            return [
-                {
-                    "at": _ist(e.at),
-                    "category": e.category,
-                    "severity": e.severity,
-                    "message": e.message,
-                }
-                for e in s.scalars(q)
-            ]
-
-    @app.get("/api/signals")
-    async def signals(limit: int = 100, _: str = Depends(who)) -> list[dict[str, Any]]:
-        with Session(db) as s:
-            sigs = list(
-                s.scalars(select(SignalRow).order_by(SignalRow.id.desc()).limit(min(limit, 500)))
-            )
-            ai = {
-                v.signal_uid: v
-                for v in s.scalars(
-                    select(AIVerdict).where(
-                        AIVerdict.signal_uid.in_([x.signal_uid for x in sigs]),
-                        AIVerdict.status == "OK",
-                    )
-                )
-            }
-        return [
-            {
-                "uid": x.signal_uid,
-                "at": _ist(x.created_at),
-                "strategy": x.strategy_id,
-                "underlying": x.underlying,
-                "direction": x.direction,
-                "outcome": x.outcome,
-                "checklist": x.checklist,
-                "inputs": x.inputs,
-                "ai": None
-                if x.signal_uid not in ai
-                else {
-                    "approve": ai[x.signal_uid].approve,
-                    "confidence": ai[x.signal_uid].confidence,
-                    "reason": ai[x.signal_uid].reason,
-                },
-            }
-            for x in sigs
-        ]
-
-    @app.get("/api/trades")
-    async def trades(limit: int = 200, _: str = Depends(who)) -> list[dict[str, Any]]:
-        with Session(db) as s:
-            ts = list(s.scalars(select(Trade).order_by(Trade.id.desc()).limit(min(limit, 2000))))
-        return [
-            {
-                "id": t.id,
-                "strategy": t.strategy_id,
-                "book": t.book,
-                "instrument": t.instrument_key,
-                "entry_at": _ist(t.entry_at),
-                "exit_at": _ist(t.exit_at),
-                "qty": t.qty,
-                "entry": str(t.entry_price),
-                "exit": str(t.exit_price),
-                "gross": str(t.gross_pnl),
-                "charges": t.charges,
-                "charges_total": str(t.charges_total),
-                "net": str(t.net_pnl),
-                "compliance": t.compliance_score,
-                "overrides": t.overrides,
-                "self_reported": t.self_reported,
-            }
-            for t in ts
-        ]
-
-    @app.get("/api/books")
-    async def books(_: str = Depends(who)) -> dict[str, Any]:
-        return {"books": book_stats(db), "ai_what_if": what_if(db)}
-
-    @app.get("/api/journal")
-    async def journal(_: str = Depends(who)) -> list[dict[str, Any]]:
-        with Session(db) as s:
-            js = list(
-                s.scalars(select(JournalEOD).order_by(JournalEOD.trading_date.desc()).limit(30))
-            )
-        return [
-            {
-                "date": j.trading_date.isoformat(),
-                "stats": j.stats,
-                "ai_review": j.ai_review,
-                "ai_provider": j.ai_provider,
-                "notes": j.trader_notes,
-            }
-            for j in js
-        ]
+    register_history(app, db, who)
 
     @app.get("/api/candles")
     async def candles(
@@ -781,102 +658,23 @@ def create_app(ctx: ApiContext) -> FastAPI:
             chain_cache.pop(next(iter(chain_cache)))
         return {**view, "stale": False}
 
-    sc_cache: dict[tuple[str, str, int, int], tuple[float, dict[str, Any]]] = {}
+    def chart_levels(sid: str, u: str) -> list[dict[str, Any]]:
+        """Stop / target lines of the portfolio book's open position, for the chart."""
+        return [
+            lv
+            for p in eng.positions.values()
+            if p.slot.id == sid and p.signal.underlying == u and not p.book.startswith("SHADOW")
+            for lv in (
+                {"price": p.stop, "color": "#ef4444", "title": "stop"},
+                *(
+                    []
+                    if p.target is None
+                    else [{"price": p.target, "color": "#22c55e", "title": "target"}]
+                ),
+            )
+        ]
 
-    @app.get("/api/strategy-chart")
-    async def strategy_chart_ep(
-        sid: str, u: str = "NIFTY", tf: int = 1, days: int = 1, _: str = Depends(who)
-    ) -> dict[str, Any]:
-        """One strategy's chart: its own indicators replayed over stored candles, its
-        signals and trades. Cached 15 s (the chart moves once a minute). Read-only."""
-        from app.api.strategy_chart import strategy_chart
-        from app.config.schema import STRATEGY_PARAMS
-
-        if sid not in STRATEGY_PARAMS:
-            raise HTTPException(400, "no chart for this strategy (not implemented yet)")
-        if u not in cfg.recorder.underlyings or tf not in (1, 3, 5, 15):
-            raise HTTPException(400, "unknown underlying or timeframe")
-        days = max(1, min(days, 5))
-        ck = (sid, u, tf, days)
-        now_l = asyncio.get_running_loop().time()
-        hit = sc_cache.get(ck)
-        if hit is not None and now_l - hit[0] < 15:
-            return hit[1]
-        params = (
-            cfg.strategy_params(sid)
-            if any(x.id == sid for x in cfg.strategies)
-            else STRATEGY_PARAMS[sid]()  # not in this config: its default settings
-        )
-        today = to_ist(eng.now()).date()
-        # long EMAs need history: EMA200 on 15m candles ~50 days, on 30m candles ~70
-        warm_days = (
-            70 if sid.startswith("ema200_reversal") else 50 if sid == "ema200_hammer_rvol_oi" else 6
-        )
-        a = today - dt.timedelta(days=warm_days + days)
-
-        def build() -> dict[str, Any]:
-            bars = [
-                b for b in load_bars(db, f"INDEX|{u}", "1m", SOURCES, a, today) if in_session(b.ts)
-            ]
-            fut = {
-                int(b.ts.timestamp()): b.volume
-                for b in load_bars(db, f"FUTC|{u}", "1m", SOURCES, a, today)
-            }
-            trading_days = sorted({to_ist(b.ts).date() for b in bars})
-            first = trading_days[-days] if len(trading_days) >= days else today
-            show_from = dt.datetime.combine(first, dt.time(9, 15), IST).astimezone(dt.UTC)
-            with Session(db) as s:
-                sigs = [
-                    {"at": x.created_at, "direction": x.direction, "outcome": x.outcome}
-                    for x in s.scalars(
-                        select(SignalRow).where(
-                            SignalRow.strategy_id == sid,
-                            SignalRow.underlying == u,
-                            SignalRow.created_at >= show_from,
-                        )
-                    )
-                ]
-                pos = list(
-                    s.scalars(
-                        select(PositionRow).where(
-                            PositionRow.strategy_id == sid,
-                            PositionRow.opened_at >= show_from,
-                            PositionRow.book == f"SHADOW:{sid}",
-                        )
-                    )
-                )
-                nets = {
-                    t.position_uid: float(t.net_pnl)
-                    for t in s.scalars(
-                        select(Trade).where(Trade.position_uid.in_([x.position_uid for x in pos]))
-                    )
-                }
-            trades = [
-                {"exit_at": x.closed_at, "net": nets.get(x.position_uid)}
-                for x in pos
-                if InstrumentKey.from_canonical(x.instrument_key).underlying == u
-            ]
-            out = strategy_chart(sid, params, bars, fut, show_from, tf, sigs, trades)
-            out["levels"] = [
-                lv
-                for p in eng.positions.values()
-                if p.slot.id == sid and p.signal.underlying == u and not p.book.startswith("SHADOW")
-                for lv in (
-                    {"price": p.stop, "color": "#ef4444", "title": "stop"},
-                    *(
-                        []
-                        if p.target is None
-                        else [{"price": p.target, "color": "#22c55e", "title": "target"}]
-                    ),
-                )
-            ]
-            return out
-
-        out = await asyncio.to_thread(build)
-        sc_cache[ck] = (now_l, out)
-        if len(sc_cache) > 24:
-            sc_cache.pop(next(iter(sc_cache)))
-        return out
+    register_strategy_chart(app, db, cfg, who, eng.now, chart_levels)
 
     # ------------------------------------------------------------ free charts (A, C)
     def _bar_out(b: Bar) -> dict[str, Any]:

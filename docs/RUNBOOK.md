@@ -74,6 +74,15 @@ the engine at once, so after a **mid-day reboot** run `sudo algo-unlock` straigh
 (open positions keep their broker-side stops meanwhile, but the 15:10 square-off needs the
 engine running).
 
+**You are told when this is needed (D82).** At every boot the server sends you a Telegram
+message ("The server restarted ... the vault is LOCKED ... sudo algo-unlock"); this needs
+no vault (the bot token is in `.env`). If it is still locked at 08:20 on a trading day
+you get a reminder. The server **never restarts by itself after updates**: security
+updates still install daily, and after the close the bot tells you when a restart is
+waiting - do it in the evening or at a weekend (`sudo reboot`, then `sudo algo-unlock`).
+If you unlocked after 08:50 and the engine did not start, start it by hand:
+`sudo systemctl start algo-engine`.
+
 Honest limits: anyone with root on the running server could read it from RAM, and the
 running programs also hold it in their own memory, which the system could swap out under
 memory pressure. That is the least-bad option without hardware key storage, and the
@@ -154,6 +163,13 @@ dashboard runs from 08:50): dashboard -> **Strategies** tab -> switch ON the nin
 1-minute version). Entries start at 09:30. Each strategy has its own shadow book, so the
 gate (40 paper trades, 4 weeks, beats PDH/PDL) is judged per strategy. The Strategy
 charts tab draws each one's levels (pivots, CPR, Camarilla, EMAs).
+
+## 3.4 After hours: the read-only view (port 8601, always on)
+**http://100.67.62.112:8601** (dashboard password) works 24x7, also at weekends:
+Backtest, **Ledger**, **Events**, **Strategies** (read-only), **Review** and **Charts**
+(strategy charts and index charts), all read from the database. Trading, positions, the
+option chain and switching strategies on/off stay in the trading dashboard on **8600**,
+which runs with the engine on trading days from 08:50.
 
 ## 4. Start, stop, update
 

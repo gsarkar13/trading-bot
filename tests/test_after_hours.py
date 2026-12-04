@@ -1,0 +1,123 @@
+"""After-hours / always-on (D82): restart alert without the vault, the restart-needed
+notice, no automatic restarts, and the read-only dashboard pages on the lab service."""
+
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine
+from sqlalchemy.orm import Session
+
+from app.api.auth import Auth, hash_password
+from app.config.loader import REPO_ROOT, load_config
+from app.core.timeutil import IST
+from app.data.bars import Bar
+from app.data.store import upsert_bars
+from app.db.seed import sync_strategies_table
+from app.services.lab_service import Jobs, create_lab_app
+from app.tools import boot_alert
+from tests.test_watchdog import Clock, FakeLink, ist, wd
+
+
+# ------------------------------------------------------------------ restart alert
+def test_restart_alert_rules() -> None:
+    assert boot_alert.should_send(reminder=False, locked=True, trading_day=False)
+    assert not boot_alert.should_send(reminder=False, locked=False, trading_day=True)
+    # the 08:20 reminder: only on trading days, only while still locked
+    assert boot_alert.should_send(reminder=True, locked=True, trading_day=True)
+    assert not boot_alert.should_send(reminder=True, locked=True, trading_day=False)
+    assert not boot_alert.should_send(reminder=True, locked=False, trading_day=True)
+
+
+def test_restart_alert_text_has_the_command_and_no_secret() -> None:
+    now = dt.datetime(2026, 12, 4, 2, 40, tzinfo=dt.UTC)
+    t = boot_alert.message(now, reminder=False, trading_day=True)
+    assert "restarted (Fri 04 Dec 08:10 IST)" in t and "sudo algo-unlock" in t
+    assert "trading day" in t and "never in chat" in t
+    r = boot_alert.message(now, reminder=True, trading_day=False)
+    assert r.startswith("🔒 Reminder") and "trading day" not in r
+
+
+def test_restart_alert_never_reaches_the_network_in_tests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent: list[str] = []
+
+    async def fake(token: str, chat: int, text: str) -> None:
+        sent.append(text)
+
+    monkeypatch.setattr(boot_alert, "_send", fake)
+    assert boot_alert.main([]) == 0  # committed config: Telegram off -> nothing to send
+    assert sent == []
+
+
+# ------------------------------------------------------------------ restart needed
+def test_restart_needed_notice_once_a_day_after_the_close(
+    migrated_engine: Engine, tmp_path: Path
+) -> None:
+    clock = Clock(ist(15, 0))
+    w, tg = wd(migrated_engine, tmp_path, FakeLink(), clock)
+    flag = tmp_path / "reboot-required"
+    w.reboot_flag = flag
+    asyncio.run(w.reboot_notice())
+    assert tg.sent == []  # nothing waiting
+    flag.write_text("*** System restart required ***\n")
+    flag.with_suffix(".pkgs").write_text("linux-image-6.8.0-90-generic\nlibc6\n")
+    asyncio.run(w.reboot_notice())
+    assert tg.sent == []  # market hours: never during the session
+    clock.t = ist(16, 5)
+    asyncio.run(w.reboot_notice())
+    asyncio.run(w.reboot_notice())
+    [(_, text)] = tg.sent  # once a day
+    assert "libc6" in text and "sudo reboot" in text and "sudo algo-unlock" in text
+
+
+def test_setup_turns_off_automatic_restarts() -> None:
+    s = (REPO_ROOT / "deploy" / "linux_setup.sh").read_text()
+    assert 'Unattended-Upgrade::Automatic-Reboot "false";' in s
+    assert "$nrconf{override_rc}{qr(^algo-)} = 0;" in s
+    assert "enable algo-boot-alert.service" in s and "algo-locked-check.timer" in s
+    for unit in ("algo-boot-alert.service", "algo-locked-check.service"):
+        u = (REPO_ROOT / "deploy" / "linux" / unit).read_text()
+        assert "vault.env" not in u  # must run while the vault is locked
+
+
+# ------------------------------------------------------------------ read-only pages
+def test_after_hours_pages_on_the_lab_service(migrated_engine: Engine) -> None:
+    with Session(migrated_engine) as s:
+        sync_strategies_table(s, dt.datetime(2026, 12, 4, tzinfo=dt.UTC))
+        s.commit()
+    bars = []
+    for day in (dt.date(2026, 12, 2), dt.date(2026, 12, 3)):
+        t0 = dt.datetime.combine(day, dt.time(9, 15), IST)
+        for i in range(30):
+            px = 24000.0 + i + (50 if day.day == 3 else 0)
+            bars.append(Bar(t0 + dt.timedelta(minutes=i), px, px + 2, px - 2, px + 1))
+    upsert_bars(migrated_engine, "INDEX|NIFTY", "1m", "fyers_hist", bars)
+    c = TestClient(
+        create_lab_app(
+            load_config(), Auth(hash_password("pw-1234567890")), Jobs(), db=migrated_engine
+        )
+    )
+    assert c.get("/api/trades").status_code == 401  # same login as the lab
+    c.post("/api/login", json={"password": "pw-1234567890"}, headers={"X-Algo": "1"})
+    for path in ("/api/trades", "/api/events", "/api/signals", "/api/journal", "/api/gate"):
+        assert c.get(path).status_code == 200, path
+    assert "books" in c.get("/api/books").json()
+    rows = c.get("/api/strategies").json()
+    assert rows and all(r["effective_mode"] == "OFF" for r in rows)
+    assert any(r["id"] == "pivot_r1s1_15m" for r in rows)
+    # read-only: no way to switch a strategy on from here
+    assert c.post(
+        "/api/strategies/pivot_r1s1_15m/active", json={"active": True}, headers={"X-Algo": "1"}
+    ).status_code in (404, 405)
+    b = c.get("/api/bars", params={"key": "INDEX|NIFTY", "tf": "5", "days": 1}).json()
+    assert len(b["bars"]) == 6 and b["prior_day"]["high"] == 24031.0
+    assert c.get("/api/bars", params={"key": "OPT|NIFTY|2026-12-08|24000|CE"}).status_code == 400
+    assert c.get("/api/option-strikes").json()["expiries"] == []
+    ch = c.get("/api/strategy-chart", params={"sid": "pivot_r1s1_15m", "u": "NIFTY", "tf": 5})
+    assert ch.status_code == 200 and ch.json()["bars"]

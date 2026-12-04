@@ -75,6 +75,9 @@ class Watchdog:
         self.waiting_login = False  # the engine hasn't started today and no Fyers login yet
         self.login_seen_at: dt.datetime | None = None
         self.reminded_on: dt.date | None = None
+        # automatic restarts are off (D82): say once a day when one is needed
+        self.reboot_flag = Path("/run/reboot-required")
+        self.reboot_noticed_on: dt.date | None = None
 
     # ------------------------------------------------------------ alerts out
     def _wanted(self, e: EventLog) -> bool:
@@ -244,8 +247,33 @@ class Watchdog:
         return None
 
     # ------------------------------------------------------------ loop
+    async def reboot_notice(self) -> None:
+        """Once a day after the close: security updates are waiting for a restart
+        (automatic restarts are off, D82, because a restart locks the vault)."""
+        t = to_ist(self.now())
+        if self.reboot_noticed_on == t.date() or t.time() < dt.time(15, 45):
+            return
+        if not self.reboot_flag.exists():
+            return
+        self.reboot_noticed_on = t.date()
+        pkgs = self.reboot_flag.with_suffix(".pkgs")
+        names: list[str] = []
+        with contextlib.suppress(OSError):
+            names = sorted(set(pkgs.read_text().split()))[:6] if pkgs.exists() else []
+        await self.bot.say(
+            "Security updates are installed and wait for a server restart"
+            + (f" ({', '.join(names)})" if names else "")
+            + ". Restart when no trading is planned (evening or weekend):\n"
+            "  sudo reboot\nthen, after a minute:\n  sudo algo-unlock"
+        )
+
     async def tick(self) -> None:
-        for step in (self.relay_alerts, self.check_heartbeat, self.login_reminder):
+        for step in (
+            self.relay_alerts,
+            self.check_heartbeat,
+            self.login_reminder,
+            self.reboot_notice,
+        ):
             try:
                 await step()
             except Exception:

@@ -1,4 +1,7 @@
-"""Backtest Lab service: an always-on, read-only web app (default port 8601).
+"""Backtest Lab service: an always-on, read-only web app (default port 8601). It also
+serves the after-hours view (D82): the dashboard's Ledger, Events, Strategies, Review and
+Charts pages read straight from the database, so they can be looked at in the evening
+and at weekends while the trading engine (and its dashboard on 8600) is off.
 
 The trading dashboard lives inside the engine and stops after the close; backtests are
 wanted in the evening and at weekends, so the lab has its own small service. It:
@@ -29,6 +32,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from sqlalchemy import Engine
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.api.auth import Auth
@@ -146,7 +150,11 @@ def reports_list() -> list[dict[str, Any]]:
     return out
 
 
-def create_lab_app(cfg: PlatformConfig, auth: Auth, jobs: Jobs) -> FastAPI:
+def create_lab_app(
+    cfg: PlatformConfig, auth: Auth, jobs: Jobs, db: Engine | None = None
+) -> FastAPI:
+    from app.api.history import register_after_hours, register_history, register_strategy_chart
+    from app.db.session import make_engine
     from app.research.lab.catalog import full_catalog
 
     app = FastAPI(title="algo-lab", docs_url=None, redoc_url=None, openapi_url=None)
@@ -193,6 +201,16 @@ def create_lab_app(cfg: PlatformConfig, auth: Auth, jobs: Jobs) -> FastAPI:
             "mode": "lab",
             "logged_in": not auth.required or auth.valid(request.cookies.get(COOKIE)) is not None,
         }
+
+    # the after-hours view (D82): the dashboard's history pages, read-only, 24x7
+    hdb = db or make_engine(cfg.database.url, cfg.database.sqlite_busy_timeout_ms)
+
+    def now() -> dt.datetime:
+        return dt.datetime.now(dt.UTC)
+
+    register_history(app, hdb, who)
+    register_strategy_chart(app, hdb, cfg, who, now)
+    register_after_hours(app, hdb, cfg, who, now)
 
     @app.get("/api/lab/catalog")
     async def cat(_: str = Depends(who)) -> list[dict[str, Any]]:

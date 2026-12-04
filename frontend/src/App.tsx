@@ -122,7 +122,7 @@ export default function App() {
               {location.hostname}:8601
             </a>{" "}(same password).
           </p>
-          <iframe title="Backtest Lab" className="h-[80vh] w-full rounded border border-slate-800" src={`${location.protocol}//${location.hostname}:8601/`} />
+          <iframe title="Backtest Lab" className="h-[80vh] w-full rounded border border-slate-800" src={`${location.protocol}//${location.hostname}:8601/?embed=1`} />
         </div>
       )}
       {tab === "Options" && <OptionChain underlyings={Object.keys(s.last_tick).length ? Object.keys(s.last_tick) : ["NIFTY", "BANKNIFTY"]} />}
