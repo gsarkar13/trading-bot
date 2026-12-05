@@ -1,0 +1,14 @@
+[Unit]
+Description=Telegram: the server restarted (and whether the vault is unlocked); needs no vault
+After=network-online.target algo-autounlock.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=@USER@
+WorkingDirectory=@REPO@
+ExecStart=@REPO@/.venv/bin/python -m app.tools.boot_alert
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

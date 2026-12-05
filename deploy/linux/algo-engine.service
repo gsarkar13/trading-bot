@@ -1,6 +1,6 @@
 [Unit]
 Description=Algo trading engine (recorder + strategies + dashboard), one trading day
-After=network-online.target chrony.service
+After=network-online.target algo-autounlock.service chrony.service
 Wants=network-online.target
 # Locked until the passphrase is given after a boot (sudo algo-unlock)
 ConditionPathExists=/run/algo/vault.env

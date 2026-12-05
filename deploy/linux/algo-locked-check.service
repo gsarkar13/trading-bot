@@ -1,0 +1,11 @@
+[Unit]
+Description=Telegram reminder if the vault is still locked on a trading morning
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=@USER@
+WorkingDirectory=@REPO@
+ExecStart=@REPO@/.venv/bin/python -m app.tools.boot_alert --reminder
+TimeoutStartSec=180

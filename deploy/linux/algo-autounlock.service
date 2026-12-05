@@ -1,0 +1,16 @@
+[Unit]
+Description=Unlock the vault from the remembered passphrase (D83), if one is remembered
+After=local-fs.target network-online.target
+Wants=network-online.target
+Before=algo-boot-alert.service
+# only when the trader chose it: sudo algo-unlock --remember
+ConditionPathExists=/etc/algo/vault.pass
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/algo-unlock --auto
+RemainAfterExit=yes
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target

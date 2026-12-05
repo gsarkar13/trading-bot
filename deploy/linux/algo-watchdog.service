@@ -1,6 +1,6 @@
 [Unit]
 Description=Algo watchdog (Telegram, heartbeat, emergency flatten)
-After=network-online.target
+After=network-online.target algo-autounlock.service
 Wants=network-online.target
 ConditionPathExists=/run/algo/vault.env
 

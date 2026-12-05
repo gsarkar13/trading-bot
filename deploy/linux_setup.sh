@@ -3,7 +3,8 @@
 #   sudo bash deploy/linux_setup.sh
 # from inside the cloned repository. Safe to run again (idempotent).
 # What it does: timezone + NTP, 1 GB swap (P6), Python 3.12 venv, the `algo` service
-# user, database, systemd units and timers, the `algo-unlock` command. It does NOT open
+# user, database, systemd units and timers, the `algo-unlock` command, the restart alert,
+# and no automatic restarts after updates (D82). It does NOT open
 # any port: the dashboard stays on 127.0.0.1 (use Tailscale, see docs/RUNBOOK.md).
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a  # no pop-up questions from apt
@@ -43,6 +44,28 @@ systemctl enable --now algo-engine.timer >/dev/null
 # the watchdog waits for `algo-unlock` (its unit needs /run/algo/vault.env)
 systemctl enable algo-watchdog.service >/dev/null
 systemctl enable --now algo-lab.service >/dev/null  # always on (Backtest Lab, port 8601)
+# restart alert (D82): needs no vault, so it can say "the vault is locked"
+systemctl enable algo-boot-alert.service >/dev/null
+# unlocks by itself after a restart only if the trader ran `sudo algo-unlock --remember`
+systemctl enable algo-autounlock.service >/dev/null
+systemctl enable --now algo-locked-check.timer >/dev/null
+
+echo "== no surprise restarts (D82)"
+# Security updates still install every day, but the server is never restarted by them:
+# a restart locks the vault (nothing trades until `sudo algo-unlock`). The watchdog says
+# on Telegram, after the close, when a restart is needed; restart at a weekend.
+cat > /etc/apt/apt.conf.d/52algo-no-auto-reboot <<'APT'
+// algo trading server (docs/DECISIONS.md D82): never restart by itself after updates
+Unattended-Upgrade::Automatic-Reboot "false";
+APT
+# ... and an update never restarts the trading services mid-session (needrestart would)
+if [ -d /etc/needrestart ]; then
+  mkdir -p /etc/needrestart/conf.d
+  cat > /etc/needrestart/conf.d/algo.conf <<'NR'
+# algo trading server (D82): never restart the algo-* services after a library update
+$nrconf{override_rc}{qr(^algo-)} = 0;
+NR
+fi
 
 echo
 echo "Done. Next (docs/RUNBOOK.md 1.4): the guided settings, where you type your keys:"

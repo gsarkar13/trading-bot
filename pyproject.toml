@@ -13,6 +13,9 @@ dependencies = [
     "cryptography>=43",
     "anthropic>=1.17,<2",  # AI slot (advisory only); brings httpx2, used for other providers
     "fastapi>=0.115,<1",
+    # FastAPI 0.165.1 calls opentelemetry._logs.get_logger(name, version, provider);
+    # opentelemetry-api 1.46.0 (2026-12) changed that signature -> every request fails
+    "opentelemetry-api<1.46",
     "uvicorn>=0.32,<1",
     "websockets>=13",  # uvicorn's WebSocket support (dashboard live push)
     "openpyxl>=3.1,<4",  # Backtest Lab spreadsheet reports
