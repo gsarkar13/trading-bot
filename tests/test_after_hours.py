@@ -46,17 +46,32 @@ def test_restart_alert_text_has_the_command_and_no_secret() -> None:
     assert "unlocked itself" in u and "--forget" in u and "LOCKED" not in u
 
 
-def test_restart_alert_never_reaches_the_network_in_tests(
-    monkeypatch: pytest.MonkeyPatch,
+def test_restart_alert_main_uses_its_own_settings_and_never_the_network(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    """Independent of the machine's own host.yaml / .env (on the server Telegram is on):
+    the settings come from the test, and sending is faked."""
+    from app.config import loader
+    from app.config.schema import PlatformConfig, TelegramConfig
+
     sent: list[str] = []
 
     async def fake(token: str, chat: int, text: str) -> None:
         sent.append(text)
 
     monkeypatch.setattr(boot_alert, "_send", fake)
-    assert boot_alert.main([]) == 0  # committed config: Telegram off -> nothing to send
-    assert sent == []
+    monkeypatch.setattr(boot_alert, "VAULT_ENV", tmp_path / "vault.env")  # locked
+    # Telegram off: nothing to send
+    monkeypatch.setattr(loader, "load_config", lambda *a, **k: PlatformConfig())
+    assert boot_alert.main([]) == 0 and sent == []
+    # Telegram on: one message, saying locked, then unlocked once vault.env exists
+    on = PlatformConfig(telegram=TelegramConfig(enabled=True, owner_chat_id=42))
+    monkeypatch.setattr(loader, "load_config", lambda *a, **k: on)
+    monkeypatch.setenv("ALGO_TELEGRAM_BOT_TOKEN", "test-token")
+    assert boot_alert.main([]) == 0
+    (tmp_path / "vault.env").write_text("x")
+    assert boot_alert.main([]) == 0
+    assert len(sent) == 2 and "LOCKED" in sent[0] and "unlocked itself" in sent[1]
 
 
 # ------------------------------------------------------------------ restart needed
