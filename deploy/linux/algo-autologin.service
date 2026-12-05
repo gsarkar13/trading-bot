@@ -1,0 +1,14 @@
+[Unit]
+Description=Daily broker logins without manual input (D84), if credentials are stored
+After=network-online.target algo-autounlock.service
+Wants=network-online.target
+# needs the vault (the stored credentials and the new tokens live there)
+ConditionPathExists=/run/algo/vault.env
+
+[Service]
+Type=oneshot
+User=@USER@
+WorkingDirectory=@REPO@
+EnvironmentFile=/run/algo/vault.env
+ExecStart=@REPO@/.venv/bin/python -m app.tools.autologin run
+TimeoutStartSec=300

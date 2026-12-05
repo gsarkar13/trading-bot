@@ -5,7 +5,8 @@ Fernet (AES-128-CBC + HMAC-SHA256) with a key derived from a master passphrase b
 here, never in `.env`, logs or the database (`login_sessions` keeps metadata only).
 
 Passphrase source, in order: the `ALGO_VAULT_PASSPHRASE` environment variable (for an
-unattended service; see RUNBOOK in Phase 3), else an interactive prompt.
+unattended service; see RUNBOOK in Phase 3), the RAM-only file `algo-unlock` wrote
+(readable only by the service user), else an interactive prompt.
 """
 
 from __future__ import annotations
@@ -33,10 +34,38 @@ def _key(passphrase: str, salt: bytes) -> bytes:
     return base64.urlsafe_b64encode(kdf.derive(passphrase.encode("utf-8")))
 
 
+RUN_ENV = Path("/run/algo/vault.env")  # written by `algo-unlock` (RAM only, service user)
+
+
+def _from_unlocked(path: Path) -> str | None:
+    """The passphrase `algo-unlock` gave the services (systemd EnvironmentFile format:
+    NAME="value" with backslash and double quote escaped), so tools run with
+    `algo-tool` on an unlocked server do not ask again."""
+    try:
+        line = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    prefix = f'{ENV_VAR}="'
+    if not (line.startswith(prefix) and line.endswith('"')):
+        return None
+    raw, out, i = line[len(prefix) : -1], [], 0
+    while i < len(raw):
+        if raw[i] == "\\" and i + 1 < len(raw):
+            out.append(raw[i + 1])
+            i += 2
+        else:
+            out.append(raw[i])
+            i += 1
+    return "".join(out) or None
+
+
 def get_passphrase(confirm_new: bool = False) -> str:
     env = os.environ.get(ENV_VAR)
     if env:
         return env
+    unlocked = _from_unlocked(RUN_ENV)
+    if unlocked:
+        return unlocked
     p = getpass.getpass("Vault passphrase: ")
     if confirm_new and getpass.getpass("Repeat passphrase: ") != p:
         raise VaultError("passphrases do not match")

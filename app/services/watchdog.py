@@ -185,6 +185,8 @@ class Watchdog:
             and t.hour < 15
         ):
             self.reminded_on = t.date()
+            if self._has_data_login(self.now()):
+                return  # the automatic login (D84) already did it today
             url = self.bot.login_link()
             await self.bot.say(
                 "Good morning. Daily login: "

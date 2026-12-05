@@ -49,6 +49,9 @@ systemctl enable algo-boot-alert.service >/dev/null
 # unlocks by itself after a restart only if the trader ran `sudo algo-unlock --remember`
 systemctl enable algo-autounlock.service >/dev/null
 systemctl enable --now algo-locked-check.timer >/dev/null
+# daily broker logins without manual input (D84): does nothing until credentials are
+# stored with `sudo algo-tool autologin setup fyers|flattrade`
+systemctl enable --now algo-autologin.timer >/dev/null
 
 echo "== no surprise restarts (D82)"
 # Security updates still install every day, but the server is never restarted by them:

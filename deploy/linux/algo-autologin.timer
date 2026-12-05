@@ -1,0 +1,10 @@
+[Unit]
+Description=08:35 IST on weekdays: log in to the brokers (after Fyers' 06:30 and Flattrade's 06:00 token reset, before the 08:50 engine start)
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 08:35:00 Asia/Kolkata
+# a server that was off at 08:35 logs in as soon as it is back
+Persistent=true
+
+[Install]
+WantedBy=timers.target
