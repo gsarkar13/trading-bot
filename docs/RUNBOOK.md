@@ -74,6 +74,17 @@ the engine at once, so after a **mid-day reboot** run `sudo algo-unlock` straigh
 (open positions keep their broker-side stops meanwhile, but the 15:10 square-off needs the
 engine running).
 
+**Never type it again after restarts (D83, the trader's choice).** Run once, on a laptop
+or in an SSH app (Termius) - a phone's browser terminal cannot type hidden input:
+
+    sudo algo-unlock --remember
+
+It checks the passphrase against the vault, unlocks, and remembers it in
+`/etc/algo/vault.pass` (root only). From then on the server unlocks by itself after every
+restart, starts the bot, and starts the engine if it is a trading day. Price: anyone with
+root on the server, or a copy of its disk (a Lightsail snapshot), can open the vault. To
+go back to typing it after restarts: `sudo algo-unlock --forget`.
+
 **You are told when this is needed (D82).** At every boot the server sends you a Telegram
 message ("The server restarted ... the vault is LOCKED ... sudo algo-unlock"); this needs
 no vault (the bot token is in `.env`). If it is still locked at 08:20 on a trading day

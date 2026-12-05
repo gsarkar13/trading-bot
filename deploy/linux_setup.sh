@@ -46,6 +46,8 @@ systemctl enable algo-watchdog.service >/dev/null
 systemctl enable --now algo-lab.service >/dev/null  # always on (Backtest Lab, port 8601)
 # restart alert (D82): needs no vault, so it can say "the vault is locked"
 systemctl enable algo-boot-alert.service >/dev/null
+# unlocks by itself after a restart only if the trader ran `sudo algo-unlock --remember`
+systemctl enable algo-autounlock.service >/dev/null
 systemctl enable --now algo-locked-check.timer >/dev/null
 
 echo "== no surprise restarts (D82)"

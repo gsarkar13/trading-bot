@@ -264,7 +264,8 @@ class Watchdog:
             "Security updates are installed and wait for a server restart"
             + (f" ({', '.join(names)})" if names else "")
             + ". Restart when no trading is planned (evening or weekend):\n"
-            "  sudo reboot\nthen, after a minute:\n  sudo algo-unlock"
+            "  sudo reboot\nIt unlocks by itself if you ran sudo algo-unlock --remember; "
+            "otherwise, after a minute:\n  sudo algo-unlock"
         )
 
     async def tick(self) -> None:

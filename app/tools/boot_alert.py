@@ -1,4 +1,5 @@
-"""Tell the owner on Telegram that the server restarted and the vault is locked (D82).
+"""Tell the owner on Telegram that the server restarted, and whether the vault is locked
+(D82) or unlocked itself from the remembered passphrase (D83).
 
     python -m app.tools.boot_alert              # at boot (algo-boot-alert.service)
     python -m app.tools.boot_alert --reminder   # 08:20 on weekdays: only if still locked
@@ -24,8 +25,14 @@ log = logging.getLogger("boot_alert")
 VAULT_ENV = Path("/run/algo/vault.env")
 
 
-def message(now: dt.datetime, reminder: bool, trading_day: bool) -> str:
+def message(now: dt.datetime, reminder: bool, trading_day: bool, locked: bool = True) -> str:
     t = now.astimezone(IST).strftime("%a %d %b %H:%M")
+    if not locked:  # remembered passphrase (D83): it unlocked by itself
+        return (
+            f"🔄 The server restarted ({t} IST) and unlocked itself (remembered passphrase). "
+            "The bot is back; on a trading day the engine starts by itself (or already did). "
+            "To stop unlocking by itself: sudo algo-unlock --forget"
+        )
     head = (
         f"🔒 Reminder ({t} IST): the vault is still LOCKED."
         if reminder
@@ -37,14 +44,15 @@ def message(now: dt.datetime, reminder: bool, trading_day: bool) -> str:
     return (
         f"{head} Nothing can log in or trade, and this bot cannot answer, until you run "
         f"on the server:\n  sudo algo-unlock\n(it asks for your vault passphrase; type it "
-        f"there, never in chat).{today}"
+        f"there, never in chat). To have it unlock by itself after restarts: "
+        f"sudo algo-unlock --remember{today}"
     )
 
 
 def should_send(reminder: bool, locked: bool, trading_day: bool) -> bool:
-    if not locked:
-        return False  # already unlocked: nothing to say
-    return trading_day if reminder else True
+    if reminder:  # the 08:20 reminder: only while still locked on a trading day
+        return locked and trading_day
+    return True  # a restart is always worth knowing about, locked or not
 
 
 async def _send(token: str, chat: int, text: str) -> None:
@@ -84,9 +92,8 @@ def main(argv: list[str] | None = None) -> int:
     locked = not VAULT_ENV.exists()
     if not should_send(a.reminder, locked, trading):
         return 0
-    asyncio.run(
-        _send(sec.telegram_bot_token.get_secret_value(), chat, message(now, a.reminder, trading))
-    )
+    text = message(now, a.reminder, trading, locked)
+    asyncio.run(_send(sec.telegram_bot_token.get_secret_value(), chat, text))
     return 0
 
 

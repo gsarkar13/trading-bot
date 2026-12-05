@@ -25,8 +25,9 @@ from tests.test_watchdog import Clock, FakeLink, ist, wd
 
 # ------------------------------------------------------------------ restart alert
 def test_restart_alert_rules() -> None:
+    # every restart is reported, locked or unlocked by itself (D83)
     assert boot_alert.should_send(reminder=False, locked=True, trading_day=False)
-    assert not boot_alert.should_send(reminder=False, locked=False, trading_day=True)
+    assert boot_alert.should_send(reminder=False, locked=False, trading_day=True)
     # the 08:20 reminder: only on trading days, only while still locked
     assert boot_alert.should_send(reminder=True, locked=True, trading_day=True)
     assert not boot_alert.should_send(reminder=True, locked=True, trading_day=False)
@@ -40,6 +41,9 @@ def test_restart_alert_text_has_the_command_and_no_secret() -> None:
     assert "trading day" in t and "never in chat" in t
     r = boot_alert.message(now, reminder=True, trading_day=False)
     assert r.startswith("🔒 Reminder") and "trading day" not in r
+    assert "--remember" in t
+    u = boot_alert.message(now, reminder=False, trading_day=True, locked=False)
+    assert "unlocked itself" in u and "--forget" in u and "LOCKED" not in u
 
 
 def test_restart_alert_never_reaches_the_network_in_tests(
@@ -74,6 +78,7 @@ def test_restart_needed_notice_once_a_day_after_the_close(
     asyncio.run(w.reboot_notice())
     [(_, text)] = tg.sent  # once a day
     assert "libc6" in text and "sudo reboot" in text and "sudo algo-unlock" in text
+    assert "--remember" in text
 
 
 def test_setup_turns_off_automatic_restarts() -> None:
@@ -121,3 +126,35 @@ def test_after_hours_pages_on_the_lab_service(migrated_engine: Engine) -> None:
     assert c.get("/api/option-strikes").json()["expiries"] == []
     ch = c.get("/api/strategy-chart", params={"sid": "pivot_r1s1_15m", "u": "NIFTY", "tf": 5})
     assert ch.status_code == 200 and ch.json()["bars"]
+
+
+# ------------------------------------------------------------------ automatic unlock (D83)
+def test_vault_check_accepts_only_the_right_passphrase(tmp_path: Path) -> None:
+    from app.core.vault import Vault
+    from app.tools.vault_check import check
+
+    path = tmp_path / "vault.json"
+    assert check(path, "anything-at-all") == 0  # no vault yet: first unlock creates it
+    Vault(path, "right-passphrase").put("x", 1)
+    assert check(path, "right-passphrase") == 0
+    assert check(path, "wrong-passphrase") == 3
+    assert Vault(path, "right-passphrase").get("x") == 1  # unchanged by the checks
+
+
+def test_unlock_script_remembers_only_on_request_and_only_a_checked_passphrase() -> None:
+    import subprocess
+
+    s = (REPO_ROOT / "deploy" / "linux" / "algo-unlock.sh").read_text()
+    assert subprocess.run(["bash", "-n", "-c", s]).returncode == 0  # noqa: S603,S607 - syntax check
+    for flag in ("--remember", "--forget", "--auto"):
+        assert flag in s
+    # the check comes before anything is written, and the file is root-only
+    assert s.index("app.tools.vault_check") < s.index("/run/algo/vault.env")
+    assert s.index("app.tools.vault_check") < s.index('> "$SAVED"')
+    assert 'chmod 0400 "$SAVED"' in s and "install -d -m 0700 -o root -g root" in s
+    assert 'if [ "$MODE" = --remember ]' in s  # never saved without asking
+    u = (REPO_ROOT / "deploy" / "linux" / "algo-autounlock.service").read_text()
+    assert "ConditionPathExists=/etc/algo/vault.pass" in u and "--auto" in u
+    for unit in ("algo-watchdog.service", "algo-engine.service", "algo-boot-alert.service"):
+        assert "algo-autounlock.service" in (REPO_ROOT / "deploy" / "linux" / unit).read_text()
+    assert "enable algo-autounlock.service" in (REPO_ROOT / "deploy" / "linux_setup.sh").read_text()
