@@ -133,7 +133,23 @@ often you can change it, so register the server's IP once and keep it.
 | 15:10 | everything intraday squared off | nothing |
 | ~15:40 | journal, AI review, gate re-evaluated | read the Review tab when you like |
 
-### 3.1 Once, on a new server: fill the history
+#### 3.0 Daily logins without manual input (D84)
+Once, on a laptop or in an SSH app (hidden input), store the credentials ENCRYPTED in the
+vault - type them only there, never in chat:
+
+    sudo algo-tool autologin setup fyers       # Fyers user id, 4-digit PIN, TOTP key
+    sudo algo-tool autologin setup flattrade   # Flattrade user id, password, TOTP key
+    sudo algo-tool autologin run --force       # test now: the result also goes to Telegram
+
+The TOTP key is the long key shown when you set up an authenticator app (Fyers:
+myaccount.fyers.in -> Security -> External 2FA TOTP; Flattrade: web.flattrade.in -> Profile
+-> Security -> TOTP), not a 6-digit code. From then on the 08:35 timer logs in on every
+trading day and tells you on Telegram; the 08:45 reminder only comes if it failed. If a
+broker REFUSES (wrong PIN/password), automatic login for it stops that day so the account
+is not locked: log in with the link, fix the value with `setup`, then `run --force`.
+`sudo algo-tool autologin status` shows what is stored; `forget fyers|flattrade` removes it.
+
+## 3.1 Once, on a new server: fill the history
 The strategies need past 1-minute candles before they may signal (EMA200 about 24
 trading days, PDH/PDL the previous day). A new server has none, so the engine warns
 "only 0/9000 warm-up candles stored". After a day's Fyers login, **after 15:45**, run:
