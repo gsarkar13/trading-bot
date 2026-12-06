@@ -137,14 +137,12 @@ often you can change it, so register the server's IP once and keep it.
 Once, on a laptop or in an SSH app (hidden input), store the credentials ENCRYPTED in the
 vault - type them only there, never in chat:
 
-    sudo algo-tool autologin setup fyers       # Fyers user id, 4-digit PIN
     sudo algo-tool autologin setup flattrade   # Flattrade user id, password, TOTP key
     sudo algo-tool autologin run --force       # test now: the result also goes to Telegram
 
-**Fyers** uses its official 15-day refresh token: do the link login (the Telegram login
-link) once; the next 15 days the server logs in by itself at 08:35 with that token and
-your PIN. Two days before it runs out the 08:35 message says so; do the link login once
-more. **Flattrade** logs in fully by itself (user id + password + TOTP, the requests of its
+**Fyers** needs your own login each trading day (D86: Fyers disabled its refresh-token API
+to comply with SEBI, and its web login has an anti-bot check): tap the Telegram login link
+when the 08:45 reminder comes. **Flattrade** logs in fully by itself (user id + password + TOTP, the requests of its
 own login page); its TOTP key is the long key at web.flattrade.in -> Profile -> Security ->
 TOTP, not a 6-digit code. If a broker REFUSES (wrong PIN/password), automatic login for it
 stops that day so the account is not locked: log in with the link, fix the value with

@@ -37,6 +37,13 @@ from app.core.totp import valid_secret
 log = logging.getLogger("autologin")
 STATE = Path("data") / "autologin"
 KEYS = {"fyers": "fyers_autologin", "flattrade": "flattrade_autologin"}
+# Fyers cannot be logged in automatically any more (D86): its web login sits behind a
+# Cloudflare Turnstile check and its refresh-token API answered (2026-12-07) "code -16
+# Refresh token API is currently disabled to comply with SEBI regulations". The daily
+# Fyers login is the trader's own, through the Telegram login link.
+MANUAL_ONLY = {
+    "fyers": "Fyers needs your own login each trading day (SEBI): use the Telegram login link"
+}
 FIELDS = {
     "fyers": (("user_id", "Fyers user id (e.g. XA12345)"), ("pin", "Fyers 4-digit PIN")),
     "flattrade": (("user_id", "Flattrade user id"), ("password", "Flattrade password")),
@@ -52,6 +59,10 @@ def _ask(prompt: str, hidden: bool = True) -> str:
 
 
 def setup(provider: str, vault: Any) -> int:
+    if provider in MANUAL_ONLY:
+        print(f"{MANUAL_ONLY[provider]}. Nothing to store; to remove what was stored before:")
+        print(f"  sudo algo-tool autologin forget {provider}")
+        return 1
     print("Stored ENCRYPTED in the vault on this server only. Type them here, never in chat.")
     vals: dict[str, str] = {}
     for key, label in FIELDS[provider]:
@@ -130,6 +141,10 @@ def run(
     for provider, key in KEYS.items():
         if only and provider != only:
             continue
+        if provider in MANUAL_ONLY:
+            if only == provider:
+                out.append(f"👉 {provider}: {MANUAL_ONLY[provider]}")
+            continue
         raw = vault.get(key)
         if not raw:
             continue
@@ -207,7 +222,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if a.cmd == "status":
         for p, ok in status(vault).items():
-            print(f"{p:10} {'stored' if ok else 'not stored'}")
+            if p in MANUAL_ONLY:
+                print(f"{p:10} manual: {MANUAL_ONLY[p]}" + (" (old values stored)" if ok else ""))
+            else:
+                print(f"{p:10} {'stored' if ok else 'not stored'}")
         return 0
     now = dt.datetime.now(dt.UTC)
     if (
