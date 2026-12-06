@@ -43,6 +43,13 @@ def security_hash(api_key: str, request_code: str, api_secret: str) -> str:
 def parse_redirect(text: str) -> str:
     """The request code from a pasted redirect address (or a bare code)."""
     t = text.strip()
+    if "request_code=" not in t and "code=" in t:
+        # Flattrade's own token sample reads the code from ?code=...; a short value such
+        # as code=200 is an HTTP-style status, not a request code
+        code = parse_qs(urlparse(t).query).get("code", [""])[0]
+        if len(code) >= 16 and all(ch.isalnum() or ch in ".-_" for ch in code):
+            return code
+        raise FlattradeLoginError("no request code in the pasted address")
     if "request_code=" not in t:
         # a bare code: letters, digits, dots, dashes only (never an address)
         if len(t) >= 16 and all(ch.isalnum() or ch in ".-_" for ch in t):
