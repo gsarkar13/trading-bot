@@ -37,87 +37,38 @@ def test_totp_matches_rfc6238_vectors() -> None:
     assert valid_secret(RFC_SECRET) and not valid_secret("123456") and not valid_secret("!!")
 
 
-# ------------------------------------------------------------------ Fyers
-def fyers_server(pin_ok: bool = True, otp_fail_first: bool = False) -> tuple[Any, list[Any]]:
+# ------------------------------------------------------------------ Fyers (refresh token)
+def refresh_server(reply: dict[str, Any], status: int = 200) -> tuple[Any, list[Any]]:
     calls: list[Any] = []
-    state = {"otp": 0}
 
     def handler(req: httpx.Request) -> httpx.Response:
-        body = json.loads(req.content or b"{}")
-        calls.append((req.url.path, body, dict(req.headers)))
-        p = req.url.path
-        if p.endswith("send_login_otp_v2"):
-            return httpx.Response(200, json={"request_key": "k1"})
-        if p.endswith("verify_otp"):
-            state["otp"] += 1
-            if otp_fail_first and state["otp"] == 1:
-                return httpx.Response(400, json={"message": "invalid otp"})
-            return httpx.Response(200, json={"request_key": "k2"})
-        if p.endswith("verify_pin_v2"):
-            if not pin_ok:
-                return httpx.Response(400, json={"message": "invalid pin"})
-            return httpx.Response(200, json={"data": {"access_token": "web-token"}})
-        if p.endswith("/api/v3/token"):
-            return httpx.Response(
-                308, json={"Url": "https://example.com/cb?s=ok&auth_code=AC123&state=x"}
-            )
-        return httpx.Response(404, json={})
+        calls.append((req.url.path, json.loads(req.content)))
+        return httpx.Response(status, json=reply)
 
     return httpx.Client(transport=httpx.MockTransport(handler)), calls
 
 
-def test_fyers_login_sequence_and_fields() -> None:
-    c, calls = fyers_server()
-    url = fya.login_redirect(
-        "XA12345",
-        "1234",
-        RFC_SECRET,
-        "ABCD1234-100",
-        "https://example.com/cb",
-        c,
-        sleep=lambda s: None,
-        now=lambda: T0,
-    )
-    assert "auth_code=AC123" in url
-    paths = [x[0].rsplit("/", 1)[-1] for x in calls]
-    assert paths == ["send_login_otp_v2", "verify_otp", "verify_pin_v2", "token"]
-    assert calls[0][1] == {"fy_id": base64.b64encode(b"XA12345").decode(), "app_id": "2"}
-    assert calls[1][1] == {"request_key": "k1", "otp": totp(RFC_SECRET, T0)}
-    assert calls[2][1] == {
-        "request_key": "k2",
-        "identity_type": "pin",
-        "identifier": base64.b64encode(b"1234").decode(),
+def test_fyers_refresh_token_login_sends_the_official_fields() -> None:
+    c, calls = refresh_server({"s": "ok", "access_token": "AT-1"})
+    assert fya.refresh_access_token("ABCD1234-100", "SECRET", "RT-9", "1234", c) == "AT-1"
+    [(path, body)] = calls
+    assert path == "/api/v3/validate-refresh-token"
+    assert body == {
+        "grant_type": "refresh_token",
+        "appIdHash": hashlib.sha256(b"ABCD1234-100:SECRET").hexdigest(),
+        "refresh_token": "RT-9",
+        "pin": "1234",
     }
-    tok = calls[3]
-    assert tok[2]["authorization"] == "Bearer web-token"
-    assert tok[1]["app_id"] == "ABCD1234" and tok[1]["appType"] == "100"
-    assert tok[1]["fyers_id"] == "XA12345" and tok[1]["redirect_uri"] == "https://example.com/cb"
 
 
-def test_fyers_refused_totp_is_retried_once() -> None:
-    c, calls = fyers_server(otp_fail_first=True)
-    waits: list[float] = []
-    fya.login_redirect(
-        "XA1", "1234", RFC_SECRET, "A-100", "https://e/cb", c, sleep=waits.append, now=lambda: T0
-    )
-    assert [x[0].rsplit("/", 1)[-1] for x in calls].count("verify_otp") == 2 and waits
-
-
-def test_fyers_wrong_pin_is_never_retried() -> None:
-    c, calls = fyers_server(pin_ok=False)
-    with pytest.raises(fya.LoginRefused, match="verify_pin"):
-        fya.login_redirect(
-            "XA1",
-            "0000",
-            RFC_SECRET,
-            "A-100",
-            "https://e/cb",
-            c,
-            sleep=lambda s: None,
-            now=lambda: T0,
-        )
-    assert [x[0].rsplit("/", 1)[-1] for x in calls].count("verify_pin_v2") == 1
-    assert all("0000" not in str(x) for x in calls[-1][1].values())  # PIN sent base64 only
+def test_fyers_refusal_and_outage_are_told_apart() -> None:
+    c, _ = refresh_server({"s": "error", "code": -413, "message": "Invalid pin"}, 400)
+    with pytest.raises(fya.LoginRefused, match="Invalid pin"):
+        fya.refresh_access_token("A-100", "S", "RT", "0000", c)
+    c, _ = refresh_server({}, 503)
+    with pytest.raises(fya.AutoLoginError) as e:
+        fya.refresh_access_token("A-100", "S", "RT", "1234", c)
+    assert not isinstance(e.value, fya.LoginRefused)  # an outage is retried next run
 
 
 # ------------------------------------------------------------------ Flattrade
@@ -210,6 +161,59 @@ def test_tool_stops_for_the_day_after_a_refusal(
     assert line.startswith("✅ fyers") and not tool.refused_marker("fyers", now.date()).exists()
 
 
+class Sec:
+    from pydantic import SecretStr
+
+    fyers_app_id = SecretStr("ABCD1234-100")
+    fyers_app_secret = SecretStr("SECRET")
+
+
+def test_fyers_needs_one_link_login_then_logs_in_by_itself(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from app.tools import login
+
+    monkeypatch.setattr(tool, "STATE", tmp_path)
+    v = FakeVault()
+    v.put(tool.KEYS["fyers"], json.dumps({"user_id": "XA1", "pin": "1234"}))
+    now = dt.datetime.now(dt.UTC)
+    [line] = tool.run(None, Sec(), v, now, force=False, only=None)
+    assert line.startswith("🔗 fyers") and "link login" in line  # no refresh token yet
+    assert not tool.refused_marker("fyers", now.date()).exists()  # not a refusal
+    exp = (now + dt.timedelta(days=10)).isoformat()
+    v.put(login.REFRESH_KEY, json.dumps({"refresh_token": "RT", "expires_at": exp}))
+    got: list[Any] = []
+    monkeypatch.setattr(fya, "refresh_access_token", lambda *a, **k: got.append(a) or "AT-NEW")
+    monkeypatch.setattr(
+        login, "store_access_token", lambda cfg, vault, tok, app, n: n + dt.timedelta(hours=20)
+    )
+    [line] = tool.run(None, Sec(), v, now, force=False, only=None)
+    assert line.startswith("✅ fyers") and "ends in" not in line
+    assert got == [("ABCD1234-100", "SECRET", "RT", "1234")]
+    exp = (now + dt.timedelta(days=1, hours=2)).isoformat()  # about to run out
+    v.put(login.REFRESH_KEY, json.dumps({"refresh_token": "RT", "expires_at": exp}))
+    [line] = tool.run(None, Sec(), v, now, force=False, only=None)
+    assert "ends in 1 day(s)" in line
+
+
+def test_link_login_saves_the_refresh_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.adapters.fyers import auth
+    from app.config.schema import PlatformConfig
+    from app.tools import login
+
+    class S(Sec):
+        fyers_redirect_uri = "https://example.com/cb"
+
+    monkeypatch.setattr(auth, "exchange_code_full", lambda *a: ("AT", "RT-15D"))
+    monkeypatch.setattr(login, "store_access_token", lambda *a: dt.datetime.now(dt.UTC))
+    v = FakeVault()
+    login.finish_login(PlatformConfig(), S(), "https://example.com/cb?s=ok&auth_code=AC1", None, v)
+    saved = json.loads(v.get(login.REFRESH_KEY))
+    assert saved["refresh_token"] == "RT-15D"
+    left = dt.datetime.fromisoformat(saved["expires_at"]) - dt.datetime.now(dt.UTC)
+    assert dt.timedelta(days=14, hours=23) < left <= dt.timedelta(days=15)
+
+
 def test_tool_does_nothing_without_stored_credentials() -> None:
     assert tool.run(None, None, FakeVault(), dt.datetime.now(dt.UTC), False, None) == []
     assert tool.status(FakeVault()) == {"fyers": False, "flattrade": False}
@@ -258,3 +262,36 @@ def test_timer_units_run_before_the_engine_and_need_the_vault() -> None:
     assert (
         "enable --now algo-autologin.timer" in (REPO_ROOT / "deploy" / "linux_setup.sh").read_text()
     )
+
+
+# ------------------------------------------------------------------ no secrets in logs
+def test_only_logsetup_configures_logging() -> None:
+    from app.config.loader import REPO_ROOT
+
+    offenders = [
+        str(p.relative_to(REPO_ROOT))
+        for p in (REPO_ROOT / "app").rglob("*.py")
+        if "logging.basicConfig(" in p.read_text(encoding="utf-8") and p.name != "logsetup.py"
+    ]
+    assert offenders == []  # everything goes through setup_logging (redaction, quiet HTTP)
+
+
+def test_tool_logging_never_prints_the_bot_token() -> None:
+    import io
+    import logging
+
+    from app.core.logsetup import setup_logging
+
+    logging.disable(logging.NOTSET)  # other tests may have silenced logging
+    setup_logging(None)
+    for name in ("httpx2", "httpx", "autologin"):  # alembic's fileConfig disables loggers
+        logging.getLogger(name).disabled = False
+    buf = io.StringIO()
+    for h in logging.getLogger().handlers:
+        if isinstance(h, logging.StreamHandler):
+            h.setStream(buf)
+    c = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={})))
+    c.post("https://api.telegram.org/bot9033572184:AAFakeTokenValue_xyz/sendMessage", json={})
+    logging.getLogger("autologin").info("done")
+    out = buf.getvalue()
+    assert "AAFakeTokenValue_xyz" not in out and "done" in out

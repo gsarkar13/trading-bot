@@ -75,9 +75,10 @@ async def _send(token: str, chat: int, text: str) -> None:
 def main(argv: list[str] | None = None) -> int:
     from app.config.loader import REPO_ROOT, load_config
     from app.config.secrets import Secrets
+    from app.core.logsetup import setup_logging
     from app.services.recorder import is_trading_day
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    setup_logging(None)  # redacted; HTTP libraries quiet (the bot token is in Telegram URLs)
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--reminder", action="store_true", help="only if the vault is still locked")
     a = ap.parse_args(argv)

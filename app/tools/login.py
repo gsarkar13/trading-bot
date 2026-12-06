@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import json
 import sys
 
 from app.adapters.fyers import auth
@@ -24,6 +25,8 @@ from app.core.timeutil import IST
 from app.core.vault import Vault
 from app.db.models import LoginSession
 from app.db.session import make_engine, make_session_factory
+
+REFRESH_KEY = "fyers_refresh_token"  # the 15-day refresh token (D84)
 
 
 def finish_login(
@@ -39,10 +42,28 @@ def finish_login(
     app_id = sec.fyers_app_id.get_secret_value()
     vault = vault or open_vault(sec)
     code = auth.parse_redirect(pasted, state)
-    token = auth.exchange_code(
+    token, refresh = auth.exchange_code_full(
         app_id, sec.fyers_app_secret.get_secret_value(), code, sec.fyers_redirect_uri
     )
     now = dt.datetime.now(dt.UTC)
+    if refresh:  # lets the server log in by itself for the next 15 days (D84)
+        vault.put(
+            REFRESH_KEY,
+            json.dumps(
+                {
+                    "refresh_token": refresh,
+                    "obtained_at": now.isoformat(),
+                    "expires_at": (now + dt.timedelta(days=auth.REFRESH_DAYS)).isoformat(),
+                }
+            ),
+        )
+    return store_access_token(cfg, vault, token, app_id, now)
+
+
+def store_access_token(
+    cfg: PlatformConfig, vault: Vault, token: str, app_id: str, now: dt.datetime
+) -> dt.datetime:
+    """Save today's access token encrypted and record the login (link or automatic)."""
     stored = auth.StoredToken(token, app_id, now, auth.token_expiry(now))
     vault.put(VAULT_KEY, stored.to_json())
     engine = make_engine(cfg.database.url, cfg.database.sqlite_busy_timeout_ms)

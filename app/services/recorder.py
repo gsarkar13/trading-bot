@@ -572,14 +572,11 @@ def main() -> int:
     from app.adapters.fyers.ws import FyersTickStream
     from app.config.loader import REPO_ROOT, load_config
     from app.config.secrets import Secrets
+    from app.core.logsetup import setup_logging
     from app.db.session import make_engine
     from app.tools.init_db import main as init_db
 
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(message)s",
-        handlers=[logging.StreamHandler(), logging.FileHandler(_log_file(), encoding="utf-8")],
-    )
+    setup_logging(_log_file())
     cfg = load_config()
     today = dt.datetime.now(IST).date()
     ok, why = is_trading_day(today, REPO_ROOT / "config" / "calendar")

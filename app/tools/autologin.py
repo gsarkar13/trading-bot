@@ -1,11 +1,14 @@
 """Daily broker logins without manual input (D84, the trader's request).
 
-    sudo algo-tool autologin setup fyers       # once: Fyers user id, PIN, TOTP key
+    sudo algo-tool autologin setup fyers       # once: Fyers user id, PIN
     sudo algo-tool autologin setup flattrade   # once: Flattrade user id, password, TOTP key
     sudo algo-tool autologin status            # what is stored (never the values)
     sudo algo-tool autologin run [--force]     # what the 08:35 timer runs
     sudo algo-tool autologin forget fyers|flattrade
 
+Fyers: the official 15-day refresh token (saved by every link login) + the PIN gives a
+new token each day without a browser, so the link login is needed once every 15 days.
+Flattrade: user id + password + TOTP, the same requests as its login page.
 The credentials are typed on the server (hidden input) and stored ENCRYPTED in the vault;
 they are never shown, logged, sent to Telegram or AI. The timer (algo-autologin.timer,
 08:35 IST on weekdays) logs in on trading days and tells you on Telegram how it went.
@@ -57,11 +60,12 @@ def setup(provider: str, vault: Any) -> int:
             print("empty: nothing saved")
             return 1
         vals[key] = v
-    sec = _ask("TOTP key (the long key shown when you set up an authenticator app)")
-    if not valid_secret(sec):
-        print("That is not a TOTP key (a 6-digit code will not work): nothing saved")
-        return 1
-    vals["totp_secret"] = "".join(sec.split()).upper()
+    if provider == "flattrade":  # Fyers logs in with the refresh token + PIN instead
+        sec = _ask("TOTP key (the long key shown when you set up an authenticator app)")
+        if not valid_secret(sec):
+            print("That is not a TOTP key (a 6-digit code will not work): nothing saved")
+            return 1
+        vals["totp_secret"] = "".join(sec.split()).upper()
     vault.put(KEYS[provider], json.dumps(vals))
     print(f"Saved. Test it now:  sudo algo-tool autologin run --force --only {provider}")
     return 0
@@ -72,18 +76,33 @@ def status(vault: Any) -> dict[str, bool]:
 
 
 def fyers_login(cfg: Any, sec: Any, vault: Any, creds: dict[str, str]) -> dt.datetime:
-    from app.adapters.fyers.autologin import login_redirect
-    from app.tools.login import finish_login
+    """Today's access token from the 15-day refresh token + PIN (official, no browser)."""
+    from app.adapters.fyers.autologin import NeedsLinkLogin, refresh_access_token
+    from app.tools.login import REFRESH_KEY, store_access_token
 
-    assert sec.fyers_app_id and sec.fyers_redirect_uri
-    url = login_redirect(
-        creds["user_id"],
-        creds["pin"],
-        creds["totp_secret"],
-        sec.fyers_app_id.get_secret_value(),
-        sec.fyers_redirect_uri,
+    assert sec.fyers_app_id and sec.fyers_app_secret
+    raw = vault.get(REFRESH_KEY)
+    if not raw:
+        raise NeedsLinkLogin("no refresh token yet")
+    r = json.loads(raw)
+    now = dt.datetime.now(dt.UTC)
+    if now >= dt.datetime.fromisoformat(r["expires_at"]):
+        raise NeedsLinkLogin("the 15-day refresh token has expired")
+    app_id = sec.fyers_app_id.get_secret_value()
+    fresh = refresh_access_token(
+        app_id, sec.fyers_app_secret.get_secret_value(), r["refresh_token"], creds["pin"]
     )
-    return finish_login(cfg, sec, url, None, vault)
+    return store_access_token(cfg, vault, fresh, app_id, now)
+
+
+def refresh_days_left(vault: Any, now: dt.datetime) -> int | None:
+    from app.tools.login import REFRESH_KEY
+
+    raw = vault.get(REFRESH_KEY)
+    if not raw:
+        return None
+    exp = dt.datetime.fromisoformat(json.loads(raw)["expires_at"])
+    return max(0, (exp - now).days)
 
 
 def flattrade_login(sec: Any, vault: Any, creds: dict[str, str]) -> dt.datetime:
@@ -104,7 +123,7 @@ def run(
     cfg: Any, sec: Any, vault: Any, now: dt.datetime, force: bool, only: str | None
 ) -> list[str]:
     """Log in to every broker whose credentials are stored. Returns Telegram lines."""
-    from app.adapters.fyers.autologin import AutoLoginError, LoginRefused
+    from app.adapters.fyers.autologin import AutoLoginError, LoginRefused, NeedsLinkLogin
 
     today = now.astimezone(IST).date()
     out: list[str] = []
@@ -125,9 +144,21 @@ def run(
             else:
                 exp = flattrade_login(sec, vault, creds)
             mark.unlink(missing_ok=True)
-            out.append(
+            line = (
                 f"✅ {provider}: logged in automatically, valid until "
                 f"{exp.astimezone(IST):%a %H:%M} IST"
+            )
+            left = refresh_days_left(vault, now) if provider == "fyers" else None
+            if left is not None and left <= 2:
+                line += (
+                    f". The 15-day Fyers refresh token ends in {left} day(s): do the "
+                    "link login once (Telegram /login) to renew it."
+                )
+            out.append(line)
+        except NeedsLinkLogin as e:
+            out.append(
+                f"🔗 {provider}: {e}. Do the link login once (the Telegram login link); "
+                "after that the server logs in by itself for 15 days."
             )
         except LoginRefused as e:
             STATE.mkdir(parents=True, exist_ok=True)
@@ -149,9 +180,10 @@ def main(argv: list[str] | None = None) -> int:
     from app.adapters.fyers.session import open_vault
     from app.config.loader import REPO_ROOT, load_config
     from app.config.secrets import Secrets
+    from app.core.logsetup import setup_logging
     from app.services.recorder import is_trading_day
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    setup_logging(None)  # redacted; HTTP libraries quiet (the bot token is in Telegram URLs)
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
