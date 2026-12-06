@@ -103,3 +103,25 @@ def test_check_never_prints_values(tmp_path: Path, capsys: pytest.CaptureFixture
     ch.write_env(env, {"ALGO_FYERS_APP_SECRET": "s3cretvalue"})
     ch.check(env, host)
     assert "s3cretvalue" not in capsys.readouterr().out
+
+
+def test_flattrade_values_kept_hidden_and_rerun_keeps_them(tmp_path: Path) -> None:
+    env = tmp_path / ".env"
+    seen_hidden: list[str] = []
+
+    def hidden(prompt: str) -> str:
+        seen_hidden.append(prompt)
+        return {"API key": "KEY12345abc", "API secret": "SEC98765xyz"}[
+            "API key" if "key" in prompt else "API secret"
+        ]
+
+    ch.flattrade(env, ask_visible=lambda p: "ft012345", ask_hidden=hidden)
+    vals = ch.read_env(env)
+    assert vals["ALGO_FLATTRADE_USER_ID"] == "FT012345"
+    assert vals["ALGO_FLATTRADE_API_KEY"] == "KEY12345abc"
+    assert vals["ALGO_FLATTRADE_API_SECRET"] == "SEC98765xyz"
+    assert len(seen_hidden) == 2 and all("Flattrade API" in x for x in seen_hidden)
+    if sys.platform != "win32":
+        assert stat.S_IMODE(os.stat(env).st_mode) == 0o600
+    ch.flattrade(env, ask_visible=lambda p: "", ask_hidden=lambda p: "")  # Enter keeps
+    assert ch.read_env(env)["ALGO_FLATTRADE_API_KEY"] == "KEY12345abc"

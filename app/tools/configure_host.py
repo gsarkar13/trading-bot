@@ -13,6 +13,7 @@ Flags (non-interactive, used by the setup script):
     --telegram-chat-id N       the chat the bot obeys (from the bot's /start reply)
     --needs-chat-id            exit 0 if Telegram is on but has no chat id yet, else 1
     --check                    print what is set (names only)
+    --flattrade                only the Flattrade API values (user id, API key, secret)
 """
 
 from __future__ import annotations
@@ -207,6 +208,46 @@ def interactive(
     check(env_path, host_path)
 
 
+def flattrade(
+    env_path: Path = ENV,
+    ask_visible: Ask = input,
+    ask_hidden: Ask = getpass.getpass,
+) -> None:
+    """Only the Flattrade API values (from wall.flattrade.in -> Pi -> your API key)."""
+    env = read_env(env_path)
+    print("Flattrade API (wall.flattrade.in). Key and secret input is hidden. That is normal.\n")
+    user = _ask_value(
+        "Flattrade user id (client code)",
+        env.get("ALGO_FLATTRADE_USER_ID"),
+        ask_visible,
+        lambda v: v.isalnum() and 4 <= len(v) <= 16,
+        "letters and digits only",
+    )
+    key = _ask_value(
+        "Flattrade API key",
+        env.get("ALGO_FLATTRADE_API_KEY"),
+        ask_hidden,
+        lambda v: len(v) >= 8 and " " not in v,
+        "no spaces, at least 8 characters",
+    )
+    secret = _ask_value(
+        "Flattrade API secret",
+        env.get("ALGO_FLATTRADE_API_SECRET"),
+        ask_hidden,
+        lambda v: len(v) >= 8 and " " not in v,
+        "no spaces, at least 8 characters",
+    )
+    write_env(
+        env_path,
+        {
+            "ALGO_FLATTRADE_USER_ID": (user or "").upper(),
+            "ALGO_FLATTRADE_API_KEY": key or "",
+            "ALGO_FLATTRADE_API_SECRET": secret or "",
+        },
+    )
+    print("\nSaved to .env (owner-only). Next: sudo algo-tool autologin setup flattrade")
+
+
 def set_tailscale_ip(ip: str, host_path: Path = HOST) -> None:
     addr = ipaddress.IPv4Address(ip)
     if addr not in ipaddress.IPv4Network("100.64.0.0/10"):
@@ -246,6 +287,10 @@ def check(env_path: Path = ENV, host_path: Path = HOST) -> list[str]:
         ("Fyers Redirect URL", bool(env.get("ALGO_FYERS_REDIRECT_URI"))),
         ("Dashboard password", bool(env.get("ALGO_DASHBOARD_PASSWORD_HASH"))),
         ("Telegram bot token", bool(env.get("ALGO_TELEGRAM_BOT_TOKEN"))),
+        (
+            "Flattrade API key and secret",
+            bool(env.get("ALGO_FLATTRADE_API_KEY") and env.get("ALGO_FLATTRADE_API_SECRET")),
+        ),
         ("Telegram chat id", bool(tg.get("owner_chat_id"))),
         ("Dashboard on Tailscale", bool(dash.get("extra_bind_hosts"))),
     ]
@@ -261,7 +306,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--telegram-chat-id")
     ap.add_argument("--needs-chat-id", action="store_true")
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--flattrade", action="store_true", help="only the Flattrade API values")
     a = ap.parse_args(argv)
+    if a.flattrade:
+        flattrade()
+        return 0
     if a.needs_chat_id:
         return 0 if needs_chat_id() else 1
     if a.check:

@@ -133,10 +133,17 @@ often you can change it, so register the server's IP once and keep it.
 | 15:10 | everything intraday squared off | nothing |
 | ~15:40 | journal, AI review, gate re-evaluated | read the Review tab when you like |
 
-#### 3.0 Daily logins without manual input (D84, D85)
+#### 3.0 Daily logins without manual input (D84-D87)
+**Flattrade API key (once):** wall.flattrade.in -> Pi -> create an API key. Primary IP: the
+server's static public IP **13.127.250.122** (never the private 172.26.x.x, which only
+exists inside AWS). Secondary IP: leave empty if allowed. Redirect URL: any address works
+for the automatic login (e.g. `http://localhost:8080`, Flattrade's own suggestion). Then
+put the key on the server with `sudo algo-tool configure_host --flattrade`.
+
 Once, on a laptop or in an SSH app (hidden input), store the credentials ENCRYPTED in the
 vault - type them only there, never in chat:
 
+    sudo algo-tool configure_host --flattrade  # Flattrade user id, API key, API secret
     sudo algo-tool autologin setup flattrade   # Flattrade user id, password, TOTP key
     sudo algo-tool autologin run --force       # test now: the result also goes to Telegram
 
