@@ -38,12 +38,14 @@ class RedactFilter(logging.Filter):
         return True
 
 
-def setup_logging(logfile: Path, level: int = logging.INFO) -> None:
-    logfile.parent.mkdir(parents=True, exist_ok=True)
-    handlers: list[logging.Handler] = [
-        logging.StreamHandler(),
-        logging.FileHandler(logfile, encoding="utf-8"),
-    ]
+def setup_logging(logfile: Path | None, level: int = logging.INFO) -> None:
+    """Every process sets up logging HERE (never `logging.basicConfig` itself), so the
+    redaction and the quiet HTTP libraries apply everywhere. `logfile=None`: terminal only
+    (short command-line tools)."""
+    handlers: list[logging.Handler] = [logging.StreamHandler()]
+    if logfile is not None:
+        logfile.parent.mkdir(parents=True, exist_ok=True)
+        handlers.append(logging.FileHandler(logfile, encoding="utf-8"))
     f = RedactFilter()
     for h in handlers:
         h.addFilter(f)

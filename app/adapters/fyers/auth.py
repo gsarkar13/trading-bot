@@ -138,8 +138,18 @@ class StoredToken:
         return f"StoredToken(app_id=..., expires_at={self.expires_at.isoformat()})"
 
 
+REFRESH_DAYS = 15  # Fyers support: a refresh token is valid for 15 days
+
+
 def exchange_code(app_id: str, secret: str, auth_code: str, redirect_uri: str) -> str:
     """Exchange the auth code for an access token via the official SDK."""
+    return exchange_code_full(app_id, secret, auth_code, redirect_uri)[0]
+
+
+def exchange_code_full(
+    app_id: str, secret: str, auth_code: str, redirect_uri: str
+) -> tuple[str, str | None]:
+    """(access token, refresh token or None) via the official SDK."""
     from fyers_apiv3 import fyersModel
 
     session = fyersModel.SessionModel(
@@ -156,7 +166,8 @@ def exchange_code(app_id: str, secret: str, auth_code: str, redirect_uri: str) -
             f"token exchange failed: code={resp.get('code')} message={resp.get('message')}"
         )
     token = str(resp["access_token"])
-    return token
+    refresh = resp.get("refresh_token")
+    return token, (str(refresh) if refresh else None)
 
 
 def require_valid(token: StoredToken | None, now: dt.datetime) -> StoredToken:
