@@ -142,7 +142,10 @@ vault - type them only there, never in chat:
 
 **Fyers** needs your own login each trading day (D86: Fyers disabled its refresh-token API
 to comply with SEBI, and its web login has an anti-bot check): tap the Telegram login link
-when the 08:45 reminder comes. **Flattrade** logs in fully by itself (user id + password + TOTP, the requests of its
+when the 08:45 reminder comes. **One tap, no pasting (D87):** run once
+`sudo bash deploy/linux_fyers_redirect.sh` and follow its three printed steps (set the
+printed https address as the Redirect URL in your Fyers app and in `configure_host`);
+from then on, after you log in to Fyers the page says "Logged in" and the bot confirms. **Flattrade** logs in fully by itself (user id + password + TOTP, the requests of its
 own login page); its TOTP key is the long key at web.flattrade.in -> Profile -> Security ->
 TOTP, not a 6-digit code. If a broker REFUSES (wrong PIN/password), automatic login for it
 stops that day so the account is not locked: log in with the link, fix the value with

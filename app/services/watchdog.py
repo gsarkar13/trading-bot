@@ -384,7 +384,10 @@ def _login_link_fn(sec: object) -> Callable[[], str | None]:  # pragma: no cover
     def link() -> str | None:
         if not (sec.fyers_app_id and sec.fyers_redirect_uri):
             return None
-        _LOGIN_STATE["state"] = auth.new_state()
+        from app.adapters.fyers import login_state
+
+        # also written for the server's own redirect page (D87): one tap, no pasting
+        _LOGIN_STATE["state"] = login_state.issue(dt.datetime.now(dt.UTC))
         links = "Fyers (data): " + auth.login_url(
             sec.fyers_app_id.get_secret_value(), sec.fyers_redirect_uri, _LOGIN_STATE["state"]
         )

@@ -95,12 +95,16 @@ def main() -> int:
         return 2
     app_id = sec.fyers_app_id.get_secret_value()
     vault = open_vault(sec, confirm_new=True)
-    state = auth.new_state()
+    from app.adapters.fyers import login_state
+
+    state = login_state.issue(dt.datetime.now(dt.UTC))
     print("\n1) Open this link, log in to Fyers and finish 2FA:\n")
     print("   " + auth.login_url(app_id, sec.fyers_redirect_uri, state))
     print(
         "\n2) Paste the full address of the page Fyers sends you to (or the auth code that\n"
-        "   page shows), then press Enter. Paste it ONLY here, never in a chat:"
+        "   page shows), then press Enter. Paste it ONLY here, never in a chat.\n"
+        "   (If Fyers sends you to this server's own page, it finishes the login by itself:\n"
+        "   then just press Ctrl+C here.)"
     )
     pasted = input("> ")
     try:

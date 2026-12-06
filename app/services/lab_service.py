@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy import Engine
@@ -165,6 +165,9 @@ def create_lab_app(
         "localhost",
         "127.0.0.1",
         "testserver",
+        # `tailscale serve` (D87): the server's https name on the trader's own tailnet,
+        # e.g. algo-server.tail1234.ts.net - only the trader's devices can reach it
+        "*.ts.net",
     ]
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
     catalog = full_catalog(cfg)
@@ -211,6 +214,32 @@ def create_lab_app(
     register_history(app, hdb, who)
     register_strategy_chart(app, hdb, cfg, who, now)
     register_after_hours(app, hdb, cfg, who, now)
+
+    @app.get("/fyers/callback", response_class=HTMLResponse)
+    async def fyers_callback(request: Request) -> HTMLResponse:
+        """Where Fyers sends the phone's browser after the trader's daily login (D87):
+        finishes the login on THIS server, so nothing is copied or pasted. No lab login
+        needed: only a redirect carrying the state of a link we issued in the last 15
+        minutes is accepted (single use)."""
+        from app.adapters.fyers import login_state
+
+        q = request.query_params
+        if q.get("s", "ok").lower() != "ok":
+            return _page("Fyers did not log you in", str(q.get("message") or "")[:200], 400)
+        if not login_state.consume(q.get("state"), dt.datetime.now(dt.UTC)):
+            return _page(
+                "This login link is no longer valid",
+                "Ask the bot for a new one (/login) and use it within 15 minutes.",
+                400,
+            )
+        try:
+            exp = await asyncio.to_thread(_finish_fyers, cfg, str(request.url))
+        except Exception as e:
+            log.warning("fyers callback: %s", type(e).__name__)
+            return _page("Login failed", f"{type(e).__name__}: {str(e)[:160]}", 502)
+        when = exp.astimezone(IST).strftime("%a %d %b %H:%M")
+        await _notify(cfg, f"✅ Fyers logged in from your phone, valid until {when} IST.")
+        return _page("✅ Logged in to Fyers", f"Valid until {when} IST. You can close this page.")
 
     @app.get("/api/lab/catalog")
     async def cat(_: str = Depends(who)) -> list[dict[str, Any]]:
@@ -262,6 +291,39 @@ def create_lab_app(
             return FileResponse(STATIC / "index.html")
 
     return app
+
+
+def _page(title: str, text: str, status: int = 200) -> HTMLResponse:
+    import html
+
+    body = (
+        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+        f"<title>{html.escape(title)}</title><body style='font-family:system-ui;padding:24px;"
+        f"background:#0f172a;color:#e2e8f0'><h2>{html.escape(title)}</h2>"
+        f"<p>{html.escape(text)}</p></body>"
+    )
+    return HTMLResponse(body, status_code=status)
+
+
+def _finish_fyers(cfg: PlatformConfig, url: str) -> dt.datetime:
+    from app.config.secrets import Secrets
+    from app.tools.login import finish_login
+
+    # the state was already checked (and used up) by the callback
+    return finish_login(cfg, Secrets(), url, None)
+
+
+async def _notify(cfg: PlatformConfig, text: str) -> None:
+    from app.config.secrets import Secrets
+    from app.tools.boot_alert import _send
+
+    sec = Secrets()
+    chat = cfg.telegram.owner_chat_id
+    if cfg.telegram.enabled and sec.telegram_bot_token is not None and chat is not None:
+        try:
+            await _send(sec.telegram_bot_token.get_secret_value(), chat, text)
+        except Exception:
+            log.warning("telegram notice failed")
 
 
 def main() -> int:  # pragma: no cover - a long-running service
