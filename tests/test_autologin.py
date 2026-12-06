@@ -143,22 +143,44 @@ def test_tool_stops_for_the_day_after_a_refusal(
 ) -> None:
     monkeypatch.setattr(tool, "STATE", tmp_path)
     v = FakeVault()
-    v.put(tool.KEYS["fyers"], json.dumps({"user_id": "U", "pin": "1", "totp_secret": RFC_SECRET}))
+    v.put(
+        tool.KEYS["flattrade"],
+        json.dumps({"user_id": "U", "password": "p", "totp_secret": RFC_SECRET}),
+    )
     now = dt.datetime(2026, 12, 7, 3, 5, tzinfo=dt.UTC)
     tries: list[str] = []
 
     def refused(*a: Any) -> dt.datetime:
         tries.append("x")
-        raise fya.LoginRefused("verify_pin: invalid pin")
+        raise fta.LoginRefused("ftauth: Invalid Password")
 
-    monkeypatch.setattr(tool, "fyers_login", refused)
+    monkeypatch.setattr(tool, "flattrade_login", refused)
     [line] = tool.run(None, None, v, now, force=False, only=None)
-    assert line.startswith("⛔ fyers") and "stop" in line and "invalid pin" in line
+    assert line.startswith("⛔ flattrade") and "stop" in line and "Invalid Password" in line
     [line] = tool.run(None, None, v, now, force=False, only=None)
     assert line.startswith("⏸") and tries == ["x"]  # not tried again today
-    monkeypatch.setattr(tool, "fyers_login", lambda *a: now + dt.timedelta(hours=20))
+    monkeypatch.setattr(tool, "flattrade_login", lambda *a: now + dt.timedelta(hours=20))
     [line] = tool.run(None, None, v, now, force=True, only=None)  # after fixing: --force
-    assert line.startswith("✅ fyers") and not tool.refused_marker("fyers", now.date()).exists()
+    assert (
+        line.startswith("✅ flattrade")
+        and not tool.refused_marker("flattrade", now.date()).exists()
+    )
+
+
+def test_fyers_is_never_logged_in_automatically(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Fyers disabled its refresh-token API 'to comply with SEBI regulations' (D86)."""
+    monkeypatch.setattr(tool, "STATE", tmp_path)
+    v = FakeVault()
+    v.put(tool.KEYS["fyers"], json.dumps({"user_id": "XA1", "pin": "1234"}))
+    called: list[Any] = []
+    monkeypatch.setattr(tool, "fyers_login", lambda *a: called.append(a))
+    now = dt.datetime.now(dt.UTC)
+    assert tool.run(None, None, v, now, force=True, only=None) == []  # no daily ⛔ spam
+    [line] = tool.run(None, None, v, now, force=True, only="fyers")
+    assert line.startswith("👉 fyers") and "SEBI" in line and called == []
+    assert tool.setup("fyers", v) == 1  # nothing to store any more
 
 
 class Sec:
@@ -166,34 +188,6 @@ class Sec:
 
     fyers_app_id = SecretStr("ABCD1234-100")
     fyers_app_secret = SecretStr("SECRET")
-
-
-def test_fyers_needs_one_link_login_then_logs_in_by_itself(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    from app.tools import login
-
-    monkeypatch.setattr(tool, "STATE", tmp_path)
-    v = FakeVault()
-    v.put(tool.KEYS["fyers"], json.dumps({"user_id": "XA1", "pin": "1234"}))
-    now = dt.datetime.now(dt.UTC)
-    [line] = tool.run(None, Sec(), v, now, force=False, only=None)
-    assert line.startswith("🔗 fyers") and "link login" in line  # no refresh token yet
-    assert not tool.refused_marker("fyers", now.date()).exists()  # not a refusal
-    exp = (now + dt.timedelta(days=10)).isoformat()
-    v.put(login.REFRESH_KEY, json.dumps({"refresh_token": "RT", "expires_at": exp}))
-    got: list[Any] = []
-    monkeypatch.setattr(fya, "refresh_access_token", lambda *a, **k: got.append(a) or "AT-NEW")
-    monkeypatch.setattr(
-        login, "store_access_token", lambda cfg, vault, tok, app, n: n + dt.timedelta(hours=20)
-    )
-    [line] = tool.run(None, Sec(), v, now, force=False, only=None)
-    assert line.startswith("✅ fyers") and "ends in" not in line
-    assert got == [("ABCD1234-100", "SECRET", "RT", "1234")]
-    exp = (now + dt.timedelta(days=1, hours=2)).isoformat()  # about to run out
-    v.put(login.REFRESH_KEY, json.dumps({"refresh_token": "RT", "expires_at": exp}))
-    [line] = tool.run(None, Sec(), v, now, force=False, only=None)
-    assert "ends in 1 day(s)" in line
 
 
 def test_link_login_saves_the_refresh_token(monkeypatch: pytest.MonkeyPatch) -> None:
