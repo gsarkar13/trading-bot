@@ -144,11 +144,15 @@ class RateLimits(_Strict):
 
 class ExecutionMechanics(_Strict):
     protect_fill_within_s: NonNegFloat = 3
+    # Entry = a "smart market" limit (D93): ask + the larger of these two buffers, re-priced
+    # every second up to 5 times, given up only past 3% above the first limit. NSE does not
+    # accept plain market orders from algos (they become limits with price protection).
     entry_buffer_ticks: Annotated[int, Field(ge=0)] = 2
+    entry_buffer_pct: Pct = 0.3
     exit_buffer_ticks: Annotated[int, Field(ge=0)] = 2
-    reprice_after_s: NonNegFloat = 2
-    max_reprices: Annotated[int, Field(ge=0)] = 3
-    max_slippage_pct: Pct = 2
+    reprice_after_s: NonNegFloat = 1
+    max_reprices: Annotated[int, Field(ge=0)] = 5
+    max_slippage_pct: Pct = 3
     gap_chase_after_s: NonNegFloat = 3
     gap_chase_step_ticks: PosInt = 4
     gap_chase_max_attempts: PosInt = 8

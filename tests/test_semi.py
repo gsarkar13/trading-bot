@@ -54,7 +54,7 @@ def test_one_instruction_shows_entry_and_its_stop_and_nothing_is_assumed() -> No
     c, b, r, m, seen, _ = setup()
     uid = start(c, b, r, m)
     msg = b.tasks[uid].message()
-    assert "BUY 65 x NSE:NIFTY26D0825600CE  LIMIT 120.60" in msg
+    assert "BUY 65 x NSE:NIFTY26D0825600CE  LIMIT 120.90" in msg
     assert "SL-LMT  trigger 100.00  limit 99.50" in msg
     assert m.long_qty == 0 and m.state is PositionState.ENTRY_PENDING  # nothing assumed
     b.confirm_entry(uid, D("120.40"))
