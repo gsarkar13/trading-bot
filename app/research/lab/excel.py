@@ -16,6 +16,8 @@ from openpyxl.utils import get_column_letter
 from app.core.timeutil import to_ist
 from app.research.lab.runner import Metrics, StratResult, net_1lot, ranked
 
+BUCKET = {"paper": "Paper", "sideways": "Paper + sideways filter"}
+
 VERDICT_FILL = {
     "Candidate": "C6EFCE",
     "Marginal": "FFF2CC",
@@ -118,7 +120,7 @@ def _rank_row(i: int, r: StratResult) -> dict[str, Any]:
     return {
         "Rank": i,
         "Verdict": r.verdict,
-        "Bucket": "Paper" if r.sdef.bucket == "paper" else "Research",
+        "Bucket": BUCKET.get(r.sdef.bucket, "Research"),
         "Strategy": r.sdef.name,
         "Why": "; ".join(r.reasons),
         "Family": r.sdef.family,
@@ -262,7 +264,7 @@ def _rest(wb: Any, rank: list[StratResult], meta: dict[str, Any]) -> None:
         [
             {
                 "Id": r.sdef.id,
-                "Bucket": "Paper" if r.sdef.bucket == "paper" else "Research",
+                "Bucket": BUCKET.get(r.sdef.bucket, "Research"),
                 "Name": r.sdef.name,
                 "Family": r.sdef.family,
                 "Rule": r.sdef.description,

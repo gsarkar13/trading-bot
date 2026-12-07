@@ -197,6 +197,7 @@ export function Lab() {
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold">Strategies ({sel.size}/{defs.length} selected)</span>
           <button className="btn text-xs" onClick={() => setSel(new Set(defs.filter((d) => d.bucket === "paper").map((d) => d.id)))}>Paper only</button>
+          <button className="btn text-xs" onClick={() => setSel(new Set(defs.filter((d) => d.bucket === "paper" || d.bucket === "sideways").map((d) => d.id)))} title="each paper strategy with and without the sideways filter (15-minute ADX >= 20)">Paper ± sideways filter</button>
           <button className="btn text-xs" onClick={() => setSel(new Set(defs.filter((d) => d.bucket !== "paper").map((d) => d.id)))}>Research only</button>
           <button className="btn text-xs" onClick={() => setSel(new Set(defs.map((d) => d.id)))}>all</button>
           <button className="btn text-xs" onClick={() => setSel(new Set())}>none</button>

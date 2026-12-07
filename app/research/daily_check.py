@@ -133,6 +133,75 @@ def _signal_outcomes(db: Engine, day: dt.date) -> dict[tuple[str, dt.datetime], 
     return out
 
 
+def execution_quality(db: Engine, day: dt.date) -> dict[str, Any]:
+    """Slippage against the quote at the decision, and entries that never filled.
+
+    Entry slippage = fill - the ask when the engine decided (₹ per unit; + = paid more).
+    Exit slippage = the bid when the exit was requested - fill (+ = received less).
+    A missed entry: a position opened today that never bought anything (the entry gave
+    up after its re-prices / the max slippage)."""
+    from decimal import Decimal
+
+    a, b = _day_bounds(day)
+    exits: dict[str, Decimal] = {}
+    with Session(db) as s:
+        for e in s.scalars(
+            select(EventLog).where(EventLog.category == "EXIT", EventLog.at >= a, EventLog.at < b)
+        ):
+            d = e.data or {}
+            if d.get("uid") and d.get("bid") not in (None, "None"):
+                exits.setdefault(str(d["uid"]), Decimal(str(d["bid"])))
+        pos = list(
+            s.scalars(
+                select(PositionRow).where(PositionRow.opened_at >= a, PositionRow.opened_at < b)
+            )
+        )
+        sigs = {
+            r.signal_uid: r.checklist or {}
+            for r in s.scalars(
+                select(SignalRow).where(SignalRow.created_at >= a, SignalRow.created_at < b)
+            )
+        }
+        traded = {
+            t.position_uid: t
+            for t in s.scalars(
+                select(TradeRow).where(TradeRow.entry_at >= a, TradeRow.entry_at < b)
+            )
+        }
+    out: dict[str, Any] = {}
+    for book in sorted({_book_kind(p.book) for p in pos}):
+        mine = [p for p in pos if _book_kind(p.book) == book]
+        ent, ext, ent_pct = [], [], []
+        missed = 0
+        for p in mine:
+            t = traded.get(p.position_uid)
+            if t is None:
+                if p.state == "CLOSED" and not p.qty_open:
+                    missed += 1
+                continue
+            ask = sigs.get(p.signal_uid or "", {}).get("ask")
+            if ask not in (None, "None"):
+                q = Decimal(str(ask))
+                slip = t.entry_price - q
+                ent.append(float(slip))
+                ent_pct.append(float(slip / q * 100) if q else 0.0)
+            bid = exits.get(p.position_uid)
+            if bid is not None:
+                ext.append(float(bid - t.exit_price))
+        out[book] = {
+            "filled": len([p for p in mine if p.position_uid in traded]),
+            "missed_entries": missed,
+            "avg_entry_slippage_inr": round(sum(ent) / len(ent), 2) if ent else None,
+            "avg_entry_slippage_pct": round(sum(ent_pct) / len(ent_pct), 2) if ent_pct else None,
+            "avg_exit_slippage_inr": round(sum(ext) / len(ext), 2) if ext else None,
+        }
+    return out
+
+
+def _book_kind(book: str) -> str:
+    return "SHADOW" if book.startswith("SHADOW:") else book
+
+
 def run_daily_check(db: Engine, cfg: PlatformConfig, day: dt.date) -> dict[str, Any]:
     import app.strategies.plugins  # noqa: F401 - registers every plugin
 
@@ -226,6 +295,7 @@ def run_daily_check(db: Engine, cfg: PlatformConfig, day: dt.date) -> dict[str, 
             "net": round(sum(t.net_1lot or 0 for t in test), 2),
             "exits": dict(Counter(t.exit_class for t in test)),
         },
+        "execution": execution_quality(db, day),
         "differences": [d.row() for d in problems],
     }
     return summary
@@ -256,6 +326,18 @@ def message(s: dict[str, Any]) -> tuple[Literal["info", "warn"], str]:
         lines.append(f"Warnings/critical alerts today: {sum(s['alerts'].values())}.")
     if s["left_open"]:
         lines.append(f"⚠ still open after the close: {', '.join(s['left_open'][:3])}")
+    ex = s.get("execution", {}).get("PAPER") or s.get("execution", {}).get("SHADOW")
+    if ex and ex["filled"] + ex["missed_entries"]:
+        slip = ex["avg_entry_slippage_inr"]
+        lines.append(
+            f"Entries: {ex['filled']} filled"
+            + (
+                f", avg ₹{slip:+.2f} vs the quote ({ex['avg_entry_slippage_pct']:+.2f}%)"
+                if slip is not None
+                else ""
+            )
+            + f"; {ex['missed_entries']} not filled."
+        )
     tp = s["test_pilot"]
     if tp["trades"]:
         lines.append(f"Test pilot: {tp['trades']} trade(s), exits {tp['exits']}.")

@@ -162,6 +162,36 @@ def test_daily_check_finds_paper_and_backtest_agree(tmp_path: Path) -> None:
     s = run_daily_check(db, cfg, day)
     assert s["compared"] > 0 and s["matched"] == s["compared"], s["differences"][:3]
     assert s["serious"] == 0 and not s["left_open"]
+    ex = s["execution"]["SHADOW"]
+    assert ex["filled"] > 0 and ex["avg_entry_slippage_inr"] is not None
+    assert abs(ex["avg_entry_slippage_inr"]) < 1  # the paper fill is at the quoted ask
     _, text = message(s)
     assert f"{s['matched']} of {s['compared']} trade(s) match" in text
     assert "reports/daily_check/" in text
+
+
+def test_sideways_filter_passes_signals_only_in_a_trend() -> None:
+    from app.config.schema import PdhPdlParams
+    from app.research.lab.catalog import full_catalog
+    from app.research.lab.regime import RegimeFilter
+    from app.strategies.base import MarketView
+    from tests.test_strategies_table import _Dummy  # a plugin that signals on every candle
+
+    cat = full_catalog(load_config())
+    side = [d for d in cat if d.bucket == "sideways"]
+    assert len(side) == 9 and all(d.id.endswith("_trend") for d in side)
+    t0 = dt.datetime(2026, 8, 3, 3, 45, tzinfo=dt.UTC)  # 09:15 IST
+
+    def run(step: float) -> int:
+        f = RegimeFilter(_Dummy(PdhPdlParams(), "h"), 20.0)
+        px, n = 24000.0, 0
+        for i in range(375 * 2):
+            ts = t0 + i * M
+            o, px = px, px + step * (1 if i % 7 else -1)  # step 0 = flat, else a trend
+            b = Bar(ts, o, max(o, px) + 1, min(o, px) - 1, px)
+            v = MarketView("NIFTY", ts + M, b, None, None, None)
+            n += len(f.on_candle("1m", v))
+        return n
+
+    assert run(0.0) == 0  # sideways: the ADX stays low, nothing passes
+    assert run(3.0) > 0  # a steady trend: signals pass

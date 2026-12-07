@@ -272,7 +272,10 @@ class TradingEngine:
         self.order_limiter = RateLimiter(
             cfg.rate_limits.order_ops_per_second, cfg.rate_limits.order_ops_per_minute
         )
-        self.paper_limiter = RateLimiter(cfg.rate_limits.order_ops_per_second, 200)
+        # paper books never reach a broker: a high cap only guards against a runaway loop.
+        # (It was the broker's 4/s, which queued simulated orders for real seconds when
+        # several strategies signalled on the same candle and skewed paper fills; D91.)
+        self.paper_limiter = RateLimiter(50, 3000)
         self.ceiling: Mode = cfg.modes.global_ceiling  # lowered/raised at runtime, <= config
         self.iid = cfg.instance.instance_id
         self.live_poller = OrderPoller(live, self.iid, now) if live is not None else None
@@ -860,6 +863,8 @@ class TradingEngine:
         if liq is not None or depth is None or depth.ask is None:
             self._record(uid, slot, sig, checklist, f"BLOCKED: {liq or 'no quote'}")
             return
+        # the quote at the decision: the daily check measures slippage against it (D91)
+        checklist["bid"], checklist["ask"] = str(depth.bid), str(depth.ask)
         delta, dsrc = estimate_delta(key, spot, now, self.vix, None)
         idx_stop = abs(spot - float(sig.stop_underlying))
         prem_stop = idx_stop * delta
@@ -1171,7 +1176,12 @@ class TradingEngine:
             "info",
             "EXIT",
             f"{p.book}: {p.slot.id} {p.key.canonical} exit requested: {reason}",
-            {"uid": p.uid, "reason": reason, "spot": self.spot.get(p.signal.underlying)},
+            {
+                "uid": p.uid,
+                "reason": reason,
+                "spot": self.spot.get(p.signal.underlying),
+                "bid": None if (q := self.depth.get(p.key)) is None else str(q.bid),
+            },
         )
         await p.router.execute(p.uid, p.machine.request_exit(self.now(), reason))
 

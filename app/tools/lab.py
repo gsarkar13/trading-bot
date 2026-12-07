@@ -5,6 +5,8 @@
     python -m app.tools.lab run --ids orb15_r2,supertrend_10_3_5m
     python -m app.tools.lab run --ids paper        (the six paper strategies + nothing else)
     python -m app.tools.lab run --ids paper,pdh_pdl_breakout   (... and the baseline)
+    python -m app.tools.lab run --ids paper,sideways  (each paper strategy with and without
+                                                       the sideways filter, D91)
 
 Writes reports/lab/lab_<from>_<to>_<stamp>.xlsx (+ a .json summary) and keeps progress in
 data/lab/status.json, which the Backtest tab reads. Read-only on the trading database.
@@ -72,7 +74,10 @@ def run(ids: list[str], a: dt.date, b: dt.date, job: str = "") -> dict[str, Any]
 
     cfg = load_config()
     cat = full_catalog(cfg)
-    groups = {"all": cat, **{b: [d for d in cat if d.bucket == b] for b in ("paper", "research")}}
+    groups = {
+        "all": cat,
+        **{b: [d for d in cat if d.bucket == b] for b in ("paper", "research", "sideways")},
+    }
     want = {d.id for g in ids if g in groups for d in groups[g]} | set(ids)
     defs = [d for d in cat if d.id in want]
     unknown = set(ids) - {d.id for d in cat} - set(groups)
@@ -143,7 +148,9 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list")
     r = sub.add_parser("run")
-    r.add_argument("--ids", default="all", help="'all', 'paper', 'research' or comma-separated ids")
+    r.add_argument(
+        "--ids", default="all", help="'all', 'paper', 'research', 'sideways' or comma-separated ids"
+    )
     r.add_argument("--from", dest="a", type=dt.date.fromisoformat, default=None)
     r.add_argument("--to", dest="b", type=dt.date.fromisoformat, default=None)
     r.add_argument("--job", default="")
