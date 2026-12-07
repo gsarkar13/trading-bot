@@ -1166,6 +1166,13 @@ class TradingEngine:
 
     async def _exit(self, p: LivePos, reason: str) -> None:
         p.exit_sent = True
+        # recorded so the daily check (D90) can tell a stop from a target or square-off
+        self.alerts.emit(
+            "info",
+            "EXIT",
+            f"{p.book}: {p.slot.id} {p.key.canonical} exit requested: {reason}",
+            {"uid": p.uid, "reason": reason, "spot": self.spot.get(p.signal.underlying)},
+        )
         await p.router.execute(p.uid, p.machine.request_exit(self.now(), reason))
 
     async def _square_off(self, now: dt.datetime) -> None:

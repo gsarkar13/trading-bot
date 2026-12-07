@@ -83,7 +83,7 @@ class Watchdog:
     def _wanted(self, e: EventLog) -> bool:
         if e.severity in ("critical", "warn"):
             return True
-        if e.category == "SEMI":
+        if e.category in ("SEMI", "CHECK"):  # CHECK: the daily check's summary (D90)
             return True
         if e.category == "TRADE":
             book = e.message.split(" ", 1)[0].rstrip(":")  # "TEST PAPER: ..." / "TEST: closed"

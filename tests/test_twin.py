@@ -141,3 +141,27 @@ def test_position_row_is_written_only_when_it_changes(migrated_engine: Engine) -
     store.sync_position(m)
     store.sync_position(m)
     assert len(commits) == first  # nothing changed: no writes
+
+
+def test_daily_check_finds_paper_and_backtest_agree(tmp_path: Path) -> None:
+    """End to end: the twin leaves a real engine database behind (trades, signals, exit
+    reasons); with the day's candles stored in it, the daily check must match them all."""
+    from app.data.store import upsert_bars
+    from app.db.session import make_engine
+    from app.research.daily_check import message, run_daily_check
+
+    ds, days = synthetic(47, seed=5)
+    cfg = load_config()
+    day = days[-1]
+    run_twin(cfg, ds, days[45], day, work_dir=tmp_path / "w")
+    db = make_engine(f"sqlite:///{tmp_path / 'w' / 'twin.db'}")
+    u = ds.per_underlying["NIFTY"]
+    upsert_bars(db, "INDEX|NIFTY", "1m", "fyers_hist", u.bars)
+    upsert_bars(db, "FUTC|NIFTY", "1m", "fyers_hist", list(u.futures.values()))
+    upsert_bars(db, "INDEX|INDIAVIX", "1m", "fyers_hist", ds.vix_1m)
+    s = run_daily_check(db, cfg, day)
+    assert s["compared"] > 0 and s["matched"] == s["compared"], s["differences"][:3]
+    assert s["serious"] == 0 and not s["left_open"]
+    _, text = message(s)
+    assert f"{s['matched']} of {s['compared']} trade(s) match" in text
+    assert "reports/daily_check/" in text

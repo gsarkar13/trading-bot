@@ -477,6 +477,12 @@ def main() -> int:  # pragma: no cover - needs a live Fyers login
             evaluate_all(db, cfg, dt.datetime.now(dt.UTC))
         except Exception:
             log.exception("gate evaluation failed")
+        try:  # paper vs backtest on today's candles, summary to Telegram (D90)
+            from app.research.daily_check import run_and_report
+
+            run_and_report(db, cfg, today, svc.alerts)
+        except Exception:
+            log.exception("daily check failed")
         try:
             asyncio.run(advisor.post_mortem(today, stats))
         except Exception:

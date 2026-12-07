@@ -225,6 +225,15 @@ minutes in its own **TEST** book (paper only: never real money, no gate, outside
 limits and your P&L, no Telegram messages). Its trades appear in the Ledger and the
 journal under the TEST book; they exist only to exercise the system every day.
 
+## 3.7 The daily check (automatic, after the close)
+At the end of each trading day the server backtests the day's own candles and compares
+the result with what paper trading actually did; Telegram gets one message:
+"Daily check: 7 of 7 trade(s) match" (🔵), or the differences with the reason, e.g.
+"ema9_21_15m 11:15: BLOCKED: spread 2.1% > 1.5%". 🟠 means something looks like a bug
+(a signal one side had and the other did not, a different exit, a position left open,
+a critical alert): send me `reports/daily_check/<date>.json`. Rerun any day:
+`sudo algo-tool daily_check --date 2026-12-08`.
+
 ## 4. Start, stop, update
 
 - Status: `systemctl status algo-engine algo-watchdog`

@@ -603,6 +603,7 @@ def compare(
     bt_rejects: dict[tuple[str, dt.datetime], str],
     tol_inr: float = 100.0,
     tol_pct: float = 3.0,
+    check_strike: bool = True,
 ) -> list[Diff]:
     """Match on (strategy, entry minute, direction) and explain every difference.
 
@@ -625,10 +626,11 @@ def compare(
                 why.append(f"exit {e.exit_class} vs {b.exit_class}")
             if e.exit_minute and b.exit_minute and abs((e.exit_minute - b.exit_minute) / M) > 1:
                 why.append(f"exit {to_ist(e.exit_minute):%H:%M} vs {to_ist(b.exit_minute):%H:%M}")
-            if e.strike is not None and b.strike is not None and e.strike != b.strike:
-                why.append(f"strike {e.strike:g} vs {b.strike:g}")
-            if e.expiry and b.expiry and e.expiry != b.expiry:
-                why.append(f"expiry {e.expiry} vs {b.expiry}")
+            if check_strike:
+                if e.strike is not None and b.strike is not None and e.strike != b.strike:
+                    why.append(f"strike {e.strike:g} vs {b.strike:g}")
+                if e.expiry and b.expiry and e.expiry != b.expiry:
+                    why.append(f"expiry {e.expiry} vs {b.expiry}")
             if e.net_1lot is not None and b.net_1lot is not None:
                 gap = abs(e.net_1lot - b.net_1lot)
                 if gap > tol_inr + abs(b.net_1lot) * tol_pct / 100:
