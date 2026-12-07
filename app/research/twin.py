@@ -447,6 +447,7 @@ async def _run_engine(c: _Ctx, views: list[tuple[MarketView, bool]]) -> tuple[An
         quote_fetch=quote,
         health=Health(data_login=True, clock_drift_ms=0.0),
     )
+    eng.events = []  # the backtester knows no event days: compare the logic only
     # simulated paper books need no real-time order pacing (the clock is simulated too)
     eng.paper_limiter = RateLimiter(10**6, 10**9)
     for v, _ in views:
@@ -688,6 +689,7 @@ def _outcome_category(outcome: str) -> str:
         ("NO NEW ENTRIES AFTER", "BLOCKED_LAST_ENTRY_TIME"),
         ("NO ENTRIES", "BLOCKED_OPENING_TIME"),
         ("GAP", "BLOCKED_CANDLE_GAP"),
+        ("EVENT DAY", "BLOCKED_EVENT_DAY"),
         ("COOLDOWN", "BLOCKED_COOLDOWN"),
         ("MAX_TRADES", "BLOCKED_MAX_TRADES"),
         ("ALREADY HAD A POSITION", "BLOCKED_POSITION_OPEN"),

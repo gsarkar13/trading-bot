@@ -77,6 +77,7 @@ from app.engine.contracts import (
     estimate_delta,
     liquidity_block,
 )
+from app.engine.events import Event, event_block, load_events
 from app.engine.instance import foreign_orders, heartbeat
 from app.engine.modes import ModeInputs, live_loss_action, resolve_mode
 from app.engine.oms import Alert, PositionMachine, Quote
@@ -308,6 +309,7 @@ class TradingEngine:
         self._last_foreign_check: dt.datetime | None = None
         self._last_heartbeat: dt.datetime | None = None
         self.tags = TagSource(self.iid, to_ist(now()).date())
+        self.events: list[Event] = load_events()  # big-event days: no new entries (D95)
 
     # ------------------------------------------------------------ brokers and books
     def _info(self, key: InstrumentKey) -> InstrumentInfo:
@@ -829,6 +831,8 @@ class TradingEngine:
             common.append(f"{u} is research-only (risk.tradable_underlyings)")
         if (tb := entry_block_reason(now, self.cfg.time_guards)) is not None:
             common.append(tb)
+        if (ev := event_block(now, self.events)) is not None:  # D95
+            common.append(ev)
         needs = slot.plugin.data_needs(slot.plugin.params)
         login_ok = self.health.data_login
         health = DataHealth(

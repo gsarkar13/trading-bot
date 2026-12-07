@@ -1,0 +1,9 @@
+# Big-event days (DECISIONS.md D95): the engine opens NO NEW positions in these windows.
+# Open positions keep their stops, targets and the 15:10 square-off.
+# Times are IST; leave out from/to to stand aside all day. Add any day you like.
+- date: 2027-02-01
+  name: Union Budget
+- date: 2027-02-05
+  name: RBI policy decision (10:00)
+  from: "09:30"
+  to: "11:00"

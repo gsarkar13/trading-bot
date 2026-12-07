@@ -234,6 +234,10 @@ the result with what paper trading actually did; Telegram gets one message:
 a critical alert): send me `reports/daily_check/<date>.json`. Rerun any day:
 `sudo algo-tool daily_check --date 2026-12-08`.
 
+## 3.8 Event days (no new entries)
+Edit `config/calendar/events.yaml` (date, name, optional from/to IST), then
+`sudo systemctl restart algo-engine` outside market hours. Open positions are unaffected.
+
 ## 4. Start, stop, update
 
 - Status: `systemctl status algo-engine algo-watchdog`
