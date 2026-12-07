@@ -20,7 +20,9 @@ echo "Done. Your Fyers redirect address is:"
 echo
 echo "    $URL"
 echo
-echo "1) myapi.fyers.in -> Dashboard -> your app -> Edit -> Redirect URL: paste it, save."
+echo "1) fyers.in/web/api-dashboard/user-apps -> My apps -> your app -> Redirect URL: paste it, save."
 echo "2) sudo algo-tool configure_host   (Enter everywhere, except 'Fyers Redirect URL': paste it)"
 echo "3) sudo systemctl restart algo-watchdog algo-lab"
-echo "Then tap the login link from the bot: after the Fyers login the page says 'Logged in'."
+echo "Then, with Tailscale ON on your phone, tap the login link from the bot: after the"
+echo "Fyers login the page says 'Logged in'. If the page times out, turn Tailscale on;"
+echo "you can also paste the address it was stuck on to the bot, which finishes the login."
