@@ -94,6 +94,10 @@ class RiskConfig(_Strict):
     # exit apply per strategy.
     positions_per_underlying: Literal["one", "one_per_strategy"] = "one"
     max_premium_pct_of_capital: Pct = 40
+    # Most premium ONE strategy may have tied up in the portfolio book (D96), % of capital
+    # (a strategy's own `capital_pct` overrides it). Default = the account-wide premium cap;
+    # config/default.yaml sets 20% (₹2 lakh x 20% = ₹40,000).
+    strategy_capital_pct: Pct = 40
     cooldown_minutes_after_exit: Annotated[int, Field(ge=0)] = 10
     max_backstop_loss_multiple_of_risk: NonNegFloat = Field(
         default=1.5,
@@ -390,6 +394,7 @@ class StrategyEntry(_Strict):
     requested_mode: Mode = Mode.PAPER
     allow_semi: bool = False
     semi_fallback: bool = False
+    capital_pct: Pct | None = None  # overrides risk.strategy_capital_pct for this one (D96)
     params: dict[str, object] = Field(default_factory=dict)
 
 

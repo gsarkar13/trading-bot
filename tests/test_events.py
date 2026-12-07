@@ -46,3 +46,21 @@ def test_engine_takes_no_new_entry_in_the_window(migrated_engine: Engine, tmp_pa
     [(out, _)] = outcomes(migrated_engine)
     assert out.startswith("BLOCKED") and "event day: RBI policy (09:30-11:00)" in out
     assert not h.engine.positions
+
+
+def test_strategy_capital_cap_blocks_the_portfolio_entry(
+    migrated_engine: Engine, tmp_path: Path
+) -> None:
+    """D96: one strategy can't tie up more premium than its cap (shadow book unaffected)."""
+    from app.config.schema import PlatformConfig, StrategyEntry
+
+    cfg = PlatformConfig(
+        strategies=(StrategyEntry(id="pdh_pdl_breakout", active=True, capital_pct=3),)
+    )  # ₹50,000 x 3% = ₹1,500 < one lot at ~₹120 x 65
+    activate(migrated_engine)
+    h = Harness(migrated_engine, tmp_path, cfg=cfg)
+    h.strategy.script[ist(10, 0).astimezone(dt.UTC)] = ("LONG_CE", 24000, 23985, 24030)
+    asyncio.run(h.minute(10, 0, 24000))
+    [(out, chk)] = outcomes(migrated_engine)
+    assert "strategy capital cap" in out and chk["shadow"] == "OPENED"
+    assert {p.book for p in h.engine.positions.values()} == {"SHADOW:pdh_pdl_breakout"}

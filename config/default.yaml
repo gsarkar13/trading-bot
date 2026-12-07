@@ -16,6 +16,7 @@ risk:
   max_concurrent_positions: 6
   positions_per_underlying: one_per_strategy
   max_premium_pct_of_capital: 40
+  strategy_capital_pct: 20              # one strategy: at most ₹40,000 of premium (D96)
 
 time_guards:
   no_entry_start: "09:15:00"
