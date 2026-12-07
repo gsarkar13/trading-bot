@@ -27,7 +27,9 @@ from app.engine.oms import (
 )
 
 T0 = dt.datetime(2026, 12, 2, 4, 30, tzinfo=dt.UTC)
-CFG = ExecutionMechanics()
+# the machine's arithmetic is tested with fixed settings (the old defaults); the D93
+# defaults have their own test below
+CFG = ExecutionMechanics(entry_buffer_pct=0, reprice_after_s=2, max_reprices=3, max_slippage_pct=2)
 D = Decimal
 
 
@@ -279,3 +281,18 @@ def test_random_broker_events_never_break_invariants(
             run(m.on_lookup(t(now), o.tag, found=True))
         assert m.long_qty >= 0
     assert all(tr.reason for tr in m.transitions)  # every transition has a reason
+
+
+def test_d93_entry_is_a_smart_market_limit() -> None:
+    """Default entry (D93): ask + 0.3% (at least 2 ticks), re-priced each second up to 5
+    times, never beyond 3% above the first limit; then the rest is given up."""
+    c = ExecutionMechanics()
+    assert (c.entry_buffer_pct, c.reprice_after_s, c.max_reprices, c.max_slippage_pct) == (
+        0.3,
+        1,
+        5,
+        3,
+    )
+    m = PositionMachine("P9", 65, D("0.05"), 65, D("80"), c, lambda: "T9")
+    [place] = [x for x in m.start_entry(T0, Quote(D("119.50"), D("120.00"), D("119.8"), T0))]
+    assert isinstance(place, Place) and place.limit == D("120.40")  # 120 + 0.36 -> tick up

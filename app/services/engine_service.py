@@ -483,6 +483,12 @@ def main() -> int:  # pragma: no cover - needs a live Fyers login
             run_and_report(db, cfg, today, svc.alerts)
         except Exception:
             log.exception("daily check failed")
+        try:  # a strategy whose paper results left its backtest's range is paused (D94)
+            from app.engine.drift import check_drift, report
+
+            report(check_drift(db, cfg, today), svc.alerts)
+        except Exception:
+            log.exception("drift monitor failed")
         try:
             asyncio.run(advisor.post_mortem(today, stats))
         except Exception:

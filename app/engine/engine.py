@@ -77,6 +77,7 @@ from app.engine.contracts import (
     estimate_delta,
     liquidity_block,
 )
+from app.engine.events import Event, event_block, load_events
 from app.engine.instance import foreign_orders, heartbeat
 from app.engine.modes import ModeInputs, live_loss_action, resolve_mode
 from app.engine.oms import Alert, PositionMachine, Quote
@@ -308,6 +309,7 @@ class TradingEngine:
         self._last_foreign_check: dt.datetime | None = None
         self._last_heartbeat: dt.datetime | None = None
         self.tags = TagSource(self.iid, to_ist(now()).date())
+        self.events: list[Event] = load_events()  # big-event days: no new entries (D95)
 
     # ------------------------------------------------------------ brokers and books
     def _info(self, key: InstrumentKey) -> InstrumentInfo:
@@ -829,6 +831,8 @@ class TradingEngine:
             common.append(f"{u} is research-only (risk.tradable_underlyings)")
         if (tb := entry_block_reason(now, self.cfg.time_guards)) is not None:
             common.append(tb)
+        if (ev := event_block(now, self.events)) is not None:  # D95
+            common.append(ev)
         needs = slot.plugin.data_needs(slot.plugin.params)
         login_ok = self.health.data_login
         health = DataHealth(
@@ -944,7 +948,8 @@ class TradingEngine:
         checklist["mode"] = mode.value
         if why:
             checklist["mode_reasons"] = why
-        block = self._portfolio_block(slot, book, u, now)
+        cost = depth.ask * size.lots * info.lot_size
+        block = self._portfolio_block(slot, book, u, now, cost)
         if block is None:
             await self._open(book, mode, slot, sig, key, depth, size.lots, trigger, uid)
             outcome = f"OPENED {book} {mode.value}"
@@ -971,7 +976,24 @@ class TradingEngine:
     def _open_on(self, book: str, u: str) -> bool:
         return any(p.book == book and p.signal.underlying == u for p in self.positions.values())
 
-    def _portfolio_block(self, slot: Slot, book: str, u: str, now: dt.datetime) -> str | None:
+    def _strategy_premium(self, sid: str, book: str) -> Decimal:
+        """Premium this strategy has tied up in a book: fills at their price, the rest of
+        the position at its latest ask."""
+        tot = Decimal(0)
+        for p in self.positions.values():
+            if p.book != book or p.slot.id != sid:
+                continue
+            avg = self.entry_avg(p)
+            q = self.depth.get(p.key)
+            px = avg if avg is not None else (q.ask if q is not None else None)
+            m = p.machine
+            qty = m.long_qty + sum(o.remaining for o in m.working("ENTRY"))
+            tot += (px or Decimal(0)) * qty
+        return tot
+
+    def _portfolio_block(
+        self, slot: Slot, book: str, u: str, now: dt.datetime, cost: Decimal = Decimal(0)
+    ) -> str | None:
         r = self.cfg.risk
         if self.state.halted:
             return f"BLOCKED: entries halted ({self.state.halted})"
@@ -999,6 +1021,15 @@ class TradingEngine:
         last = self.last_exit.get(f"{book}|{slot.id}" if per_strategy else book)
         if last is not None and now - last < dt.timedelta(minutes=r.cooldown_minutes_after_exit):
             return "BLOCKED: cooldown after exit"
+        pct = slot.entry.capital_pct
+        pct = r.strategy_capital_pct if pct is None else pct
+        cap = r.capital_inr * Decimal(str(pct)) / 100
+        used = self._strategy_premium(slot.id, book)
+        if used + cost > cap:  # D96: one strategy can't take the whole account
+            return (
+                f"BLOCKED: strategy capital cap ₹{cap:,.0f} ({pct:g}% of capital): "
+                f"₹{used:,.0f} in use + ₹{cost:,.0f} new"
+            )
         br = self._breakers(book).check(now, self._unrealized(book))
         if br.tripped:
             return "BLOCKED: breaker: " + "; ".join(br.reasons)

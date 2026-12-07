@@ -303,7 +303,11 @@ class PositionMachine:
         ref = q.ask or q.ltp
         if ref is None:
             return None
-        return self._round(ref + self.cfg.entry_buffer_ticks * self.tick, up=True)
+        buf = max(
+            self.cfg.entry_buffer_ticks * self.tick,
+            ref * Decimal(str(self.cfg.entry_buffer_pct)) / 100,
+        )
+        return self._round(ref + buf, up=True)
 
     def _sell_limit(self, q: Quote | None, fallback: Decimal) -> Decimal:
         ref = (q.bid or q.ltp) if q is not None else None

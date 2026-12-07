@@ -94,6 +94,10 @@ class RiskConfig(_Strict):
     # exit apply per strategy.
     positions_per_underlying: Literal["one", "one_per_strategy"] = "one"
     max_premium_pct_of_capital: Pct = 40
+    # Most premium ONE strategy may have tied up in the portfolio book (D96), % of capital
+    # (a strategy's own `capital_pct` overrides it). Default = the account-wide premium cap;
+    # config/default.yaml sets 20% (₹2 lakh x 20% = ₹40,000).
+    strategy_capital_pct: Pct = 40
     cooldown_minutes_after_exit: Annotated[int, Field(ge=0)] = 10
     max_backstop_loss_multiple_of_risk: NonNegFloat = Field(
         default=1.5,
@@ -144,11 +148,15 @@ class RateLimits(_Strict):
 
 class ExecutionMechanics(_Strict):
     protect_fill_within_s: NonNegFloat = 3
+    # Entry = a "smart market" limit (D93): ask + the larger of these two buffers, re-priced
+    # every second up to 5 times, given up only past 3% above the first limit. NSE does not
+    # accept plain market orders from algos (they become limits with price protection).
     entry_buffer_ticks: Annotated[int, Field(ge=0)] = 2
+    entry_buffer_pct: Pct = 0.3
     exit_buffer_ticks: Annotated[int, Field(ge=0)] = 2
-    reprice_after_s: NonNegFloat = 2
-    max_reprices: Annotated[int, Field(ge=0)] = 3
-    max_slippage_pct: Pct = 2
+    reprice_after_s: NonNegFloat = 1
+    max_reprices: Annotated[int, Field(ge=0)] = 5
+    max_slippage_pct: Pct = 3
     gap_chase_after_s: NonNegFloat = 3
     gap_chase_step_ticks: PosInt = 4
     gap_chase_max_attempts: PosInt = 8
@@ -386,6 +394,7 @@ class StrategyEntry(_Strict):
     requested_mode: Mode = Mode.PAPER
     allow_semi: bool = False
     semi_fallback: bool = False
+    capital_pct: Pct | None = None  # overrides risk.strategy_capital_pct for this one (D96)
     params: dict[str, object] = Field(default_factory=dict)
 
 
