@@ -134,6 +134,33 @@ class Breakers:
         rows["streak"] = self._row(s, "streak", STREAK_START, now)
         return rows
 
+    def auto_reset_streak(self, now: dt.datetime) -> str | None:
+        """PAPER only (D92): a loss-streak breaker tripped on an earlier day is reset at the
+        start of the next one, as the backtest assumes the trader does. The loss limits
+        (day/week/month) are untouched. Returns the old reason, or None if nothing to do."""
+        today = to_ist(now).date()
+        with Session(self.engine) as s:
+            st = self._rows(s, now)["streak"]
+            if not st.tripped or st.tripped_at is None or to_ist(st.tripped_at).date() >= today:
+                s.rollback()
+                return None
+            why = st.tripped_reason or "loss streak"
+            st.tripped, st.consecutive_losses = False, 0
+            st.reset_override_at, st.reset_override_by = now, "auto (new day, paper)"
+            st.reset_override_reason, st.updated_at = "automatic next-day reset (D92)", now
+            s.add(
+                EventLog(
+                    at=now,
+                    category="RISK",
+                    severity="info",
+                    instance_id=self.instance_id,
+                    message=f"{self.book}: loss-streak breaker reset for the new day",
+                    data={"book": self.book, "period": "streak", "was": why},
+                )
+            )
+            s.commit()
+            return why
+
     def record_entry(self, now: dt.datetime) -> None:
         with Session(self.engine) as s:
             r = self._rows(s, now)

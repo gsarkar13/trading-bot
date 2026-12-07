@@ -384,6 +384,15 @@ class TradingEngine:
         for book in books:
             await self._reconcile(book, Mode.PAPER)
             self._paper_for(book).compact()  # yesterday's finished orders: ledger has them
+        # PAPER only: yesterday's loss streak does not stop today (D92); REAL stays manual
+        was = self._breakers("PAPER").auto_reset_streak(now)
+        if was is not None:
+            self.alerts.emit(
+                "warn",
+                "RISK",
+                f"PAPER: yesterday's loss-streak stop ({was}) was reset automatically for "
+                "today. Paper only; real money always needs your reset.",
+            )
         if self.live is not None:
             try:
                 await self._reconcile("REAL", Mode.LIVE)
