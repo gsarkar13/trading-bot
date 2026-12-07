@@ -297,3 +297,44 @@ def test_quick_check(tmp_path: Path) -> None:
     db = tmp_path / "x.db"
     sqlite3.connect(db).execute("create table t(x)").connection.commit()
     assert sqlite_quick_check(db) == "ok"
+
+
+def test_expiry_day_downloads_the_expiring_strikes_around_the_day(
+    migrated_engine: Engine, tmp_path: Path
+) -> None:
+    """D92 (zero-to-hero research): on a NIFTY expiry day the end-of-day download adds
+    every expiring strike within `margin` of the day's range, CE and PE."""
+    from app.core.timeutil import IST
+    from app.data.bars import Bar
+    from app.data.store import upsert_bars
+
+    sm = smap()
+    expiry = dt.date(2026, 12, 1)
+    assert expiry in sm.option_expiries("NIFTY")
+
+    def rec_for(day: dt.date) -> Recorder:
+        now = dt.datetime.now(dt.UTC)
+        return Recorder(
+            migrated_engine,
+            FakeClient(),
+            sm,
+            lambda *a: None,
+            day=day,
+            underlyings=("NIFTY",),
+            chain_interval_s=30,
+            n_strikes=1,
+            start=now,
+            stop=now,
+            db_path=tmp_path / "x.db",
+        )
+
+    t = dt.datetime.combine(expiry, dt.time(10, 0), IST).astimezone(dt.UTC)
+    upsert_bars(
+        migrated_engine, "INDEX|NIFTY", "1m", "fyers_ws", [Bar(t, 24020, 24060, 24010, 24050)]
+    )
+    keys = rec_for(expiry)._expiry_day_option_keys(margin=50)
+    strikes = sorted({float(k.strike or 0) for k in keys.values()})
+    assert keys and all(k.expiry == expiry for k in keys.values())
+    assert min(strikes) >= 23960 and max(strikes) <= 24110
+    assert {k.option_type.value for k in keys.values() if k.option_type} == {"CE", "PE"}
+    assert rec_for(DAY)._expiry_day_option_keys() == {}  # not an expiry day

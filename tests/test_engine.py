@@ -9,6 +9,7 @@ from pathlib import Path
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
+from app.config.schema import PlatformConfig, StrategyEntry
 from app.core.types import PositionState
 from app.db.models import RiskState, SignalRow, Trade
 from tests.engine_harness import OPT, Harness, activate, ist
@@ -87,9 +88,16 @@ def test_entries_blocked_by_time_guard_research_only_and_stale_data(
     assert not h.engine.positions
 
 
+def _no_cooldown() -> PlatformConfig:
+    cfg = PlatformConfig(strategies=(StrategyEntry(id="pdh_pdl_breakout", active=True),))
+    return cfg.model_copy(
+        update={"risk": cfg.risk.model_copy(update={"cooldown_minutes_after_exit": 0})}
+    )
+
+
 def test_flatten_all_exits_and_stops_new_entries(migrated_engine: Engine, tmp_path: Path) -> None:
     activate(migrated_engine)
-    h = Harness(migrated_engine, tmp_path)
+    h = Harness(migrated_engine, tmp_path, cfg=_no_cooldown())
     h.strategy.script[ist(10, 0).astimezone(dt.UTC)] = ("LONG_CE", 24000, 23985, 24030)
     h.strategy.script[ist(10, 1).astimezone(dt.UTC)] = ("LONG_CE", 24000, 23985, 24030)
 
@@ -108,6 +116,28 @@ def test_flatten_all_exits_and_stops_new_entries(migrated_engine: Engine, tmp_pa
     assert out.startswith("BLOCKED: entries halted"), out
     assert chk["shadow"] == "OPENED"  # the virtual shadow book keeps its own record
     assert len(trades(migrated_engine)) == 2
+
+
+def test_shadow_book_waits_out_the_cooldown_like_the_backtest(
+    migrated_engine: Engine, tmp_path: Path
+) -> None:
+    """D88 (twin test): the shadow book applies the backtest's per-book cooldown, so the
+    gate measures the rule that was backtested, not extra re-entries."""
+    activate(migrated_engine)
+    h = Harness(migrated_engine, tmp_path)  # default 10-minute cooldown
+    h.strategy.script[ist(10, 0).astimezone(dt.UTC)] = ("LONG_CE", 24000, 23985, 24030)
+    h.strategy.script[ist(10, 1).astimezone(dt.UTC)] = ("LONG_CE", 24000, 23985, 24030)
+
+    async def go() -> None:
+        await h.minute(10, 0, 24000)
+        await h.option("119.00", "119.40")
+        await h.engine.flatten_all("test", "dashboard")
+        await h.engine.on_timer()
+        await h.minute(10, 1, 24000)
+
+    asyncio.run(go())
+    _, chk = outcomes(migrated_engine)[-1]
+    assert chk["shadow"] == "COOLDOWN"
 
 
 def test_square_off_at_1510(migrated_engine: Engine, tmp_path: Path) -> None:
@@ -181,3 +211,29 @@ def test_warmup_views_match_the_backtest_views(migrated_engine: Engine) -> None:
     pd = h.prior_day("NIFTY", dt.date(2026, 12, 2))
     assert pd is not None and pd.close == vs[-1].bar.close
     assert h.chain_at("NIFTY") is None and h.oi_pulse("NIFTY", vs[-1].now) is None
+
+
+def test_paper_loss_streak_resets_next_morning_but_real_does_not(
+    migrated_engine: Engine, tmp_path: Path
+) -> None:
+    """D92: yesterday's PAPER loss-streak stop is lifted when the engine starts the next
+    day (as the backtest assumes); REAL always waits for the trader's own reset."""
+    from decimal import Decimal
+
+    from app.engine.risk import Breakers
+
+    cfg = PlatformConfig(strategies=(StrategyEntry(id="pdh_pdl_breakout", active=True),))
+    yday = ist(14, 0) - dt.timedelta(days=1)
+    for book in ("PAPER", "REAL"):
+        b = Breakers(migrated_engine, cfg.risk, book, "LAP1")
+        for _ in range(cfg.risk.max_consecutive_losses):
+            b.record_close(yday, Decimal(-100))
+        assert b.check(yday).tripped
+    h = Harness(migrated_engine, tmp_path, cfg=cfg)
+    asyncio.run(h.engine.start())
+    now = h.clock()
+    assert not Breakers(migrated_engine, cfg.risk, "PAPER", "LAP1").check(now).tripped
+    assert Breakers(migrated_engine, cfg.risk, "REAL", "LAP1").check(now).tripped
+    assert any("reset automatically" in a.message for a in h.alerts.recent)
+    asyncio.run(h.engine.start())  # a restart the same day changes nothing more
+    assert sum("reset automatically" in a.message for a in h.alerts.recent) == 1

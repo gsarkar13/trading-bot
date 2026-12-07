@@ -21,6 +21,7 @@ keeps the tick table small (DECISIONS.md D28).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime as dt
 import json
 import logging
@@ -37,7 +38,7 @@ from typing import Any, Protocol
 from sqlalchemy import Engine, delete, func, select, text
 from sqlalchemy.orm import Session
 
-from app.adapters.base import AuthExpiredError, ChainSnapshot, TickData
+from app.adapters.base import AuthExpiredError, ChainSnapshot, InstrumentMappingError, TickData
 from app.adapters.fyers.chain import parse_chain
 from app.adapters.fyers.symbols import SymbolMap
 from app.core.timeutil import IST, ist_dt, to_ist
@@ -443,6 +444,32 @@ class Recorder:
                     out[canon] = k
         return out
 
+    def _expiry_day_option_keys(
+        self, u: str = "NIFTY", margin: float = 500.0
+    ) -> dict[str, InstrumentKey]:
+        """On a NIFTY weekly expiry day: every expiring strike from `margin` points below
+        the day's low to `margin` above its high, CE and PE, so cheap out-of-the-money
+        ("zero to hero") trades can later be backtested on real prices (D92)."""
+        if u not in self.underlyings or self.day not in self.smap.option_expiries(u):
+            return {}
+        from app.data.store import load_bars
+        from app.research.dataset import SOURCES
+
+        bars = load_bars(self.engine, f"INDEX|{u}", "1m", SOURCES, self.day, self.day)
+        lo = min((b.low for b in bars), default=None)
+        hi = max((b.high for b in bars), default=None)
+        if lo is None or hi is None:
+            return {}
+        out: dict[str, InstrumentKey] = {}
+        for k in self.smap.strikes(u, self.day):
+            if float(lo) - margin <= float(k) <= float(hi) + margin:
+                for ot in (OptionType.CE, OptionType.PE):
+                    key = InstrumentKey.option(u, self.day, k, ot)
+                    with contextlib.suppress(InstrumentMappingError):  # one side only
+                        self.smap.info(key)
+                        out[key.canonical] = key
+        return out
+
     def end_of_day(self, bytes_at_start: int) -> dict[str, Any]:
         rest: dict[str, int] = {}
         series: list[tuple[InstrumentKey, str, bool, str]] = []
@@ -469,6 +496,10 @@ class Recorder:
             self.stats.option_keys.update(self._snapped_option_keys())
         except Exception:
             log.exception("could not read today's snapshot contracts")
+        try:  # zero-to-hero research (D92): the expiring contracts on an expiry day
+            self.stats.option_keys.update(self._expiry_day_option_keys())
+        except Exception:
+            log.exception("could not list the expiry-day contracts")
         options_ok = 0
         for canon, k in sorted(self.stats.option_keys.items()):
             try:

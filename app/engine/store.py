@@ -43,6 +43,8 @@ class DbOrderStore:
         self.meta: dict[str, PositionMeta] = {}
         self.keys: dict[str, str] = {}
         self._fills: dict[str, tuple[int, Decimal]] = {}  # tag -> (cum, avg)
+        # what the positions row last said, so the timer does not rewrite it every second
+        self._synced: dict[str, tuple[object, ...]] = {}
 
     def open_position(
         self, m: PositionMachine, key_canon: str, meta: PositionMeta, at: dt.datetime
@@ -157,12 +159,17 @@ class DbOrderStore:
             s.commit()
 
     def sync_position(self, m: PositionMachine) -> None:
+        """Write the position's state, open quantity and average entry, only when one
+        of them changed (the engine calls this on every timer tick)."""
+        buys = [o for o in m.orders.values() if o.side is Side.BUY and o.filled]
+        sig = (m.state.value, m.long_qty, tuple((o.tag, o.filled, o.avg_price) for o in buys))
+        if self._synced.get(m.position_uid) == sig:
+            return
         with Session(self.engine) as s:
             p = s.scalar(select(Position).where(Position.position_uid == m.position_uid))
             if p is None:
                 return
             p.state, p.qty_open = m.state.value, m.long_qty
-            buys = [o for o in m.orders.values() if o.side is Side.BUY and o.filled]
             q = sum(o.filled for o in buys)
             if q:
                 total = sum(((o.avg_price or Decimal(0)) * o.filled for o in buys), Decimal(0))
@@ -170,6 +177,7 @@ class DbOrderStore:
             if m.state.value == "CLOSED" and p.closed_at is None:
                 p.closed_at = self.now()
             s.commit()
+        self._synced[m.position_uid] = sig
 
     def update_stop(self, position_uid: str, stop: float) -> None:
         """Trailed / manually moved strategy stops survive a restart (review #10)."""
@@ -183,6 +191,7 @@ class DbOrderStore:
         """Drop the in-memory caches of a settled position (bounded memory)."""
         self.meta.pop(m.position_uid, None)
         self.keys.pop(m.position_uid, None)
+        self._synced.pop(m.position_uid, None)
         for tag in m.orders:
             self._fills.pop(tag, None)
 

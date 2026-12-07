@@ -232,6 +232,14 @@ def shadow_book(sid: str) -> str:
     return f"SHADOW:{sid}"
 
 
+TEST_BOOK = "TEST"  # the test pilot's book (D89)
+
+
+def virtual_book(book: str) -> bool:
+    """Books that never touch money or the shared limits: shadow books and TEST."""
+    return book.startswith("SHADOW:") or book == TEST_BOOK
+
+
 # ---------------------------------------------------------------- the engine
 class TradingEngine:
     def __init__(
@@ -264,7 +272,10 @@ class TradingEngine:
         self.order_limiter = RateLimiter(
             cfg.rate_limits.order_ops_per_second, cfg.rate_limits.order_ops_per_minute
         )
-        self.paper_limiter = RateLimiter(cfg.rate_limits.order_ops_per_second, 200)
+        # paper books never reach a broker: a high cap only guards against a runaway loop.
+        # (It was the broker's 4/s, which queued simulated orders for real seconds when
+        # several strategies signalled on the same candle and skewed paper fills; D91.)
+        self.paper_limiter = RateLimiter(50, 3000)
         self.ceiling: Mode = cfg.modes.global_ceiling  # lowered/raised at runtime, <= config
         self.iid = cfg.instance.instance_id
         self.live_poller = OrderPoller(live, self.iid, now) if live is not None else None
@@ -293,6 +304,7 @@ class TradingEngine:
         self.gap_until: dict[str, dt.datetime] = {}
         self.last_exit: dict[str, dt.datetime] = {}
         self.taken_this_candle: dict[tuple[str, dt.datetime], str] = {}
+        self._shadow_trades: dict[tuple[str, dt.date], int] = {}  # (book, day) -> entries
         self._last_foreign_check: dt.datetime | None = None
         self._last_heartbeat: dt.datetime | None = None
         self.tags = TagSource(self.iid, to_ist(now()).date())
@@ -372,6 +384,15 @@ class TradingEngine:
         for book in books:
             await self._reconcile(book, Mode.PAPER)
             self._paper_for(book).compact()  # yesterday's finished orders: ledger has them
+        # PAPER only: yesterday's loss streak does not stop today (D92); REAL stays manual
+        was = self._breakers("PAPER").auto_reset_streak(now)
+        if was is not None:
+            self.alerts.emit(
+                "warn",
+                "RISK",
+                f"PAPER: yesterday's loss-streak stop ({was}) was reset automatically for "
+                "today. Paper only; real money always needs your reset.",
+            )
         if self.live is not None:
             try:
                 await self._reconcile("REAL", Mode.LIVE)
@@ -851,6 +872,8 @@ class TradingEngine:
         if liq is not None or depth is None or depth.ask is None:
             self._record(uid, slot, sig, checklist, f"BLOCKED: {liq or 'no quote'}")
             return
+        # the quote at the decision: the daily check measures slippage against it (D91)
+        checklist["bid"], checklist["ask"] = str(depth.bid), str(depth.ask)
         delta, dsrc = estimate_delta(key, spot, now, self.vix, None)
         idx_stop = abs(spot - float(sig.stop_underlying))
         prem_stop = idx_stop * delta
@@ -889,14 +912,31 @@ class TradingEngine:
         if size.skip_reason:
             self._record(uid, slot, sig, checklist, size.skip_reason)
             return
+        if slot.plugin.paper_only:  # the test pilot (D89): the TEST book and nothing else
+            if self._open_on(TEST_BOOK, u):
+                outcome = "TEST: position open"
+            else:
+                await self._open(
+                    TEST_BOOK, Mode.PAPER, slot, sig, key, depth, size.lots, trigger, uid
+                )
+                slot.plugin.on_trade_opened(sig)
+                outcome = "TEST: OPENED (paper exerciser, not a strategy)"
+            self._record(uid, slot, sig, checklist, outcome)
+            return
         opened = False
-        # shadow book: unconstrained except one position per underlying in that book
+        # shadow book: the strategy on its own, with the rules its backtest used (one
+        # position per underlying, cooldown after an exit, max trades a day) and nothing
+        # shared with other strategies; the gate is computed from it
         sb = shadow_book(slot.id)
         if self._open_on(sb, u):
             checklist["shadow"] = "POSITION_OPEN"
+        elif (sblock := self._shadow_block(sb, now)) is not None:
+            checklist["shadow"] = sblock
         else:
             await self._open(sb, Mode.PAPER, slot, sig, key, depth, size.lots, trigger, uid)
             checklist["shadow"] = "OPENED"
+            day = to_ist(now).date()
+            self._shadow_trades[(sb, day)] = self._shadow_trades.get((sb, day), 0) + 1
             opened = True
         # portfolio book
         mode, why = self._mode_for(slot, row)
@@ -914,6 +954,19 @@ class TradingEngine:
         if opened:
             slot.plugin.on_trade_opened(sig)
         self._record(uid, slot, sig, checklist, outcome)
+
+    def _shadow_block(self, sb: str, now: dt.datetime) -> str | None:
+        """The backtest's per-book rules (twin test, D88): cooldown and trades a day."""
+        r = self.cfg.risk
+        last = self.last_exit.get(sb)
+        if last is not None and now - last < dt.timedelta(minutes=r.cooldown_minutes_after_exit):
+            return "COOLDOWN"
+        day = to_ist(now).date()
+        if self._shadow_trades.get((sb, day), 0) >= r.max_trades_per_day:
+            return "MAX_TRADES_PER_DAY"
+        for k in [k for k in self._shadow_trades if k[1] < day]:
+            del self._shadow_trades[k]  # bounded: only today's counts are kept
+        return None
 
     def _open_on(self, book: str, u: str) -> bool:
         return any(p.book == book and p.signal.underlying == u for p in self.positions.values())
@@ -1052,7 +1105,7 @@ class TradingEngine:
         if mode is Mode.SEMI and self.semi is not None and cmds:
             first = cmds[0]
             self.semi.plan_stop(getattr(first, "tag", ""), trigger, m._sl_limit())
-        if not book.startswith("SHADOW:"):
+        if not virtual_book(book):
             self._breakers(book).record_entry(now)
         await router.execute(puid, cmds)
         self.alerts.emit(
@@ -1091,7 +1144,7 @@ class TradingEngine:
                 )
             )
             s.commit()
-        if self.on_signal is not None:
+        if self.on_signal is not None and not slot.plugin.paper_only:
             snap: dict[str, object] = {
                 "strategy": slot.id,
                 "underlying": sig.underlying,
@@ -1127,6 +1180,18 @@ class TradingEngine:
 
     async def _exit(self, p: LivePos, reason: str) -> None:
         p.exit_sent = True
+        # recorded so the daily check (D90) can tell a stop from a target or square-off
+        self.alerts.emit(
+            "info",
+            "EXIT",
+            f"{p.book}: {p.slot.id} {p.key.canonical} exit requested: {reason}",
+            {
+                "uid": p.uid,
+                "reason": reason,
+                "spot": self.spot.get(p.signal.underlying),
+                "bid": None if (q := self.depth.get(p.key)) is None else str(q.bid),
+            },
+        )
         await p.router.execute(p.uid, p.machine.request_exit(self.now(), reason))
 
     async def _square_off(self, now: dt.datetime) -> None:
@@ -1313,7 +1378,7 @@ class TradingEngine:
             self.store.forget(self._recent.pop(puid).machine)
             self._booked.pop(puid, None)
         # unrealized P&L can trip a breaker while a trade is open
-        for book in {p.book for p in self.positions.values() if not p.book.startswith("SHADOW")}:
+        for book in {p.book for p in self.positions.values() if not virtual_book(p.book)}:
             self._breakers(book).check(now, self._unrealized(book))
 
     def _unrealized(self, book: str) -> Decimal:

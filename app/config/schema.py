@@ -351,6 +351,17 @@ class PinBarVwapParams(_Strict):
 
 
 # Params model for each implemented strategy id. Placeholders have none.
+class PilotParams(_Strict):
+    """Test pilot (D89): paper-only exerciser, not a strategy."""
+
+    underlyings: tuple[str, ...] = ("NIFTY",)
+    every_min: PosInt = 30
+    first: dt.time = dt.time(9, 45)
+    last: dt.time = dt.time(14, 30)
+    stop_points: Annotated[float, Field(gt=0)] = 20.0
+    rr: Annotated[float, Field(gt=0)] = 1.5
+
+
 STRATEGY_PARAMS: dict[str, type[BaseModel]] = {
     "ema200_hammer_rvol_oi": Ema200HammerParams,
     "pdh_pdl_breakout": PdhPdlParams,
@@ -363,6 +374,7 @@ STRATEGY_PARAMS: dict[str, type[BaseModel]] = {
     "nr7_r1.5": Nr7Params,
     "orb30_adx": OrbAdxParams,
     "pinbar_vwap_15m": PinBarVwapParams,
+    "test_pilot": PilotParams,
 }
 
 

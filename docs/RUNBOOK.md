@@ -208,6 +208,32 @@ Backtest, **Ledger**, **Events**, **Strategies** (read-only), **Review** and **C
 option chain and switching strategies on/off stay in the trading dashboard on **8600**,
 which runs with the engine on trading days from 08:50.
 
+## 3.5 Twin test: the live engine against the backtester (any time outside market hours)
+```
+sudo algo-tool twin                                   # the unseen period to yesterday
+sudo algo-tool twin --from 2025-12-18 --to 2026-12-03 # the whole year, ~15 minutes
+```
+Every stored day goes through the real engine and through the backtester; their trades
+are matched one by one. The summary prints matched/compared and a count per kind of
+difference; `reports/twin/twin_<from>_<to>.csv` has one row per difference with the
+engine's and the backtester's entry, exit and ₹. A clean run ends "match_pct": 100.0.
+Send me the .csv (or the .json) when it is not 100%.
+
+## 3.6 The test pilot (paper only, not a strategy)
+Strategies tab → **TEST PILOT** → on. From 09:45 to 14:30 it opens a trade every 30
+minutes in its own **TEST** book (paper only: never real money, no gate, outside the
+limits and your P&L, no Telegram messages). Its trades appear in the Ledger and the
+journal under the TEST book; they exist only to exercise the system every day.
+
+## 3.7 The daily check (automatic, after the close)
+At the end of each trading day the server backtests the day's own candles and compares
+the result with what paper trading actually did; Telegram gets one message:
+"Daily check: 7 of 7 trade(s) match" (🔵), or the differences with the reason, e.g.
+"ema9_21_15m 11:15: BLOCKED: spread 2.1% > 1.5%". 🟠 means something looks like a bug
+(a signal one side had and the other did not, a different exit, a position left open,
+a critical alert): send me `reports/daily_check/<date>.json`. Rerun any day:
+`sudo algo-tool daily_check --date 2026-12-08`.
+
 ## 4. Start, stop, update
 
 - Status: `systemctl status algo-engine algo-watchdog`

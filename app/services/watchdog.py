@@ -83,11 +83,11 @@ class Watchdog:
     def _wanted(self, e: EventLog) -> bool:
         if e.severity in ("critical", "warn"):
             return True
-        if e.category == "SEMI":
+        if e.category in ("SEMI", "CHECK"):  # CHECK: the daily check's summary (D90)
             return True
         if e.category == "TRADE":
-            book = e.message.split(" ", 1)[0]
-            if book.startswith("SHADOW:"):
+            book = e.message.split(" ", 1)[0].rstrip(":")  # "TEST PAPER: ..." / "TEST: closed"
+            if book.startswith("SHADOW:") or book == "TEST":  # TEST: the test pilot (D89)
                 return False
             return not (self.cfg.telegram.mute_paper_trade_alerts and book.startswith("PAPER"))
         return False

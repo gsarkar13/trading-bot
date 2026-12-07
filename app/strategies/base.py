@@ -112,6 +112,8 @@ class StrategyPlugin(abc.ABC):
     id: ClassVar[str]
     segment: ClassVar[Segment]
     params_model: ClassVar[type[BaseModel]]
+    # True only for the test pilot (D89): trades go to the TEST book, never real money
+    paper_only: ClassVar[bool] = False
 
     def __init__(self, params: BaseModel, config_hash: str) -> None:
         """`config_hash` is the engine's `trade_config_hash` (params + risk + contracts +

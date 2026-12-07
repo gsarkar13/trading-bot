@@ -607,9 +607,37 @@ def paper_defs(cfg: Any) -> list[StrategyDef]:
     return out
 
 
+SIDEWAYS_ADX = 20.0  # 15-minute ADX(14) below this = ranging (D91)
+
+
+def sideways_defs(paper: list[StrategyDef]) -> list[StrategyDef]:
+    """Each paper strategy again, trading only while the 15-minute ADX(14) >= 20, so one
+    lab run shows whether skipping sideways markets helps (bucket "sideways")."""
+    from app.research.lab.regime import filtered
+
+    return [
+        StrategyDef(
+            f"{d.id}_trend",
+            d.name.replace(" (paper)", "") + " + sideways filter (15m ADX>=20)",
+            d.family,
+            d.description + " Only while the 15-minute ADX(14) is 20 or more.",
+            filtered(d.make, SIDEWAYS_ADX),
+            {**d.params, "sideways_adx_min": SIDEWAYS_ADX},
+            False,
+            "sideways",
+        )
+        for d in paper
+    ]
+
+
 def full_catalog(cfg: Any) -> list[StrategyDef]:
     import app.strategies.plugins  # noqa: F401  (registers the plugins)
 
     paper = paper_defs(cfg)
     ids = {d.id for d in paper}
-    return [*production_defs(cfg), *paper, *(d for d in build_catalog() if d.id not in ids)]
+    return [
+        *production_defs(cfg),
+        *paper,
+        *sideways_defs(paper),
+        *(d for d in build_catalog() if d.id not in ids),
+    ]

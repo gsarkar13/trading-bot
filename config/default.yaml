@@ -101,6 +101,14 @@ strategies:
     requested_mode: PAPER
     allow_semi: false
     params: {}          # defaults from PinBarVwapParams
+  # Not a strategy (D89): signals every 30 minutes so the live paths get exercised every
+  # day. TEST book only: never real money, no gate, no limits, not in P&L or Telegram.
+  # Switch it on in the Strategies tab like the others.
+  - id: test_pilot
+    active: false
+    requested_mode: PAPER
+    allow_semi: false
+    params: {}          # defaults from TestPilotParams
 
 research:
   # Fixed in Phase 1 BEFORE any data was downloaded (DECISIONS.md D39). Data before this

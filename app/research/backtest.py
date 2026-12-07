@@ -373,8 +373,17 @@ def simulate(
     pricer: Pricer,
     date_from: dt.date,
     date_to: dt.date,
+    reject_log: list[tuple[str, dt.datetime, str]] | None = None,
 ) -> list[BookResult]:
+    """`reject_log`, if given, receives (book, signal time, reason) for every signal that
+    did not become a trade (the twin test explains differences with it)."""
     tg = cfg.time_guards
+
+    def reject(book: str, at: dt.datetime, why: str, counter: Counter[str]) -> None:
+        counter[why] += 1
+        if reject_log is not None:
+            reject_log.append((book, at, why))
+
     timeline: list[tuple[dt.datetime, str, int]] = sorted(
         (v.bar.ts, u, i)
         for u, vs in views.items()
@@ -416,13 +425,13 @@ def simulate(
                 if reason is None and pricer.skip_expiry_day(u, d):
                     reason = "EXPIRY_DAY_SKIP"
                 if reason:
-                    rejected[reason] += 1
+                    reject(spec.name, sig.at, reason, rejected)
                 else:
                     entry = bar.open
                     stop = float(sig.stop_underlying)
                     long = sig.direction in ("LONG_CE", "LONG")
                     if (long and entry <= stop) or (not long and entry >= stop):
-                        rejected["GAPPED_THROUGH_STOP"] += 1
+                        reject(spec.name, sig.at, "GAPPED_THROUGH_STOP", rejected)
                     else:
                         tr = Trade(
                             spec.name,
@@ -465,14 +474,16 @@ def simulate(
             for s in plugin.on_candle("1m", view):
                 signals += 1
                 if not spec.accept(s):
-                    rejected["FILTERED_BY_BOOK"] += 1
+                    reject(spec.name, s.at, "FILTERED_BY_BOOK", rejected)
                     continue
                 if gap:
-                    rejected["DATA_GAP"] += 1
+                    reject(spec.name, s.at, "DATA_GAP", rejected)
                     continue
                 if view.futures_bar is None and s.strategy_id == "ema200_hammer_rvol_oi":
-                    rejected["NO_FUTURES_CANDLE"] += 1
+                    reject(spec.name, s.at, "NO_FUTURES_CANDLE", rejected)
                     continue
+                if u in pending:
+                    reject(spec.name, pending[u].at, "REPLACED_BY_LATER_SIGNAL", rejected)
                 pending[u] = s
         for u, tr in list(open_.items()):  # data ended with a trade open
             last = views[u][-1][0].bar

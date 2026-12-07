@@ -280,6 +280,17 @@ SEED_ROWS: tuple[SeedRow, ...] = (
         CodeStatus.IMPLEMENTED,
         "Trader's pick (D81): 67 trades, 45% win, PF 1.5, profitable in both periods",
     ),
+    SeedRow(
+        26,
+        "test_pilot",
+        "TEST PILOT (paper only, not a strategy)",
+        Segment.OPTIONS,
+        ("NIFTY",),
+        StrategyStage.PAPER,
+        CodeStatus.IMPLEMENTED,
+        "D89: signals every 30 min to exercise the live paths; TEST book only: no "
+        "money, no gate, no limits, not in P&L",
+    ),
 )
 
 SEED_IDS = frozenset(r.id for r in SEED_ROWS)
