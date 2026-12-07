@@ -51,6 +51,8 @@ def _day_bounds(day: dt.date) -> tuple[dt.datetime, dt.datetime]:
 
 
 def _active_ids(db: Engine) -> list[str]:
+    import app.strategies.plugins  # noqa: F401 - registers every plugin
+
     with Session(db) as s:
         rows = list(s.scalars(select(StrategyRow).where(StrategyRow.active.is_(True))))
     out = []
@@ -202,21 +204,25 @@ def _book_kind(book: str) -> str:
     return "SHADOW" if book.startswith("SHADOW:") else book
 
 
-def run_daily_check(db: Engine, cfg: PlatformConfig, day: dt.date) -> dict[str, Any]:
+def backtest(
+    db: Engine, cfg: PlatformConfig, sids: list[str], a: dt.date, b: dt.date
+) -> tuple[list[TwinTrade], list[tuple[str, dt.datetime, str]], list[dt.date]] | None:
+    """The backtester on the stored candles of [a, b] (45 days' warm-up before a), one
+    book per strategy. Returns (trades, rejections, trading days) or None without data."""
     import app.strategies.plugins  # noqa: F401 - registers every plugin
 
-    sids = _active_ids(db)
     ds = load_dataset(
         db,
         (U,),
-        day - dt.timedelta(days=45),
-        day,
+        a - dt.timedelta(days=45),
+        b,
         with_options=False,
         on_expiry_day=cfg.contracts.nifty_expiry_day,
     )
     ud = ds.per_underlying[U]
-    if day not in ud.trading_days:
-        return {"day": str(day), "skipped": "no NIFTY candles stored for this day"}
+    days = [d for d in ud.trading_days if a <= d <= b]
+    if not days:
+        return None
     specs = load_specs(REPO_ROOT / "config" / "contracts.yaml")
     cal = ExpiryCalendar(specs[U], ud.trading_days)
     s1 = cfg.strategy_params("ema200_hammer_rvol_oi")
@@ -237,8 +243,16 @@ def run_daily_check(db: Engine, cfg: PlatformConfig, day: dt.date) -> dict[str, 
             BookSpec(sid, sid, _maker(cls, cfg.strategy_params(sid), trade_config_hash(cfg, sid)))
         )
     rej: list[tuple[str, dt.datetime, str]] = []
-    results = simulate(cfg, ds, books, {U: views}, pricer, day, day, reject_log=rej)
-    bt = _bt_trades(results)
+    results = simulate(cfg, ds, books, {U: views}, pricer, a, b, reject_log=rej)
+    return _bt_trades(results), rej, days
+
+
+def run_daily_check(db: Engine, cfg: PlatformConfig, day: dt.date) -> dict[str, Any]:
+    sids = _active_ids(db)
+    got = backtest(db, cfg, sids, day, day)
+    if got is None or day not in got[2]:
+        return {"day": str(day), "skipped": "no NIFTY candles stored for this day"}
+    bt, rej, _ = got
     real, _ = _real_trades(db, day, "SHADOW:%")
     real = [t for t in real if t.strategy in sids]
     diffs = compare(
