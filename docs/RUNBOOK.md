@@ -208,6 +208,17 @@ Backtest, **Ledger**, **Events**, **Strategies** (read-only), **Review** and **C
 option chain and switching strategies on/off stay in the trading dashboard on **8600**,
 which runs with the engine on trading days from 08:50.
 
+## 3.5 Twin test: the live engine against the backtester (any time outside market hours)
+```
+sudo algo-tool twin                                   # the unseen period to yesterday
+sudo algo-tool twin --from 2025-12-18 --to 2026-12-03 # the whole year, ~15 minutes
+```
+Every stored day goes through the real engine and through the backtester; their trades
+are matched one by one. The summary prints matched/compared and a count per kind of
+difference; `reports/twin/twin_<from>_<to>.csv` has one row per difference with the
+engine's and the backtester's entry, exit and ₹. A clean run ends "match_pct": 100.0.
+Send me the .csv (or the .json) when it is not 100%.
+
 ## 4. Start, stop, update
 
 - Status: `systemctl status algo-engine algo-watchdog`

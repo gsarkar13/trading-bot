@@ -293,6 +293,7 @@ class TradingEngine:
         self.gap_until: dict[str, dt.datetime] = {}
         self.last_exit: dict[str, dt.datetime] = {}
         self.taken_this_candle: dict[tuple[str, dt.datetime], str] = {}
+        self._shadow_trades: dict[tuple[str, dt.date], int] = {}  # (book, day) -> entries
         self._last_foreign_check: dt.datetime | None = None
         self._last_heartbeat: dt.datetime | None = None
         self.tags = TagSource(self.iid, to_ist(now()).date())
@@ -890,13 +891,19 @@ class TradingEngine:
             self._record(uid, slot, sig, checklist, size.skip_reason)
             return
         opened = False
-        # shadow book: unconstrained except one position per underlying in that book
+        # shadow book: the strategy on its own, with the rules its backtest used (one
+        # position per underlying, cooldown after an exit, max trades a day) and nothing
+        # shared with other strategies; the gate is computed from it
         sb = shadow_book(slot.id)
         if self._open_on(sb, u):
             checklist["shadow"] = "POSITION_OPEN"
+        elif (sblock := self._shadow_block(sb, now)) is not None:
+            checklist["shadow"] = sblock
         else:
             await self._open(sb, Mode.PAPER, slot, sig, key, depth, size.lots, trigger, uid)
             checklist["shadow"] = "OPENED"
+            day = to_ist(now).date()
+            self._shadow_trades[(sb, day)] = self._shadow_trades.get((sb, day), 0) + 1
             opened = True
         # portfolio book
         mode, why = self._mode_for(slot, row)
@@ -914,6 +921,19 @@ class TradingEngine:
         if opened:
             slot.plugin.on_trade_opened(sig)
         self._record(uid, slot, sig, checklist, outcome)
+
+    def _shadow_block(self, sb: str, now: dt.datetime) -> str | None:
+        """The backtest's per-book rules (twin test, D88): cooldown and trades a day."""
+        r = self.cfg.risk
+        last = self.last_exit.get(sb)
+        if last is not None and now - last < dt.timedelta(minutes=r.cooldown_minutes_after_exit):
+            return "COOLDOWN"
+        day = to_ist(now).date()
+        if self._shadow_trades.get((sb, day), 0) >= r.max_trades_per_day:
+            return "MAX_TRADES_PER_DAY"
+        for k in [k for k in self._shadow_trades if k[1] < day]:
+            del self._shadow_trades[k]  # bounded: only today's counts are kept
+        return None
 
     def _open_on(self, book: str, u: str) -> bool:
         return any(p.book == book and p.signal.underlying == u for p in self.positions.values())

@@ -36,7 +36,9 @@ def entry_block_reason(now: dt.datetime, tg: TimeGuards) -> str | None:
         return "market closed"
     if tg.no_entry_start <= t < tg.no_entry_end:
         return f"no entries {tg.no_entry_start:%H:%M}-{tg.no_entry_end:%H:%M}"
-    if t > tg.last_entry:
+    # minutes, as the backtest counts them: the 14:45 candle's entry (a few seconds
+    # after its open) is still allowed when last_entry is 14:45 (found by the twin test)
+    if t.replace(second=0, microsecond=0) > tg.last_entry:
         return f"no new entries after {tg.last_entry:%H:%M}"
     return None
 
