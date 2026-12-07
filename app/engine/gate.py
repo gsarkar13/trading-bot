@@ -197,8 +197,13 @@ def override(db: Engine, sid: str, typed: str, by: str, now: dt.datetime, instan
 
 
 def evaluate_all(db: Engine, cfg: PlatformConfig, now: dt.datetime) -> list[GateResult]:
+    from app.strategies.registry import get_plugin
+
     out = []
     for e in cfg.strategies:
+        cls = get_plugin(e.id)
+        if cls is not None and cls.paper_only:
+            continue  # the test pilot (D89) is never gated: it can never trade money
         r = evaluate(db, cfg, e.id, now)
         record(db, cfg, r, now, cfg.instance.instance_id)
         out.append(r)

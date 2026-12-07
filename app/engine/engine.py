@@ -232,6 +232,14 @@ def shadow_book(sid: str) -> str:
     return f"SHADOW:{sid}"
 
 
+TEST_BOOK = "TEST"  # the test pilot's book (D89)
+
+
+def virtual_book(book: str) -> bool:
+    """Books that never touch money or the shared limits: shadow books and TEST."""
+    return book.startswith("SHADOW:") or book == TEST_BOOK
+
+
 # ---------------------------------------------------------------- the engine
 class TradingEngine:
     def __init__(
@@ -890,6 +898,17 @@ class TradingEngine:
         if size.skip_reason:
             self._record(uid, slot, sig, checklist, size.skip_reason)
             return
+        if slot.plugin.paper_only:  # the test pilot (D89): the TEST book and nothing else
+            if self._open_on(TEST_BOOK, u):
+                outcome = "TEST: position open"
+            else:
+                await self._open(
+                    TEST_BOOK, Mode.PAPER, slot, sig, key, depth, size.lots, trigger, uid
+                )
+                slot.plugin.on_trade_opened(sig)
+                outcome = "TEST: OPENED (paper exerciser, not a strategy)"
+            self._record(uid, slot, sig, checklist, outcome)
+            return
         opened = False
         # shadow book: the strategy on its own, with the rules its backtest used (one
         # position per underlying, cooldown after an exit, max trades a day) and nothing
@@ -1072,7 +1091,7 @@ class TradingEngine:
         if mode is Mode.SEMI and self.semi is not None and cmds:
             first = cmds[0]
             self.semi.plan_stop(getattr(first, "tag", ""), trigger, m._sl_limit())
-        if not book.startswith("SHADOW:"):
+        if not virtual_book(book):
             self._breakers(book).record_entry(now)
         await router.execute(puid, cmds)
         self.alerts.emit(
@@ -1111,7 +1130,7 @@ class TradingEngine:
                 )
             )
             s.commit()
-        if self.on_signal is not None:
+        if self.on_signal is not None and not slot.plugin.paper_only:
             snap: dict[str, object] = {
                 "strategy": slot.id,
                 "underlying": sig.underlying,
@@ -1333,7 +1352,7 @@ class TradingEngine:
             self.store.forget(self._recent.pop(puid).machine)
             self._booked.pop(puid, None)
         # unrealized P&L can trip a breaker while a trade is open
-        for book in {p.book for p in self.positions.values() if not p.book.startswith("SHADOW")}:
+        for book in {p.book for p in self.positions.values() if not virtual_book(p.book)}:
             self._breakers(book).check(now, self._unrealized(book))
 
     def _unrealized(self, book: str) -> Decimal:

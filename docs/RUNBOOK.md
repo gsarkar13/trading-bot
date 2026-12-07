@@ -219,6 +219,12 @@ difference; `reports/twin/twin_<from>_<to>.csv` has one row per difference with 
 engine's and the backtester's entry, exit and ₹. A clean run ends "match_pct": 100.0.
 Send me the .csv (or the .json) when it is not 100%.
 
+## 3.6 The test pilot (paper only, not a strategy)
+Strategies tab → **TEST PILOT** → on. From 09:45 to 14:30 it opens a trade every 30
+minutes in its own **TEST** book (paper only: never real money, no gate, outside the
+limits and your P&L, no Telegram messages). Its trades appear in the Ledger and the
+journal under the TEST book; they exist only to exercise the system every day.
+
 ## 4. Start, stop, update
 
 - Status: `systemctl status algo-engine algo-watchdog`

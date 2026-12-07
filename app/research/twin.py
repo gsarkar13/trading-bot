@@ -755,7 +755,14 @@ def run_twin(
             update={"contracts": cfg.contracts.model_copy(update={"max_spread_pct": 100.0})}
         )
         notes.append("The option spread check is off (modelled quotes); --keep-spread-check.")
-    sids = list(strategy_ids or [e.id for e in cfg.strategies if get_plugin(e.id) is not None])
+    sids = list(
+        strategy_ids
+        or [
+            e.id
+            for e in cfg.strategies
+            if (cls := get_plugin(e.id)) is not None and not cls.paper_only  # no test pilot
+        ]
+    )
     ud = ds.per_underlying[U]
     specs = load_specs(REPO_ROOT / "config" / "contracts.yaml")
     cal = ExpiryCalendar(specs[U], ud.trading_days)
