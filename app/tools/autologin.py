@@ -3,7 +3,7 @@
     sudo algo-tool autologin setup fyers       # once: Fyers user id, PIN
     sudo algo-tool autologin setup flattrade   # once: Flattrade user id, password, TOTP key
     sudo algo-tool autologin status            # what is stored (never the values)
-    sudo algo-tool autologin run [--force]     # what the 08:35 timer runs
+    sudo algo-tool autologin run [--force]     # the 07:00 timer (retries to 08:35)
     sudo algo-tool autologin forget fyers|flattrade
 
 Fyers: the official 15-day refresh token (saved by every link login) + the PIN gives a
@@ -11,7 +11,8 @@ new token each day without a browser, so the link login is needed once every 15 
 Flattrade: user id + password + TOTP, the same requests as its login page.
 The credentials are typed on the server (hidden input) and stored ENCRYPTED in the vault;
 they are never shown, logged, sent to Telegram or AI. The timer (algo-autologin.timer,
-08:35 IST on weekdays) logs in on trading days and tells you on Telegram how it went.
+07:00 IST on weekdays, retried until 08:35) logs in on trading days and tells you on
+Telegram how it went.
 
 Lockout safety: if a broker REFUSES (wrong PIN/password, blocked account), automatic
 logins for that broker stop for the day (a marker file in data/autologin/) and you get the
@@ -130,6 +131,23 @@ def flattrade_login(sec: Any, vault: Any, creds: dict[str, str]) -> dt.datetime:
     return finish(code, sec, vault)
 
 
+def logged_in_today(provider: str, vault: Any, now: dt.datetime) -> bool:
+    """A token obtained after today's 05:00-06:00 IST reset that has not expired yet."""
+    if provider != "flattrade":
+        return False
+    from app.adapters.flattrade.auth import VAULT_KEY, FlattradeToken
+
+    raw = vault.get(VAULT_KEY)
+    if not raw:
+        return False
+    try:
+        t = FlattradeToken.from_json(raw)
+    except Exception:
+        return False
+    reset = dt.datetime.combine(now.astimezone(IST).date(), dt.time(6, 0), IST)
+    return t.obtained_at >= reset and t.expires_at > now
+
+
 def run(
     cfg: Any, sec: Any, vault: Any, now: dt.datetime, force: bool, only: str | None
 ) -> list[str]:
@@ -148,6 +166,8 @@ def run(
         raw = vault.get(key)
         if not raw:
             continue
+        if not force and logged_in_today(provider, vault, now):
+            continue  # an earlier run today already did it (the timer retries, D101)
         mark = refused_marker(provider, today)
         if mark.exists() and not force:
             out.append(f"⏸ {provider}: automatic login stopped today after a refusal")

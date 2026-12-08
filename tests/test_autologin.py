@@ -250,7 +250,9 @@ def test_timer_units_run_before_the_engine_and_need_the_vault() -> None:
 
     d = REPO_ROOT / "deploy" / "linux"
     t = (d / "algo-autologin.timer").read_text()
-    assert "Mon..Fri *-*-* 08:35:00 Asia/Kolkata" in t and "Persistent=true" in t
+    for hm in ("07:00", "07:30", "08:00", "08:35"):  # D101: 07:00, retried before 08:50
+        assert f"Mon..Fri *-*-* {hm}:00 Asia/Kolkata" in t
+    assert "Persistent=true" in t
     u = (d / "algo-autologin.service").read_text()
     assert "ConditionPathExists=/run/algo/vault.env" in u and "autologin run" in u
     assert (
@@ -289,3 +291,34 @@ def test_tool_logging_never_prints_the_bot_token() -> None:
     logging.getLogger("autologin").info("done")
     out = buf.getvalue()
     assert "AAFakeTokenValue_xyz" not in out and "done" in out
+
+
+def test_a_retry_skips_a_broker_already_logged_in_today(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """D101: the timer retries until 08:35; once today's Flattrade token exists the later
+    runs do nothing (no second login, no Telegram line)."""
+    from app.adapters.flattrade.auth import VAULT_KEY, FlattradeToken
+
+    monkeypatch.setattr(tool, "STATE", tmp_path)
+    v = FakeVault()
+    v.put(
+        tool.KEYS["flattrade"],
+        json.dumps({"user_id": "U", "password": "p", "totp_secret": RFC_SECRET}),
+    )
+    now = dt.datetime(2026, 12, 9, 2, 0, tzinfo=dt.UTC)  # 07:30 IST
+    tries: list[str] = []
+
+    def ok(*a: Any) -> dt.datetime:
+        tries.append("x")
+        exp = now + dt.timedelta(hours=20)
+        v.put(VAULT_KEY, FlattradeToken("T", "U", now, exp).to_json())
+        return exp
+
+    monkeypatch.setattr(tool, "flattrade_login", ok)
+    assert tool.run(None, None, v, now, force=False, only=None)[0].startswith("✅")
+    later = now + dt.timedelta(minutes=30)
+    assert tool.run(None, None, v, later, force=False, only=None) == [] and tries == ["x"]
+    yesterday = FlattradeToken("T", "U", now - dt.timedelta(days=1), now + dt.timedelta(hours=1))
+    v.put(VAULT_KEY, yesterday.to_json())  # obtained before today's reset: log in again
+    assert tool.run(None, None, v, later, force=False, only=None)[0].startswith("✅")

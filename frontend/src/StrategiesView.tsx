@@ -9,6 +9,85 @@ interface GateRow { strategy: string; passed: boolean; overridden: boolean; metr
 const FILTERS = ["On", "All", "Attention"] as const;
 const NEED = 40; // gate: paper trades needed (config gate.min_paper_trades)
 
+type Ask = { title: string; body: string; typed?: string; go: () => Promise<unknown> };
+
+function Confirm({ ask, done }: { ask: Ask; done: () => void }) {
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const ok = !ask.typed || typed.trim().toUpperCase() === ask.typed;
+  return (
+    <div className="fixed inset-0 z-30 flex items-end justify-center bg-black/60 p-3 sm:items-center" role="dialog" aria-modal="true">
+      <div className="w-full max-w-md space-y-3 rounded-2xl border border-[#3b4a7a] bg-[#131a33] p-4">
+        <h2 className="text-base font-extrabold">{ask.title}</h2>
+        <p className="whitespace-pre-line text-sm muted">{ask.body}</p>
+        {ask.typed && (
+          <label className="flex items-center gap-2 text-xs muted">
+            Type {ask.typed}
+            <input className="inp flex-1" autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} />
+          </label>
+        )}
+        <div className="flex gap-2">
+          <button className="btn flex-1" onClick={done}>Cancel</button>
+          <button className={`${ask.typed ? "btn-red" : "btn"} flex-1 !bg-emerald-600 !text-white`} disabled={!ok || busy}
+            onClick={() => { setBusy(true); ask.go().catch(() => undefined).finally(() => { setBusy(false); done(); }); }}>
+            {busy ? "Working…" : "Confirm"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** One tap for the whole paper batch (D101): on/off and PAPER/LIVE, each confirmed. */
+function BatchCard({ rows, act, readOnly }: { rows: StrategyRow[]; act: (p: Promise<unknown>) => void; readOnly: boolean }) {
+  const [ask, setAsk] = useState<Ask | null>(null);
+  if (rows.length === 0) return null;
+  const allOn = rows.every((r) => r.active);
+  const someOn = rows.some((r) => r.active);
+  const live = rows.every((r) => r.requested_mode === "LIVE");
+  const names = rows.map((r) => `• ${r.name}`).join("\n");
+  const busy = rows.filter((r) => r.exposed).map((r) => r.name);
+  const all = (f: (r: StrategyRow) => Promise<unknown>) =>
+    Promise.allSettled(rows.filter((r) => !r.exposed).map(f)).then((res) => {
+      const bad = res.filter((x) => x.status === "rejected").length;
+      if (bad) throw new Error(`${bad} could not change`);
+    });
+  const setOn = (v: boolean) => setAsk({
+    title: v ? `Switch ON all ${rows.length} paper strategies?` : `Switch OFF all ${rows.length} paper strategies?`,
+    body: `${names}${busy.length ? `\n\nSkipped while they hold a position: ${busy.join(", ")}` : ""}`,
+    go: () => { const p = all((r) => post(`/api/strategies/${r.id}/active`, { active: v })); act(p); return p; },
+  });
+  const setMode = (m: Mode) => setAsk({
+    title: m === "LIVE" ? "Request LIVE (real money) for the batch?" : "Put the batch back to PAPER?",
+    body: m === "LIVE"
+      ? "Real orders start only for strategies whose gate has passed, after you raise today's mode to LIVE and arm real money (More > Controls). Until then they keep trading on paper."
+      : "Every strategy in the batch goes back to paper trading.",
+    typed: m === "LIVE" ? "LIVE" : undefined,
+    go: () => { const p = all((r) => post(`/api/strategies/${r.id}/mode`, { mode: m })); act(p); return p; },
+  });
+  return (
+    <section className="space-y-3 rounded-2xl p-4" style={{ background: allOn ? "#065f46" : "#1e1b4b" }}>
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <div className="text-base font-extrabold">Paper batch · {rows.length} strategies</div>
+          <div className="text-xs opacity-80">{allOn ? "All on" : someOn ? `${rows.filter((r) => r.active).length} of ${rows.length} on` : "All off"}</div>
+        </div>
+        <Toggle label="Whole batch on/off" on={allOn} disabled={readOnly} onChange={(v) => setOn(v)} />
+      </div>
+      {!readOnly && (
+        <div className="flex items-center gap-2">
+          <span className="text-xs opacity-80">Trades as</span>
+          {(["PAPER", "LIVE"] as Mode[]).map((m) => (
+            <button key={m} onClick={() => setMode(m)}
+              className={`pill px-4 py-2 ${(m === "LIVE") === live ? (m === "LIVE" ? "bg-red-600 text-white" : "bg-white text-[#064e3b]") : "bg-black/20"}`}>{m}</button>
+          ))}
+        </div>
+      )}
+      {ask && <Confirm ask={ask} done={() => setAsk(null)} />}
+    </section>
+  );
+}
+
 export function StrategiesView({ onError, readOnly = false }: { onError: (m: string) => void; readOnly?: boolean }) {
   const [rows, setRows] = useState<StrategyRow[]>([]);
   const [gate, setGate] = useState<Record<string, GateRow>>({});
@@ -32,6 +111,7 @@ export function StrategiesView({ onError, readOnly = false }: { onError: (m: str
         <h1 className="text-xl font-extrabold">Strategies</h1>
         <span className="text-xs muted">{on} on · {coded.length - on} off</span>
       </div>
+      <BatchCard rows={coded.filter((r) => r.stage.toLowerCase() === "paper" && r.id !== "test_pilot")} act={act} readOnly={readOnly} />
       {readOnly && <div className="card text-xs text-amber-300">Read-only after hours. Switch strategies in the trading dashboard (port 8600) on trading days.</div>}
       <div className="flex gap-1.5">
         {FILTERS.map((x) => (

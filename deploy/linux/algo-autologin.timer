@@ -1,9 +1,12 @@
 [Unit]
-Description=08:35 IST on weekdays: log in to the brokers (after Fyers' 06:30 and Flattrade's 06:00 token reset, before the 08:50 engine start)
+Description=07:00 IST on weekdays, retried 07:30/08:00/08:35: log in to the brokers (after Flattrade's 05:00-06:00 token reset, well before the 08:50 engine start; a broker already logged in today is skipped, D101)
 
 [Timer]
+OnCalendar=Mon..Fri *-*-* 07:00:00 Asia/Kolkata
+OnCalendar=Mon..Fri *-*-* 07:30:00 Asia/Kolkata
+OnCalendar=Mon..Fri *-*-* 08:00:00 Asia/Kolkata
 OnCalendar=Mon..Fri *-*-* 08:35:00 Asia/Kolkata
-# a server that was off at 08:35 logs in as soon as it is back
+# a server that was off at those times logs in as soon as it is back
 Persistent=true
 
 [Install]
