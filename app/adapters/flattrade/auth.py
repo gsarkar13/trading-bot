@@ -20,6 +20,7 @@ from urllib.parse import parse_qs, urlparse
 import httpx2 as httpx
 
 from app.adapters.base import AdapterError, AuthExpiredError
+from app.core.net import ipv4_transport
 from app.core.timeutil import IST
 
 AUTH_URL = "https://auth.flattrade.in/?app_key={key}"
@@ -70,7 +71,7 @@ def exchange(
         "request_code": request_code,
         "api_secret": security_hash(api_key, request_code, api_secret),
     }
-    c = client or httpx.Client(timeout=15)
+    c = client or httpx.Client(timeout=15, transport=ipv4_transport())  # D98: IPv4 only
     try:
         r = c.post(
             TOKEN_URL, content=json.dumps(body), headers={"Content-Type": "application/json"}
@@ -83,8 +84,22 @@ def exchange(
         raise FlattradeLoginError(f"token request: HTTP {r.status_code}") from None
     if d.get("status") != "Ok" or not d.get("token"):
         # e.g. not from the registered static IP, expired request code
-        raise FlattradeLoginError(f"login refused: {str(d.get('emsg') or 'no token')[:120]}")
+        msg = str(d.get("emsg") or "no token")[:120]
+        if "INVALID_IP" in msg.upper():
+            msg += (
+                f" (this server reaches Flattrade from {public_ipv4(c)}; the API key's "
+                "Primary IP at wall.flattrade.in > Pi must be exactly that, and the key Active)"
+            )
+        raise FlattradeLoginError(f"login refused: {msg}")
     return str(d["token"]), str(d.get("client") or "")
+
+
+def public_ipv4(c: httpx.Client) -> str:
+    """The IPv4 address the internet sees for this server (for an INVALID_IP hint)."""
+    try:
+        return c.get("https://checkip.amazonaws.com", timeout=5).text.strip()[:45] or "?"
+    except Exception:
+        return "an address that could not be checked"
 
 
 def token_expiry(obtained_at: dt.datetime) -> dt.datetime:

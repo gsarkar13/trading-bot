@@ -23,6 +23,7 @@ from typing import Any
 import httpx2 as httpx
 
 from app.adapters.fyers.autologin import AutoLoginError, LoginRefused
+from app.core.net import ipv4_transport
 from app.core.totp import seconds_left, totp
 
 API = "https://authapi.flattrade.in"
@@ -54,7 +55,7 @@ def login_request_code(
     sleep: Callable[[float], None] = time.sleep,
     now: Callable[[], float] = time.time,
 ) -> str:
-    c = client or httpx.Client(timeout=20, headers=HEADERS)
+    c = client or httpx.Client(timeout=20, headers=HEADERS, transport=ipv4_transport())  # D98
     try:
         r = c.post(f"{API}/auth/session", headers=HEADERS)
     except httpx.HTTPError as e:

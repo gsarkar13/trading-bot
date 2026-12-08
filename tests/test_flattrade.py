@@ -336,3 +336,20 @@ def test_poller_turns_book_changes_into_events() -> None:
         assert [(e.kind, e.cum_filled) for e in events] == [("ack", 0), ("fill", 30), ("fill", 65)]
 
     asyncio.run(go())
+
+
+def test_flattrade_connects_over_ipv4_and_explains_invalid_ip() -> None:
+    """D98: a server with IPv6 too must reach Flattrade from its registered IPv4; an
+    INVALID_IP refusal names the address Flattrade saw."""
+    from app.core.net import IPV4_ANY, ipv4_async_transport, ipv4_transport
+
+    assert ipv4_transport()._pool._local_address == IPV4_ANY
+    assert ipv4_async_transport()._pool._local_address == IPV4_ANY
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.host == "checkip.amazonaws.com":
+            return httpx.Response(200, text="13.127.250.122\n")
+        return httpx.Response(200, json={"status": "Not_Ok", "emsg": "Invalid Input : INVALID_IP"})
+
+    with pytest.raises(auth.FlattradeLoginError, match=r"from 13\.127\.250\.122;.*Primary IP"):
+        auth.exchange("K", "RC", "S", httpx.Client(transport=httpx.MockTransport(handler)))
