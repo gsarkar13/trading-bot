@@ -56,8 +56,11 @@ class Watchdog:
         flatten_offline: Callable[..., Awaitable[list[FlattenReport]]] = flatten_paper_books,
         login_link: Callable[[], str | None] = lambda: None,
         finish_login: Callable[[str], Awaitable[str]] | None = None,
+        other_data_login: Callable[[], bool] | None = None,
     ) -> None:
         self.cfg, self.db, self.link, self.now = cfg, db, link, now
+        # a data login that is not a Fyers link login, e.g. Flattrade's 07:00 one (D102)
+        self.other_data_login = other_data_login
         self.lock_path, self.paper_dir, self.quote = lock_path, paper_dir, quote
         self.is_trading_day, self.kill, self.flatten_offline = is_trading_day, kill, flatten_offline
         self.bot = Bot(
@@ -72,7 +75,7 @@ class Watchdog:
         with Session(db) as s:
             self.last_event_id = int(s.scalar(select(func.max(EventLog.id))) or 0)
         self.heartbeat_alerted = False
-        self.waiting_login = False  # the engine hasn't started today and no Fyers login yet
+        self.waiting_login = False  # the engine hasn't started today and no data login yet
         self.login_seen_at: dt.datetime | None = None
         self.reminded_on: dt.date | None = None
         # automatic restarts are off (D82): say once a day when one is needed
@@ -162,6 +165,12 @@ class Watchdog:
             await self.bot.say(msg)
 
     def _has_data_login(self, now: dt.datetime) -> bool:
+        if self.other_data_login is not None:
+            try:
+                if self.other_data_login():
+                    return True
+            except Exception:
+                log.exception("data-login check failed")
         with Session(self.db) as s:
             row = s.scalar(
                 select(LoginSession.id)
@@ -317,7 +326,7 @@ def main() -> int:  # pragma: no cover - needs Telegram
     from app.db.session import make_engine
     from app.services.recorder import is_trading_day
     from app.telegram.api import TelegramApi
-    from app.tools.flatten import _fyers_quote_fn
+    from app.tools.flatten import _market_quote_fn
 
     setup_logging(Path("logs") / f"watchdog-{dt.datetime.now(IST):%Y%m%d}.log")
     cfg = load_config()
@@ -329,8 +338,12 @@ def main() -> int:  # pragma: no cover - needs Telegram
     tg = TelegramApi(sec.telegram_bot_token.get_secret_value())
     link = EngineLink(cfg.dashboard.port, Path("data") / "local_api.token")
 
+    fns: list[object] = []  # built on the first /flatten, then reused (masters, login)
+
     async def quote(key):  # type: ignore[no-untyped-def]
-        return await _fyers_quote_fn(cfg)(key)
+        if not fns:
+            fns.append(await asyncio.to_thread(_market_quote_fn, cfg))
+        return await fns[0](key)  # type: ignore[operator]
 
     wd = Watchdog(
         cfg,
@@ -345,6 +358,7 @@ def main() -> int:  # pragma: no cover - needs Telegram
         login_link=_login_link_fn(sec),
         finish_login=_finish_login_fn(cfg, sec),
         flatten_offline=_offline_everything(cfg),
+        other_data_login=_flattrade_data_login_fn(cfg, sec),
     )
 
     async def both() -> None:
@@ -373,6 +387,23 @@ def _offline_everything(cfg: PlatformConfig) -> Callable[..., Awaitable[list[Fla
 
 
 _LOGIN_STATE: dict[str, str] = {}
+
+
+def _flattrade_data_login_fn(cfg: PlatformConfig, sec: object) -> Callable[[], bool] | None:
+    # pragma: no cover - needs the vault
+    """True when Flattrade serves market data (D102) and logged in today."""
+    if "flattrade" not in cfg.routing.live_ticks:
+        return None
+    from app.adapters.fyers.session import open_vault
+    from app.config.secrets import Secrets
+    from app.tools.autologin import logged_in_today
+
+    assert isinstance(sec, Secrets)
+
+    def ok() -> bool:
+        return logged_in_today("flattrade", open_vault(sec), dt.datetime.now(dt.UTC))
+
+    return ok
 
 
 def _login_link_fn(sec: object) -> Callable[[], str | None]:  # pragma: no cover

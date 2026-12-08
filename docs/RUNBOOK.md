@@ -125,9 +125,9 @@ often you can change it, so register the server's IP once and keep it.
 
 | Time (IST) | What happens | You |
 |---|---|---|
-| 08:45 | Telegram: login reminder with links | tap the Fyers link, log in, paste the address you land on to the bot |
-| | Flattrade (only for LIVE) | tap `/login`… or on the server: `sudo algo-tool login_flattrade` (Flattrade issues the token only to the server's IP) |
-| 08:50 | engine starts (timer) | nothing |
+| 07:00 (retries 07:30, 08:00, 08:35) | Flattrade logs in by itself; it serves market data AND orders (D101, D102) | nothing |
+| 08:45 | Telegram login reminder, **only if no data broker is logged in** (Flattrade failed) | tap the Fyers link (the backup data broker) |
+| 08:50 | engine starts (timer) on Flattrade data, else Fyers; Telegram says which | nothing |
 | after logins | arming summary (only if a gate passed) | to use real money today: `/arm`, send back the 4-digit code |
 | 09:15–15:10 | paper / real trading by the rules | watch, or not |
 | 15:10 | everything intraday squared off | nothing |
@@ -147,7 +147,12 @@ vault - type them only there, never in chat:
     sudo algo-tool autologin setup flattrade   # Flattrade user id, password, TOTP key
     sudo algo-tool autologin run --force       # test now: the result also goes to Telegram
 
-**Fyers** needs your own login each trading day (D86: Fyers disabled its refresh-token API
+**Market data comes from Flattrade (D102)**, so a normal day needs no tap at all. Check it
+once after an update (any time; best between 09:15 and 15:30):
+
+    sudo algo-tool flattrade_probe   # session, history, quotes, 20 s of live feed
+
+**Fyers is now only the backup** (used when the Flattrade login failed). It needs your own login each trading day (D86: Fyers disabled its refresh-token API
 to comply with SEBI, and its web login has an anti-bot check): tap the Telegram login link
 when the 08:45 reminder comes. **One tap, no pasting (D87):** run once
 `sudo bash deploy/linux_fyers_redirect.sh` and follow its three printed steps (set the
