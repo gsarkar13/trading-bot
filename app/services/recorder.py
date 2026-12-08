@@ -470,8 +470,8 @@ class Recorder:
                         out[key.canonical] = key
         return out
 
-    def end_of_day(self, bytes_at_start: int) -> dict[str, Any]:
-        rest: dict[str, int] = {}
+    def _series(self) -> list[tuple[InstrumentKey, str, bool, str]]:
+        """(key, symbol, continuous, store key) of every series downloaded by REST."""
         series: list[tuple[InstrumentKey, str, bool, str]] = []
         for u in self.underlyings:
             series.append((InstrumentKey.index(u), UNDERLYING_SYMBOL[u], False, f"INDEX|{u}"))
@@ -481,6 +481,29 @@ class Recorder:
         series.append(
             (InstrumentKey.index("INDIAVIX"), "NSE:INDIAVIX-INDEX", False, "INDEX|INDIAVIX")
         )
+        return series
+
+    def catch_up(self, now: dt.datetime) -> dict[str, int]:
+        """Late start (D100): today's 1-minute index, futures and VIX candles from 09:15 up
+        to the last COMPLETED minute, so the strategies warm up on the whole day (its open,
+        opening ranges, VWAP, high/low) instead of treating the start time as the open."""
+        out: dict[str, int] = {}
+        for _key, sym, cont, store_key in self._series():
+            if not (store_key.startswith(("INDEX|", "FUTC|"))):
+                continue  # the plain future is only needed for the end-of-day record
+            try:
+                bars = self.client.history(sym, "1", self.day, self.day, cont_flag=cont)
+            except Exception as e:
+                out[store_key] = -1
+                log.warning("catch-up history %s failed: %s", store_key, e)
+                continue
+            done = [b for b in bars if b.ts + dt.timedelta(minutes=1) <= now]
+            out[store_key] = upsert_bars(self.engine, store_key, "1m", HIST_SOURCE, done)
+        return out
+
+    def end_of_day(self, bytes_at_start: int) -> dict[str, Any]:
+        rest: dict[str, int] = {}
+        series = self._series()
         for _key, sym, cont, store_key in series:
             for tf, res in (("1m", "1"), ("1d", "D")):
                 try:

@@ -338,3 +338,48 @@ def test_expiry_day_downloads_the_expiring_strikes_around_the_day(
     assert min(strikes) >= 23960 and max(strikes) <= 24110
     assert {k.option_type.value for k in keys.values() if k.option_type} == {"CE", "PE"}
     assert rec_for(DAY)._expiry_day_option_keys() == {}  # not an expiry day
+
+
+def test_late_start_fetches_todays_completed_candles(
+    migrated_engine: Engine, tmp_path: Path
+) -> None:
+    """D100: an engine started after the open first stores today's 1-minute candles (only
+    minutes that have closed) and warms the strategies up on them, so the day's open,
+    opening ranges and VWAP are right."""
+    from app.config.loader import load_config
+    from app.core.timeutil import IST
+    from app.data.bars import Bar
+    from app.data.store import upsert_bars
+    from app.engine.history import warmup_views
+
+    sm = smap()
+    now = dt.datetime.now(dt.UTC)
+    rec = Recorder(
+        migrated_engine,
+        FakeClient(),
+        sm,
+        lambda *a: None,
+        day=DAY,
+        underlyings=("NIFTY",),
+        chain_interval_s=30,
+        n_strikes=1,
+        start=now,
+        stop=now,
+        db_path=tmp_path / "x.db",
+    )
+    open_ = dt.datetime.combine(DAY, dt.time(9, 15), IST)
+    assert rec.catch_up(open_ + dt.timedelta(seconds=30))["INDEX|NIFTY"] == 0  # not closed
+    got = rec.catch_up(open_ + dt.timedelta(minutes=5))
+    assert got["INDEX|NIFTY"] == 1 and got["FUTC|NIFTY"] == 1 and got["INDEX|INDIAVIX"] == 1
+    # yesterday plus today's 09:15-09:19; a view only for minutes closed by `until`
+    y = dt.datetime.combine(DAY - dt.timedelta(days=3), dt.time(9, 15), IST)
+    bars = [Bar(y + dt.timedelta(minutes=i), 1, 2, 0.5, 1.5) for i in range(30)]
+    bars += [Bar(open_ + dt.timedelta(minutes=i), 1, 2, 0.5, 1.5) for i in range(5)]
+    upsert_bars(migrated_engine, "INDEX|NIFTY", "1m", "fyers_hist", bars)
+    until = open_ + dt.timedelta(minutes=3, seconds=5)  # 09:15-09:17 closed, 09:18 not
+    views, _ = warmup_views(load_config(), migrated_engine, ("NIFTY",), DAY, 10, until)
+    last = views["NIFTY"][-1].bar.ts
+    assert last == open_ + dt.timedelta(minutes=2)
+    assert views["NIFTY"][-1].new_session is False and views["NIFTY"][-3].new_session
+    old, _ = warmup_views(load_config(), migrated_engine, ("NIFTY",), DAY, 10)
+    assert old["NIFTY"][-1].bar.ts < open_  # without `until`: yesterday's only, as before
