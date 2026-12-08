@@ -84,7 +84,18 @@ def exchange(
         raise FlattradeLoginError(f"token request: HTTP {r.status_code}") from None
     if d.get("status") != "Ok" or not d.get("token"):
         # e.g. not from the registered static IP, expired request code
-        msg = str(d.get("emsg") or "no token")[:120]
+        msg = str(d.get("emsg") or "")[:120]
+        if not msg:
+            # Flattrade gave no reason (seen when the API secret does not belong to the API
+            # key): say what came back, and the lengths of what was sent (never the values)
+            state = d.get("status") or d.get("stat") or "-"
+            msg = (
+                f"no token (HTTP {r.status_code}, status {str(state)[:20]}, fields "
+                f"{','.join(sorted(map(str, d))[:8])}; API key {len(api_key)} chars, API "
+                f"secret {len(api_secret)} chars"
+                f"{', with spaces' if ' ' in api_secret + api_key else ''}"
+                "; re-enter both with: sudo algo-tool configure_host --flattrade)"
+            )
         if "INVALID_IP" in msg.upper():
             msg += (
                 f" (this server reaches Flattrade from {public_ipv4(c)}; the API key's "
