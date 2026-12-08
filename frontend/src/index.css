@@ -2,11 +2,20 @@
 @tailwind components;
 @tailwind utilities;
 
-.card { @apply rounded-lg border border-slate-800 bg-slate-900 p-3; }
-.btn { @apply rounded px-3 py-1.5 text-sm font-medium bg-slate-700 hover:bg-slate-600 disabled:opacity-40; }
-.btn-red { @apply rounded px-3 py-2 text-sm font-bold bg-red-700 hover:bg-red-600 text-white; }
-.pill { @apply rounded-full px-2 py-0.5 text-xs font-medium; }
+/* Algo Desk theme (D97): deep navy, coloured accents, phone first. */
+:root { color-scheme: dark; }
+html, body { background: #0b1020; color: #e8ecf7; }
+body { font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
+
+.card { @apply rounded-2xl border border-[#22305a] bg-[#131a33] p-3; }
+.btn { @apply inline-flex min-h-[40px] items-center justify-center rounded-xl border border-[#3b4a7a] bg-[#1b2547] px-3 text-sm font-semibold text-[#c7d2fe] hover:bg-[#24315e] disabled:opacity-40; }
+.btn-red { @apply inline-flex min-h-[44px] items-center justify-center rounded-xl bg-red-600 px-3 text-sm font-extrabold text-white hover:bg-red-500 disabled:opacity-40; }
+.btn-amber { @apply inline-flex min-h-[40px] items-center justify-center rounded-xl border border-[#7c2d12] bg-[#2a1510] px-3 text-sm font-semibold text-orange-300 hover:bg-[#3a1d14]; }
+.pill { @apply inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold; }
 .tbl { @apply w-full text-left text-xs; }
-.tbl th { @apply px-2 py-1 font-medium text-slate-400 border-b border-slate-800; }
-.tbl td { @apply px-2 py-1 border-b border-slate-800/60 align-top; }
-.inp { @apply rounded bg-slate-800 px-2 py-1 text-sm outline-none focus:ring-1 focus:ring-sky-500; }
+.tbl th { @apply whitespace-nowrap border-b border-[#22305a] px-2 py-1.5 font-semibold text-[#9aa6c4]; }
+.tbl td { @apply border-b border-[#1f2a4d] px-2 py-1.5 align-top; }
+.inp { @apply min-h-[36px] rounded-xl border border-[#2b3963] bg-[#0f1630] px-3 text-sm outline-none focus:ring-2 focus:ring-sky-500; }
+.muted { @apply text-[#9aa6c4]; }
+.up { @apply text-emerald-400; }
+.down { @apply text-orange-400; }

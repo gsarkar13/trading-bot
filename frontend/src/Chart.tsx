@@ -19,8 +19,8 @@ export function Chart({ underlyings }: { underlyings: string[] }) {
     if (!box.current) return;
     const chart: IChartApi = createChart(box.current, {
       height: 300,
-      layout: { background: { type: ColorType.Solid, color: "#0f172a" }, textColor: "#cbd5e1" },
-      grid: { vertLines: { color: "#1e293b" }, horzLines: { color: "#1e293b" } },
+      layout: { background: { type: ColorType.Solid, color: "#131a33" }, textColor: "#cbd5e1" },
+      grid: { vertLines: { color: "#1f2a4d" }, horzLines: { color: "#1f2a4d" } },
       timeScale: {
         timeVisible: true,
         secondsVisible: false,

@@ -45,6 +45,27 @@ def register_history(app: FastAPI, db: Engine, who: Callable[[Request], str]) ->
                     }
         return list(out.values())
 
+    @app.get("/api/daily-check")
+    async def daily_check(date: str | None = None, _: str = Depends(who)) -> dict[str, Any]:
+        """The latest daily check (D90), or one day's: the summary file the end-of-day
+        step wrote (reports/daily_check/<date>.json). {} when there is none yet."""
+        import json
+
+        from app.config.loader import REPO_ROOT
+
+        folder = REPO_ROOT / "reports" / "daily_check"
+        if date is not None:
+            try:
+                files = [folder / f"{dt.date.fromisoformat(date)}.json"]
+            except ValueError:
+                return {}
+        else:
+            files = sorted(folder.glob("????-??-??.json"))[-1:]
+        if not files or not files[0].exists():
+            return {}
+        data: dict[str, Any] = json.loads(files[0].read_text(encoding="utf-8"))
+        return data
+
     @app.get("/api/events")
     async def events(
         category: str | None = None, limit: int = 200, _: str = Depends(who)

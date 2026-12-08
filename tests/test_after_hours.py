@@ -173,3 +173,27 @@ def test_unlock_script_remembers_only_on_request_and_only_a_checked_passphrase()
     for unit in ("algo-watchdog.service", "algo-engine.service", "algo-boot-alert.service"):
         assert "algo-autounlock.service" in (REPO_ROOT / "deploy" / "linux" / unit).read_text()
     assert "enable algo-autounlock.service" in (REPO_ROOT / "deploy" / "linux_setup.sh").read_text()
+
+
+def test_daily_check_endpoint_serves_the_latest_summary(
+    migrated_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D97: the Trades screen shows the latest daily check (both dashboards)."""
+    import json
+
+    import app.config.loader as loader
+
+    d = tmp_path / "reports" / "daily_check"
+    d.mkdir(parents=True)
+    for day, m in (("2026-12-04", 5), ("2026-12-05", 7)):
+        (d / f"{day}.json").write_text(json.dumps({"day": day, "matched": m}), encoding="utf-8")
+    monkeypatch.setattr(loader, "REPO_ROOT", tmp_path)
+    c = TestClient(
+        create_lab_app(
+            load_config(), Auth(hash_password("pw-1234567890")), Jobs(), db=migrated_engine
+        )
+    )
+    c.post("/api/login", json={"password": "pw-1234567890"}, headers={"X-Algo": "1"})
+    assert c.get("/api/daily-check").json() == {"day": "2026-12-05", "matched": 7}
+    assert c.get("/api/daily-check", params={"date": "2026-12-04"}).json()["matched"] == 5
+    assert c.get("/api/daily-check", params={"date": "../etc"}).json() == {}
