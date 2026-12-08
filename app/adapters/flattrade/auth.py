@@ -82,7 +82,10 @@ def exchange(
         d = r.json()
     except ValueError:
         raise FlattradeLoginError(f"token request: HTTP {r.status_code}") from None
-    if d.get("status") != "Ok" or not d.get("token"):
+    # Flattrade's docs show "status", its own Python client reads "stat" (D99): accept a
+    # token whichever key carries the result, unless one of them says it failed
+    state = str(d.get("stat") or d.get("status") or "")
+    if not d.get("token") or state.lower() == "not_ok":
         # e.g. not from the registered static IP, expired request code
         msg = str(d.get("emsg") or "")[:120]
         if not msg:

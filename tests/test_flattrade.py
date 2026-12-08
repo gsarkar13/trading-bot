@@ -365,3 +365,21 @@ def test_a_reasonless_refusal_says_what_came_back_without_secrets() -> None:
         )
     m = str(e.value)
     assert "status Not_Ok" in m and "API secret 14 chars" in m and "SECRETVALUE123" not in m
+
+
+def test_token_reply_with_stat_instead_of_status_is_accepted() -> None:
+    """D99: Flattrade's own client reads `stat`; a token under `stat: Ok` is a success."""
+
+    def ok(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"token": "T0K", "client": "FT1", "stat": "Ok", "emsg": ""})
+
+    assert auth.exchange("K", "RC", "S", httpx.Client(transport=httpx.MockTransport(ok))) == (
+        "T0K",
+        "FT1",
+    )
+
+    def bad(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"token": "T0K", "stat": "Not_Ok", "emsg": "x"})
+
+    with pytest.raises(auth.FlattradeLoginError):
+        auth.exchange("K", "RC", "S", httpx.Client(transport=httpx.MockTransport(bad)))
