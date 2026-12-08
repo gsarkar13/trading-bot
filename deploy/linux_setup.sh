@@ -70,6 +70,13 @@ $nrconf{override_rc}{qr(^algo-)} = 0;
 NR
 fi
 
+echo "== IPv4 first (D98)"
+# Brokers accept orders/logins only from the registered static IPv4. This server may also
+# have IPv6, and broker hosts behind Cloudflare answer IPv6 first, so prefer IPv4 for
+# every program (the Flattrade code also forces IPv4 itself).
+grep -q '^precedence ::ffff:0:0/96' /etc/gai.conf 2>/dev/null \
+  || echo 'precedence ::ffff:0:0/96  100   # algo (D98): prefer IPv4, the broker-registered IP' >> /etc/gai.conf
+
 echo
 echo "Done. Next (docs/RUNBOOK.md 1.4): the guided settings, where you type your keys:"
 echo "  sudo bash $REPO/deploy/linux_configure.sh"
