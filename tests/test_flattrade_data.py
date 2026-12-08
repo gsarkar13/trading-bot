@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import time
 from pathlib import Path
 from typing import Any, ClassVar
 from urllib.parse import unquote
@@ -35,6 +36,7 @@ from app.research.options import bs_price
 
 FIX = Path(__file__).parent / "fixtures"
 NOW = dt.datetime(2026, 11, 30, 5, 0, tzinfo=dt.UTC)  # 10:30 IST, Monday
+FT = int(NOW.timestamp()) - 5  # a feed time just before "now"
 CE = InstrumentKey.option("NIFTY", dt.date(2026, 12, 1), 24000, OptionType.CE)
 
 
@@ -196,15 +198,15 @@ def test_feed_merges_partial_updates_and_uses_the_exchange_time() -> None:
         "v": "1000",
         "oi": "5000",
         "poi": "4000",
-        "ft": "1796104800",
+        "ft": str(FT),
     }
     t = parse_feed(ack, m, cache, NOW)
     assert t is not None and t.key == CE and float(t.ltp) == 120.05
-    assert t.exchange_ts == dt.datetime.fromtimestamp(1796104800, dt.UTC)
+    assert t.exchange_ts == dt.datetime.fromtimestamp(FT, dt.UTC)
     assert (t.bid_qty, t.ask_qty, t.cum_volume, t.oi) == (650, 325, 1000, 5000)
     # an update carries only what changed: the rest comes from the cache
     t2 = parse_feed(
-        {"t": "tf", "e": exch, "tk": tok, "sp1": "120.20", "ft": "1796104801"}, m, cache, NOW
+        {"t": "tf", "e": exch, "tk": tok, "sp1": "120.20", "ft": str(FT + 1)}, m, cache, NOW
     )
     assert t2 is not None and float(t2.ask or 0) == 120.20 and float(t2.ltp) == 120.05
     # an OI-only change is cached but gives no tick; unknown scrips and acks are ignored
@@ -268,7 +270,10 @@ def test_stream_logs_in_then_subscribes_and_resubscribes_after_reconnect() -> No
     s.subscribe([smap().symbol(CE), "NSE:NIFTY50-INDEX"])
     assert s._ws.sent[-1] == {"t": "t", "k": f"NFO|{m.scrip(CE)[1]}"}
     s._message(
-        s._ws, json.dumps({"t": "tk", "e": "NSE", "tk": "26000", "lp": "24000", "ft": "1796104800"})
+        s._ws,
+        json.dumps(
+            {"t": "tk", "e": "NSE", "tk": "26000", "lp": "24000", "ft": str(int(time.time()))}
+        ),
     )
     assert ticks and ticks[0].key == InstrumentKey.index("NIFTY")
     # a new connection gets every scrip again
@@ -402,3 +407,15 @@ def test_recorder_files_candles_under_the_day_brokers_source(migrated_engine: An
         db, "INDEX|NIFTY", "1m", "flattrade_ws", dt.date(2026, 11, 30), dt.date(2026, 11, 30)
     )
     assert got == [b]
+
+
+def test_an_empty_nse_feed_time_after_the_close_gives_no_tick() -> None:
+    # seen on the server 2026-12-08 after 15:30: ft ~ 315,513,000 (1 Jan 1980 IST)
+    m, cache = fmap(), QuoteCache()
+    msg = {"t": "tk", "e": "NSE", "tk": "26000", "lp": "25935.35", "ft": "315513000"}
+    assert parse_feed(msg, m, cache, NOW) is None
+    future = str(int(NOW.timestamp()) + 3600)
+    assert parse_feed({**msg, "ft": future}, m, cache, NOW) is None
+    ok = str(int(NOW.timestamp()) - 2)
+    t = parse_feed({**msg, "ft": ok}, m, cache, NOW)
+    assert t is not None and t.exchange_ts == dt.datetime.fromtimestamp(int(ok), dt.UTC)
