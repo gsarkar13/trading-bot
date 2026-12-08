@@ -170,7 +170,7 @@ Excerpts are committed as test fixtures in `tests/fixtures/fyers/`.
 - **Trading app**: one per user, activated (not created) under My apps; needs a primary
   static IP (secondary optional); IPs can't be changed for 7 days after setting. Phase 3.
 
-## Flattrade Pi API v2 (primary execution broker)
+## Flattrade Pi API v2 (execution broker; data broker since D102)
 
 **Docs read 2026-11-30** at https://pi.flattrade.in/docs (version 2.0, "Last Updated 31st
 Mar, 2026"), rendered with a headless browser, plus Flattrade's "Document to get token
@@ -213,6 +213,25 @@ using API" and its Postman collection. ✅ below = stated there. Adapter:
   **No tick-size column**: tick size comes from the Fyers master for the same key, and
   ATM±10 strikes of the next two expiries are cross-checked between the two masters at
   start (section 14.3); any mismatch blocks LIVE.
+
+### Market data (read 2026-12-08 at pi.flattrade.in/docs, sections 3.1, 3.4, 3.6, 6, 8.2) ✅
+- TPSeries `{uid, exch, token, st, et, intrv 1/3/5/10/15/30/60/120}` -> list, newest first,
+  `{stat, time "DD-MM-YYYY hh:mm:ss", into, inth, intl, intc, intvwap, intv, intoi, v, oi}`.
+  ⚠️ whether `time` is the candle's start is not stated (assumed; check with
+  `algo-tool flattrade_probe`). No daily interval: daily bars are built from minutes.
+- GetQuotes `{uid, exch, token}`: one scrip per call; `lp, bp1..5, sp1..5, bq1, sq1, ...`.
+- GetIndexList `{uid, exch: NSE}` -> `values[{idxname, token}]`; sample: Nifty 50 26000,
+  Nifty Bank 26009, India VIX 26017 (the same codes as the scrip-code column of Fyers'
+  NSE_CM master).
+- GetOptionChain returns contracts only (tsym, token, strike, lot, tick), no prices.
+- WebSocket `wss://piconnect.flattrade.in/PiConnectWSAPI/` (the old `PiConnectWSTp` is
+  rejected): connect `{t:a, uid, actid, source:"API", accesstoken}` -> `{t:ak, s}`;
+  touchline `{t:t, k:"NSE|26000#NFO|43210"}` -> one `tk` ack per scrip with the full
+  snapshot, then `tf` updates carrying only the changed fields (`lp, bp1, sp1, bq1, sq1,
+  v, oi, poi, ft` = feed time, epoch s); depth `{t:d}` adds 5 levels; heartbeat `{t:h}`
+  every 30 s -> `hk`. Subscription limit: not stated.
+- Rate limit for non-order calls: 40/s, 200/min (shared with the order-book polling).
+  The data client uses its own 10/s, 120/min limiter.
 
 ### From the official v2 article ✅ (flattrade.in/kosh/flattrade-api-implementation-of-retail-algo-standards-api-version-2-launch, 8 Jan 2026)
 - API keys can be generated only with a **redirect URL and a static IP**.

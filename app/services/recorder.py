@@ -257,6 +257,8 @@ class Recorder:
         backup_dir: Path = Path("data") / "backups",
         now: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC),
         stale_after_s: float = 60,
+        hist_source: str = HIST_SOURCE,
+        ws_source: str = WS_SOURCE,
     ) -> None:
         self.engine, self.client, self.smap = engine, client, smap
         self.day, self.underlyings = day, underlyings
@@ -265,6 +267,8 @@ class Recorder:
         self.db_path, self.retention_days, self.roll_days = db_path, retention_days, roll_days
         self.report_dir, self.backup_dir, self.now = report_dir, backup_dir, now
         self.stale_after_s = stale_after_s
+        # where candles are filed: "fyers_*" or "flattrade_*" (D102), by the day's broker
+        self.hist_source, self.ws_source = hist_source, ws_source
         self.stats = DayStats()
         self.builders: dict[InstrumentKey, CandleBuilder] = {}
         self.last_tick: dict[InstrumentKey, dt.datetime] = {}
@@ -321,7 +325,7 @@ class Recorder:
             log.warning("socket error: %s", str(msg)[:200])
 
     def _write_candle(self, key: InstrumentKey, b: Bar) -> None:
-        upsert_bars(self.engine, key.canonical, "1m", WS_SOURCE, [b])
+        upsert_bars(self.engine, key.canonical, "1m", self.ws_source, [b])
         self.stats.ws_candles[key.canonical] += 1
 
     def snapshot_chains(self) -> None:
@@ -498,7 +502,7 @@ class Recorder:
                 log.warning("catch-up history %s failed: %s", store_key, e)
                 continue
             done = [b for b in bars if b.ts + dt.timedelta(minutes=1) <= now]
-            out[store_key] = upsert_bars(self.engine, store_key, "1m", HIST_SOURCE, done)
+            out[store_key] = upsert_bars(self.engine, store_key, "1m", self.hist_source, done)
         return out
 
     def end_of_day(self, bytes_at_start: int) -> dict[str, Any]:
@@ -509,7 +513,7 @@ class Recorder:
                 try:
                     bars = self.client.history(sym, res, self.day, self.day, cont_flag=cont)
                     rest[f"{store_key} {tf}"] = upsert_bars(
-                        self.engine, store_key, tf, HIST_SOURCE, bars
+                        self.engine, store_key, tf, self.hist_source, bars
                     )
                 except Exception as e:
                     rest[f"{store_key} {tf}"] = -1
@@ -529,7 +533,7 @@ class Recorder:
                 bars = self.client.history(
                     self.smap.symbol(k), "1", self.day, self.day, oi_flag=True
                 )
-                upsert_bars(self.engine, canon, "1m", HIST_SOURCE, bars)
+                upsert_bars(self.engine, canon, "1m", self.hist_source, bars)
                 options_ok += 1
             except Exception as e:
                 log.warning("EOD option history %s failed: %s", canon, e)
@@ -621,9 +625,8 @@ def is_trading_day(d: dt.date, calendar_dir: Path) -> tuple[bool, str]:
 
 
 def main() -> int:
-    from app.adapters.fyers.session import load_token, make_client, open_vault
+    from app.adapters.fyers.session import open_vault
     from app.adapters.fyers.symbols import download_master, parse_master
-    from app.adapters.fyers.ws import FyersTickStream
     from app.config.loader import REPO_ROOT, load_config
     from app.config.secrets import Secrets
     from app.core.logsetup import setup_logging
@@ -638,14 +641,15 @@ def main() -> int:
     if not ok:
         return 0
     init_db()
-    try:
-        token = load_token(open_vault(Secrets()))
-    except AuthExpiredError as e:
-        log.error("%s", e)
-        return 2
-    client = make_client(cfg, token)
+    from app.services.data_feed import NoDataLogin, open_data_feed
+
     infos = parse_master(download_master("NSE_FO") + download_master("NSE_CM"))
     smap = SymbolMap(infos)
+    try:
+        feed = open_data_feed(cfg, open_vault(Secrets()), smap, lambda: dt.datetime.now(dt.UTC))
+    except NoDataLogin as e:
+        log.error("%s", e)
+        return 2
     engine = make_engine(cfg.database.url, cfg.database.sqlite_busy_timeout_ms)
     log.info(
         "symbol master: %d instruments (%d new rows saved)",
@@ -669,18 +673,11 @@ def main() -> int:
     s1 = cfg.strategy_params("ema200_hammer_rvol_oi")
     assert isinstance(s1, Ema200HammerParams)
 
-    def stream_factory(
-        on_tick: Callable[[TickData], None], on_status: Callable[[str, dict[str, Any]], None]
-    ) -> FyersTickStream:
-        return FyersTickStream(
-            token.app_id, token.access_token, smap, on_tick, on_status, Path("logs") / "fyers"
-        )
-
     rec = Recorder(
         engine,
-        client,
+        feed.client,
         smap,
-        stream_factory,
+        feed.stream_factory,
         day=today,
         underlyings=rc.underlyings,
         chain_interval_s=float(s1.chain_interval_s),
@@ -690,6 +687,8 @@ def main() -> int:
         stop=ist_dt(today, rc.stop),
         db_path=db_path,
         retention_days=rc.raw_tick_retention_days,
+        hist_source=feed.hist_source,
+        ws_source=feed.ws_source,
     )
     start_bytes = db_bytes(db_path)
     if dt.datetime.now(dt.UTC) < rec.stop_at:

@@ -1,7 +1,8 @@
 """Assemble backtest inputs from the local database (filled by backfill and the recorder).
 
 Per underlying:
-  * 1-minute index candles: REST history ("fyers_hist") preferred, else live-built ("fyers_ws")
+  * 1-minute index candles: REST history ("fyers_hist"/"flattrade_hist") preferred, else
+    live-built ("fyers_ws"/"flattrade_ws")
   * 1-minute continuous front-month futures candles (volume for RVOL)
   * daily index candles for PDH/PDL: stored daily candles, else built from 1-minute
   * India VIX (1-minute, else daily) for modeled IV
@@ -26,7 +27,9 @@ from app.data.resample import daily
 from app.data.store import load_bars
 from app.strategies.oi import ChainPoint
 
-SOURCES = ("fyers_hist", "fyers_ws")
+# REST history first (either broker), then candles built live from ticks (D102)
+SOURCES = ("fyers_hist", "flattrade_hist", "fyers_ws", "flattrade_ws")
+HIST_SOURCES = ("fyers_hist", "flattrade_hist")
 
 
 @dataclass

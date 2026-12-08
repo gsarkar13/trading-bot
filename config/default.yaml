@@ -31,9 +31,10 @@ modes:
   global_ceiling: PAPER   # every restart is PAPER regardless (invariant 10)
 
 routing:
-  historical_candles: [fyers]
-  live_ticks: [fyers]
-  option_chain: [fyers]
+  # market data: Flattrade (logs in by itself at 07:00), Fyers as the backup (D102)
+  historical_candles: [flattrade, fyers]
+  live_ticks: [flattrade, fyers]
+  option_chain: [flattrade, fyers]
   instrument_master: [fyers, flattrade]
   execution: [flattrade]
 

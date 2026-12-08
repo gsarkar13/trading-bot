@@ -28,7 +28,7 @@ from app.core.types import InstrumentKey
 from app.data.bars import Bar
 from app.data.candle_builder import CandleBuilder
 from app.data.store import load_bars
-from app.research.dataset import Dataset
+from app.research.dataset import HIST_SOURCES, Dataset
 
 M = dt.timedelta(minutes=1)
 
@@ -147,7 +147,7 @@ def main(argv: list[str] | None = None) -> int:
         rebuilt[u] = bars
         official = [
             b
-            for b in load_bars(engine, key, "1m", "fyers_hist", a.date, a.date)
+            for b in load_bars(engine, key, "1m", HIST_SOURCES, a.date, a.date)
             if to_ist(b.ts).date() == a.date
         ]
         report["series"][key] = {**stats, **compare(bars, official)}

@@ -420,9 +420,11 @@ Capability = Literal[
 class RoutingConfig(_Strict):
     """Which provider serves which capability. First entry is primary; the rest are failover."""
 
-    historical_candles: tuple[str, ...] = ("fyers",)
-    live_ticks: tuple[str, ...] = ("fyers",)
-    option_chain: tuple[str, ...] = ("fyers",)
+    # market data (D102): the first broker logged in today serves ticks, history, quotes
+    # and the chain (`live_ticks` decides; the other two lists are kept for reference)
+    historical_candles: tuple[str, ...] = ("flattrade", "fyers")
+    live_ticks: tuple[str, ...] = ("flattrade", "fyers")
+    option_chain: tuple[str, ...] = ("flattrade", "fyers")
     instrument_master: tuple[str, ...] = ("fyers", "flattrade")
     execution: tuple[str, ...] = ("flattrade",)
 

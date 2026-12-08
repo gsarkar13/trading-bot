@@ -245,7 +245,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - needs a lo
         )
         return 4
     db = make_engine(cfg.database.url, cfg.database.sqlite_busy_timeout_ms)
-    quote = _fyers_quote_fn(cfg)
+    quote = _market_quote_fn(cfg)
     reps = asyncio.run(
         flatten_everything(
             cfg,
@@ -289,15 +289,19 @@ def _live_for_flatten(cfg: Any) -> BaseExecutionBroker | None:  # pragma: no cov
     return live
 
 
-def _fyers_quote_fn(cfg: object) -> QuoteFn:  # pragma: no cover - live data
-    from app.adapters.fyers.session import load_token, make_client, open_vault
+def _market_quote_fn(cfg: object) -> QuoteFn:  # pragma: no cover - live data
+    """Quotes from the day's data broker (Flattrade, else Fyers; D102)."""
+    from app.adapters.fyers.session import open_vault
     from app.adapters.fyers.symbols import SymbolMap, download_master, parse_master
     from app.config.schema import PlatformConfig
     from app.config.secrets import Secrets
+    from app.services.data_feed import open_data_feed
 
     assert isinstance(cfg, PlatformConfig)
-    client = make_client(cfg, load_token(open_vault(Secrets())))
-    smap = SymbolMap(parse_master(download_master("NSE_FO")))
+    smap = SymbolMap(parse_master(download_master("NSE_FO") + download_master("NSE_CM")))
+    client = open_data_feed(
+        cfg, open_vault(Secrets()), smap, lambda: dt.datetime.now(dt.UTC)
+    ).client
 
     async def q(key: InstrumentKey) -> Depth | None:
         sym = smap.symbol(key)

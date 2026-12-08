@@ -4,7 +4,8 @@
 
 What it does, in order:
   1. takes the instance lock (invariant 16: two engines can never run on one account)
-  2. loads config, the Fyers login and today's instrument master
+  2. loads config, the day's data-broker login (Flattrade, else Fyers; D102) and
+     today's instrument master
   3. warms the strategies up on stored candles (the same views the backtest uses)
   4. reconciles every paper book with its saved state (invariant 7)
   5. streams index/VIX/futures ticks (recorded as before) plus the option contracts
@@ -29,7 +30,6 @@ from typing import Any, Literal
 
 import app.strategies.plugins  # noqa: F401 - registers the implemented strategies
 from app.adapters.base import (
-    AuthExpiredError,
     BaseExecutionBroker,
     InstrumentInfo,
     InstrumentMappingError,
@@ -386,10 +386,9 @@ class EngineService:
                 t.cancel()
 
 
-def main() -> int:  # pragma: no cover - needs a live Fyers login
-    from app.adapters.fyers.session import load_token, make_client, open_vault
+def main() -> int:  # pragma: no cover - needs a live broker login
+    from app.adapters.fyers.session import open_vault
     from app.adapters.fyers.symbols import download_master, parse_master
-    from app.adapters.fyers.ws import FyersTickStream
     from app.config.loader import load_config
     from app.config.schema import Ema200HammerParams
     from app.config.secrets import Secrets
@@ -413,14 +412,17 @@ def main() -> int:  # pragma: no cover - needs a live Fyers login
         log.error("%s", e)
         return 4
     init_db()
-    try:
-        token = load_token(open_vault(Secrets()))
-    except AuthExpiredError as e:
-        log.error("%s", e)
-        return 2
-    client = make_client(cfg, token)
+    from app.services.data_feed import NoDataLogin, open_data_feed
+
     infos = parse_master(download_master("NSE_FO") + download_master("NSE_CM"))
     smap = SymbolMap(infos)
+    try:  # Flattrade (automatic 07:00 login) first, Fyers as the backup (D102)
+        feed = open_data_feed(cfg, open_vault(Secrets()), smap, lambda: dt.datetime.now(dt.UTC))
+    except NoDataLogin as e:
+        log.error("%s", e)
+        lock.release()
+        return 2
+    client = feed.client
     db = make_engine(cfg.database.url, cfg.database.sqlite_busy_timeout_ms)
     save_master(db, infos, today)
     s1 = cfg.strategy_params("ema200_hammer_rvol_oi")
@@ -428,18 +430,11 @@ def main() -> int:  # pragma: no cover - needs a live Fyers login
     rc = cfg.recorder
     db_path = Path(cfg.database.url.removeprefix("sqlite:///"))
 
-    def stream_factory(
-        on_tick: Callable[[TickData], None], on_status: Callable[[str, dict[str, Any]], None]
-    ) -> FyersTickStream:
-        return FyersTickStream(
-            token.app_id, token.access_token, smap, on_tick, on_status, Path("logs") / "fyers"
-        )
-
     rec = Recorder(
         db,
         client,
         smap,
-        stream_factory,
+        feed.stream_factory,
         day=today,
         underlyings=rc.underlyings,
         chain_interval_s=float(s1.chain_interval_s),
@@ -449,6 +444,8 @@ def main() -> int:  # pragma: no cover - needs a live Fyers login
         stop=ist_dt(today, rc.stop),
         db_path=db_path,
         retention_days=rc.raw_tick_retention_days,
+        hist_source=feed.hist_source,
+        ws_source=feed.ws_source,
     )
     from app.ai.providers import make_provider
 
@@ -459,9 +456,15 @@ def main() -> int:  # pragma: no cover - needs a live Fyers login
 
     providers = {1: make_provider(cfg.ai.slot1, secrets), 2: make_provider(cfg.ai.slot2, secrets)}
     advisor = Advisor(cfg.ai, db, providers, now)
-    live, problems = _live_broker(cfg, smap, db, token, now)
+    live, problems = _live_broker(cfg, smap, db, feed.fyers_token, now)
     svc = EngineService(cfg, db, smap, client, rec, now, Path("data") / "paper", advisor, live=live)
-    svc.token_expires = token.expires_at
+    svc.token_expires = feed.expires_at
+    svc.alerts.emit(
+        "info" if feed.name == (cfg.routing.live_ticks or ("fyers",))[0] else "warn",
+        "LOGIN",
+        f"market data from {feed.name}"
+        + (f" (not used: {'; '.join(feed.skipped)})" if feed.skipped else ""),
+    )
     for p in problems:  # LIVE stays off; said once at start, on the dashboard and Telegram
         level: Literal["info", "warn", "critical"] = (
             "warn" if cfg.instance.instance_role.value == "execution" else "info"
