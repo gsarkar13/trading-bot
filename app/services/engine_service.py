@@ -162,8 +162,17 @@ class EngineService:
         today = to_ist(self.now()).date()
         slots = build_slots(self.cfg)
         need_days = max([s.warm_1m for s in slots] + [375]) // 375 + 10
+        now = self.now()
+        until = None
+        if to_ist(now).time() > dt.time(9, 16):  # a late start: fetch today's candles (D100)
+            try:
+                got = self.rec.catch_up(now)
+                until = now
+                log.info("late start: today's candles fetched %s", got)
+            except Exception:
+                log.exception("late-start catch-up failed; warming up on yesterday only")
         views, ds = warmup_views(
-            self.cfg, self.db, self.rec.underlyings, today, int(need_days * 1.6)
+            self.cfg, self.db, self.rec.underlyings, today, int(need_days * 1.6), until
         )
         eng = TradingEngine(
             self.cfg,

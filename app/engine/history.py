@@ -32,11 +32,17 @@ def _s1(cfg: PlatformConfig) -> Ema200HammerParams:
 
 
 def warmup_views(
-    cfg: PlatformConfig, engine: Engine, underlyings: Iterable[str], today: dt.date, days: int
+    cfg: PlatformConfig,
+    engine: Engine,
+    underlyings: Iterable[str],
+    today: dt.date,
+    days: int,
+    until: dt.datetime | None = None,
 ) -> tuple[dict[str, list[MarketView]], Dataset]:
-    """Every stored 1-minute view of the last `days` calendar days before today."""
+    """Every stored 1-minute view of the last `days` calendar days before today; with
+    `until` (a late start, D100) also today's candles that had closed by then."""
     a = today - dt.timedelta(days=days)
-    b = today - dt.timedelta(days=1)
+    b = today if until is not None else today - dt.timedelta(days=1)
     ds = load_dataset(
         engine,
         tuple(underlyings),
@@ -63,6 +69,7 @@ def warmup_views(
                 cfg.freshness.max_chain_age_s,
                 s1.futures_roll_days_before_expiry,
             )
+            if until is None or v.bar.ts + dt.timedelta(minutes=1) <= until
         ]
     return out, ds
 
@@ -86,7 +93,7 @@ class DbHistory:
         if ds is not None and today is not None:
             specs = load_specs(REPO_ROOT / "config" / "contracts.yaml")
             for u, d in ds.per_underlying.items():
-                days = [*d.trading_days, today]
+                days = sorted({*d.trading_days, today})  # today may be loaded already
                 self._reset[u] = roll_reset_days(
                     days, ExpiryCalendar(specs[u], days), s1.futures_roll_days_before_expiry
                 )
