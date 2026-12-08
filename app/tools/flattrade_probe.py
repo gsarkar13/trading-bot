@@ -66,7 +66,7 @@ def main() -> int:  # pragma: no cover - needs a live Flattrade login
             "uid": c.uid,
             "exch": "NSE",
             "token": c.fmap.index_tokens["NIFTY"],
-            "st": str(int((now - dt.timedelta(hours=8)).timestamp())),
+            "st": str(int(dt.datetime.combine(today, dt.time(9, 0), IST).timestamp())),
             "et": str(int(now.timestamp())),
             "intrv": "1",
         },
@@ -80,6 +80,12 @@ def main() -> int:  # pragma: no cover - needs a live Flattrade login
             f"{b.ts.astimezone(IST):%H:%M} close {b.close} (first raw time: "
             f"{rows[-1].get('time') if isinstance(rows, list) and rows else '-'})"
         )
+        first = bars[0].ts.astimezone(IST).time()
+        if first == dt.time(9, 15):
+            print("  ✓ first candle 09:15: candles are stamped by their START minute (as assumed)")
+        else:
+            print(f"  ✗ first candle {first:%H:%M}, expected 09:15: paste this in the chat")
+            ok = False
     else:
         print("• history: no candles yet today (normal before 09:16 or on a holiday)")
 
@@ -106,6 +112,17 @@ def main() -> int:  # pragma: no cover - needs a live Flattrade login
 
     ticks: list[Any] = []
     status: list[str] = []
+    raw_ft: list[str] = []  # every feed time seen, kept or not (D102 check)
+    from app.adapters.flattrade import data as ftdata
+
+    real_parse = ftdata.parse_feed
+
+    def spy(msg: dict[str, Any], *a: Any) -> Any:
+        if "ft" in msg and len(raw_ft) < 10:
+            raw_ft.append(str(msg["ft"]))
+        return real_parse(msg, *a)
+
+    ftdata.parse_feed = spy  # type: ignore[assignment]
     stream = feed.stream_factory(ticks.append, lambda kind, m: status.append(kind))
     stream.start()
     subs = ["NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX"]
@@ -138,9 +155,13 @@ def main() -> int:  # pragma: no cover - needs a live Flattrade login
     )
     connected = "connect" in status
     print(f"{'✓' if connected else '✗'} live feed: connected={connected}, ticks in 20 s: {by}")
+    now_s = int(dt.datetime.now(dt.UTC).timestamp())
+    print(f"  raw feed times: {raw_ft[:6]} (now {now_s}; a valid one is within seconds of now)")
     if lag:
         print(f"  feed delay (receive - exchange time): median {sorted(lag)[len(lag) // 2]:.1f} s")
     in_market = dt.time(9, 15) <= dt.datetime.now(IST).time() <= dt.time(15, 30)
+    if not in_market:
+        print("  (outside market hours: snapshots carry no feed time, so 0 ticks is normal)")
     ok &= connected and (bool(ticks) or not in_market)
     print(
         (

@@ -64,6 +64,11 @@ INDEX_TOKENS = {"NIFTY": "26000", "BANKNIFTY": "26009", "INDIAVIX": "26017"}
 INDEX_NAMES = {"nifty 50": "NIFTY", "nifty bank": "BANKNIFTY", "india vix": "INDIAVIX"}
 RISK_FREE = 0.065
 HIST_SOURCE, WS_SOURCE = "flattrade_hist", "flattrade_ws"
+# A feed time outside [received - 1 day, received + 5 min] is not a real exchange time.
+# Seen on the first server run (2026-12-08, after the close): snapshots carried a feed
+# time of ~315,513,000 = 1 Jan 1980 00:00 IST, i.e. an EMPTY NSE timestamp (NSE counts
+# seconds from 1980). Such a tick would build a candle in 1980: it is dropped instead.
+FT_PAST_S, FT_FUTURE_S = 86_400, 300
 
 
 class FlattradeDataError(AdapterError):
@@ -456,6 +461,13 @@ class FlattradeData:
 
 
 # ------------------------------------------------------------------ live ticks
+def feed_time_ok(ft: int | None, received: dt.datetime) -> bool:
+    if not ft:
+        return False
+    r = received.timestamp()
+    return r - FT_PAST_S <= ft <= r + FT_FUTURE_S
+
+
 def parse_feed(
     msg: dict[str, Any], fmap: FeedMap, cache: QuoteCache, received: dt.datetime
 ) -> TickData | None:
@@ -472,6 +484,8 @@ def parse_feed(
     if not any(f in msg for f in ("lp", "bp1", "sp1", "v")):
         return None
     ltp, ft = _dec(q.get("lp")), _int(q.get("ft"))
+    if not feed_time_ok(ft, received):
+        return None
     if ltp is None or ltp <= 0 or not ft:
         return None
     bid, ask = _dec(q.get("bp1")), _dec(q.get("sp1"))
