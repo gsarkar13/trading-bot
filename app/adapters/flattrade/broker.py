@@ -39,6 +39,7 @@ from app.adapters.base import (
     PlaceResult,
 )
 from app.adapters.flattrade.symbols import FlattradeSymbols
+from app.core.net import ipv4_async_transport
 from app.core.ratelimit import RateLimiter
 from app.core.types import InstrumentKey, OrderType, Product, Side
 
@@ -129,7 +130,10 @@ class FlattradeBroker(BaseExecutionBroker):
         self.symbols = symbols
         self.now = now
         self.base_url = base_url
-        self._client = httpx.AsyncClient(timeout=timeout_s, transport=transport)
+        # orders must come from the registered static IPv4 (D98)
+        self._client = httpx.AsyncClient(
+            timeout=timeout_s, transport=transport or ipv4_async_transport()
+        )
         self._reads = RateLimiter(20, 180)  # docs: 40/s, 200/min for non-order calls
         self._meta: dict[str, _Meta] = {}
         self.session_ok = True
