@@ -2,22 +2,24 @@ import { useEffect, useState } from "react";
 import { ApiError, get, post } from "./api";
 import { Chart } from "./Chart";
 import { Live } from "./Live";
+import { More } from "./More";
 import { OptionChain } from "./OptionChain";
+import { StrategiesView } from "./StrategiesView";
 import { StrategyCharts } from "./StrategyCharts";
-import { Checklists, Positions, SemiTasks } from "./Panels";
-import { Books, Events, Gate, Journal, Ledger, Settings, Strategies } from "./Tables";
-import { TopBar } from "./TopBar";
+import { Today } from "./Today";
+import { TradesView } from "./TradesView";
 import type { SignalOut, Status } from "./types";
+import { ICONS, Shell, type NavItem } from "./ui";
 
 export function Login({ done, title = "Algo Desk" }: { done: () => void; title?: string }) {
   const [pw, setPw] = useState("");
   const [err, setErr] = useState<string | null>(null);
   return (
-    <form className="card mx-auto mt-24 max-w-sm space-y-3" onSubmit={(e) => {
+    <form className="card mx-4 mt-24 space-y-3 sm:mx-auto sm:max-w-sm" onSubmit={(e) => {
       e.preventDefault();
       post("/api/login", { password: pw }).then(done).catch((x: Error) => setErr(x.message));
     }}>
-      <h1 className="text-lg font-semibold">{title}</h1>
+      <h1 className="text-xl font-extrabold">{title}</h1>
       <input className="inp w-full" type="password" autoFocus placeholder="dashboard password" value={pw} onChange={(e) => setPw(e.target.value)} />
       <button className="btn w-full" type="submit">Log in</button>
       {err && <p className="text-sm text-red-400">{err}</p>}
@@ -25,27 +27,64 @@ export function Login({ done, title = "Algo Desk" }: { done: () => void; title?:
   );
 }
 
-const TABS = ["Trade", "Live", "Charts", "Options", "Backtest", "Strategies", "Ledger", "Events", "Review", "Settings"] as const;
+type Tab = "Today" | "Trades" | "Strategies" | "Charts" | "More";
+const CHARTS = ["Today's trades", "Strategy charts", "Index", "Option chain"] as const;
+
+export function ChartsView({ underlyings, openUids, nowIso, initial }: {
+  underlyings: string[]; openUids: string[]; nowIso: string | null; initial?: (typeof CHARTS)[number];
+}) {
+  const live = nowIso !== null;
+  const tabs = CHARTS.filter((c) => live || (c !== "Today's trades" && c !== "Option chain"));
+  const [c, setC] = useState<(typeof CHARTS)[number]>(initial && tabs.includes(initial) ? initial : tabs[0]);
+  return (
+    <>
+      <div className="flex gap-1.5 overflow-x-auto">
+        {tabs.map((x) => (
+          <button key={x} onClick={() => setC(x)} className={`pill shrink-0 px-3 py-1.5 ${c === x ? "bg-[#1e2a4a] text-sky-300" : "bg-[#131a33] muted"}`}>{x}</button>
+        ))}
+      </div>
+      {c === "Today's trades" && nowIso !== null && <Live openUids={openUids} nowIso={nowIso} />}
+      {c === "Strategy charts" && <StrategyCharts underlyings={underlyings} />}
+      {c === "Index" && <Chart underlyings={underlyings} />}
+      {c === "Option chain" && <OptionChain underlyings={underlyings} />}
+    </>
+  );
+}
+
+function Header({ s }: { s: Status }) {
+  const t = new Date(s.now_ist);
+  const when = t.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+  const mode = s.armed && s.ceiling !== "PAPER" ? s.ceiling : "PAPER";
+  const color = mode === "LIVE" ? "bg-red-600 text-white" : mode === "SEMI" ? "bg-amber-500 text-black" : "bg-[#1e2a4a] text-indigo-300";
+  return (
+    <header className="flex items-center justify-between">
+      <div>
+        <div className="text-xs muted">{when}</div>
+        <div className="text-lg font-extrabold lg:hidden">Algo Desk</div>
+      </div>
+      <div className="flex items-center gap-2">
+        {s.engine.halted && <span className="pill bg-amber-500 text-black">PAUSED</span>}
+        <span className={`pill px-3 py-1.5 ${color}`}>{mode}{mode !== "PAPER" ? " · REAL MONEY" : ""}</span>
+      </div>
+    </header>
+  );
+}
 
 export default function App() {
   const [s, setS] = useState<Status | null>(null);
   const [need, setNeed] = useState(false);
   const [signals, setSignals] = useState<SignalOut[]>([]);
-  const [tab, setTab] = useState<(typeof TABS)[number]>("Trade");
-  const [err, setErr] = useState<string | null>(null);
-  const [seen, setSeen] = useState<Set<string>>(new Set());
-  const [autoLive, setAutoLive] = useState<boolean>(() => {
-    try { return localStorage.getItem("autoLive") !== "0"; } catch { return true; }
+  const [tab, setTab] = useState<Tab>(() => {
+    try { return (localStorage.getItem("tab") as Tab) || "Today"; } catch { return "Today"; }
   });
-  const openUids = (s?.positions ?? []).filter((p) => !p.book.startsWith("SHADOW")).map((p) => p.uid);
-
-  // a new trade (portfolio book) brings the Live tab forward, once per trade
-  useEffect(() => {
-    const fresh = openUids.filter((u) => !seen.has(u));
-    if (!fresh.length) return;
-    setSeen((x) => new Set([...x, ...fresh]));
-    if (autoLive) setTab("Live");
-  }, [openUids.join(",")]);
+  const [chartsAt, setChartsAt] = useState<(typeof CHARTS)[number] | undefined>(undefined);
+  const [err, setErr] = useState<string | null>(null);
+  const pick = (t: Tab) => {
+    setTab(t);
+    setChartsAt(undefined);
+    try { localStorage.setItem("tab", t); } catch { /* private mode */ }
+  };
+  const openUids = (s?.positions ?? []).filter((p) => !p.book.startsWith("SHADOW") && p.book !== "TEST").map((p) => p.uid);
 
   const start = () => {
     setNeed(false);
@@ -66,8 +105,8 @@ export default function App() {
       };
     };
     connect();
-    const t = setInterval(() => get<SignalOut[]>("/api/signals?limit=50").then(setSignals).catch(() => undefined), 10_000);
-    get<SignalOut[]>("/api/signals?limit=50").then(setSignals).catch(() => undefined);
+    const t = setInterval(() => get<SignalOut[]>("/api/signals?limit=100").then(setSignals).catch(() => undefined), 10_000);
+    get<SignalOut[]>("/api/signals?limit=100").then(setSignals).catch(() => undefined);
     return () => { stop = true; ws?.close(); clearInterval(t); };
   }, [need, s === null]);
   useEffect(() => {
@@ -77,60 +116,23 @@ export default function App() {
   }, [err]);
 
   if (need) return <Login done={start} />;
-  if (!s) return <p className="p-6 text-slate-400">Connecting…</p>;
-  const crit = s.alerts.filter((a) => a.level === "critical").slice(-3);
+  if (!s) return <p className="p-6 muted">Connecting…</p>;
+  const unders = Object.keys(s.last_tick).length ? Object.keys(s.last_tick) : ["NIFTY", "BANKNIFTY"];
+  const items: NavItem<Tab>[] = [
+    { id: "Today", label: "Today", icon: ICONS.today, badge: openUids.length },
+    { id: "Trades", label: "Trades", icon: ICONS.trades },
+    { id: "Strategies", label: "Strategies", icon: ICONS.strategies },
+    { id: "Charts", label: "Charts", icon: ICONS.charts },
+    { id: "More", label: "More", icon: ICONS.more },
+  ];
   return (
-    <div className="mx-auto max-w-7xl space-y-3 p-2 sm:p-4">
-      <TopBar s={s} onError={setErr} />
-      {err && <div className="card border-red-700 text-sm text-red-300">{err}</div>}
-      {s.engine.halted && <div className="card border-amber-700 text-sm text-amber-300">New entries stopped: {s.engine.halted}</div>}
-      {crit.map((a, i) => <div key={i} className="card border-red-800 text-xs text-red-300">{a.at.slice(11, 19)} {a.message}</div>)}
-      <nav className="flex gap-1 overflow-x-auto">
-        {TABS.map((t) => (
-          <button key={t} className={`pill ${t === tab ? "bg-sky-700" : "bg-slate-800"}`} onClick={() => setTab(t)}>
-            {t}
-            {t === "Live" && openUids.length > 0 && <span className="ml-1 rounded-full bg-emerald-600 px-1.5">{openUids.length}</span>}
-          </button>
-        ))}
-        <label className="ml-auto flex shrink-0 items-center gap-1 text-xs text-slate-400">
-          <input type="checkbox" checked={autoLive} onChange={(e) => {
-            setAutoLive(e.target.checked);
-            try { localStorage.setItem("autoLive", e.target.checked ? "1" : "0"); } catch { /* private mode */ }
-          }} />
-          open Live on a new trade
-        </label>
-      </nav>
-      {tab === "Trade" && (
-        <div className="grid gap-3 lg:grid-cols-3">
-          <div className="space-y-3 lg:col-span-2">
-            <Chart underlyings={Object.keys(s.last_tick).length ? Object.keys(s.last_tick) : ["NIFTY", "BANKNIFTY"]} />
-            <Checklists signals={signals} s={s} />
-          </div>
-          <div className="order-first space-y-3 lg:order-none">
-            <SemiTasks s={s} onError={setErr} />
-            <Positions s={s} onError={setErr} />
-          </div>
-        </div>
-      )}
-      {tab === "Live" && <Live openUids={openUids} nowIso={s.now_ist} />}
-      {tab === "Charts" && <StrategyCharts underlyings={Object.keys(s.last_tick).length ? Object.keys(s.last_tick) : ["NIFTY", "BANKNIFTY"]} />}
-      {tab === "Backtest" && (
-        <div className="space-y-2">
-          <p className="text-xs text-slate-400">
-            The Backtest Lab is its own always-on service, so it also works in the evening and at weekends when this dashboard is off:{" "}
-            <a className="text-sky-400 underline" href={`${location.protocol}//${location.hostname}:8601/`} target="_blank" rel="noreferrer">
-              {location.hostname}:8601
-            </a>{" "}(same password).
-          </p>
-          <iframe title="Backtest Lab" className="h-[80vh] w-full rounded border border-slate-800" src={`${location.protocol}//${location.hostname}:8601/?embed=1`} />
-        </div>
-      )}
-      {tab === "Options" && <OptionChain underlyings={Object.keys(s.last_tick).length ? Object.keys(s.last_tick) : ["NIFTY", "BANKNIFTY"]} />}
-      {tab === "Strategies" && <><Strategies onError={setErr} /><Gate onError={setErr} /><Books /></>}
-      {tab === "Ledger" && <Ledger />}
-      {tab === "Events" && <Events />}
-      {tab === "Review" && <><Journal /><Books /></>}
-      {tab === "Settings" && <Settings />}
-    </div>
+    <Shell items={items} tab={tab} setTab={pick} header={<Header s={s} />}>
+      {err && <div className="card border-red-700 text-sm text-red-300" onClick={() => setErr(null)}>{err}</div>}
+      {tab === "Today" && <Today s={s} signals={signals} onError={setErr} openLive={() => { setTab("Charts"); setChartsAt("Today's trades"); }} />}
+      {tab === "Trades" && <TradesView today={s.now_ist.slice(0, 10)} />}
+      {tab === "Strategies" && <StrategiesView onError={setErr} />}
+      {tab === "Charts" && <ChartsView key={chartsAt ?? "c"} underlyings={unders} openUids={openUids} nowIso={s.now_ist} initial={chartsAt} />}
+      {tab === "More" && <More s={s} onError={setErr} />}
+    </Shell>
   );
 }

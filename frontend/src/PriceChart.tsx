@@ -40,8 +40,8 @@ export function PriceChart({ title, load, everyMs, height = 280, deps }: {
     if (!box.current) return;
     const chart: IChartApi = createChart(box.current, {
       height,
-      layout: { background: { type: ColorType.Solid, color: "#0f172a" }, textColor: "#cbd5e1" },
-      grid: { vertLines: { color: "#1e293b" }, horzLines: { color: "#1e293b" } },
+      layout: { background: { type: ColorType.Solid, color: "#131a33" }, textColor: "#cbd5e1" },
+      grid: { vertLines: { color: "#1f2a4d" }, horzLines: { color: "#1f2a4d" } },
       timeScale: { timeVisible: true, secondsVisible: false, rightOffset: 4, tickMarkFormatter: (t: number) => hm(t) },
       localization: { timeFormatter: (t: number) => hm(t) },
     });

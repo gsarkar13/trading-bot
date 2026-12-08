@@ -1,45 +1,52 @@
 import { useState } from "react";
+import { ChartsView } from "./App";
 import { Lab } from "./Lab";
-import { StrategyCharts } from "./StrategyCharts";
-import { Books, Events, Gate, Journal, Ledger, Strategies } from "./Tables";
+import { More } from "./More";
+import { StrategiesView } from "./StrategiesView";
+import { TradesView } from "./TradesView";
+import { ICONS, Shell, type NavItem } from "./ui";
 
-const TABS = ["Backtest", "Ledger", "Events", "Strategies", "Review", "Charts"] as const;
-type Tab = (typeof TABS)[number];
+type Tab = "Trades" | "Strategies" | "Charts" | "Lab" | "More";
 
 /** The always-on lab service (port 8601): the Backtest Lab plus the trading dashboard's
  * history pages, read-only from the database, for evenings and weekends (D82). Trading,
  * positions, option chains and switching strategies stay in the dashboard on port 8600,
- * which runs with the engine on trading days. */
+ * which runs with the engine on trading days. Same look as the dashboard (D97). */
 export function AfterHours() {
   const [tab, setTab] = useState<Tab>(() => {
-    try { return (localStorage.getItem("afterHoursTab") as Tab) || "Backtest"; } catch { return "Backtest"; }
+    try { return (localStorage.getItem("afterHoursTab2") as Tab) || "Trades"; } catch { return "Trades"; }
   });
   const [err, setErr] = useState<string | null>(null);
   const pick = (t: Tab) => {
     setTab(t);
-    try { localStorage.setItem("afterHoursTab", t); } catch { /* private mode */ }
+    try { localStorage.setItem("afterHoursTab2", t); } catch { /* private mode */ }
   };
   const dash = `${location.protocol}//${location.hostname}:8600/`;
-  return (
-    <div className="mx-auto max-w-7xl space-y-3 p-2 sm:p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-sm font-semibold">algo · after hours</span>
-        <span className="text-xs text-slate-400">
-          read-only, always on · trading dashboard: <a className="text-sky-400 underline" href={dash}>{location.hostname}:8600</a> (trading days, from 08:50)
-        </span>
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const items: NavItem<Tab>[] = [
+    { id: "Trades", label: "Trades", icon: ICONS.trades },
+    { id: "Strategies", label: "Strategies", icon: ICONS.strategies },
+    { id: "Charts", label: "Charts", icon: ICONS.charts },
+    { id: "Lab", label: "Lab", icon: ICONS.lab },
+    { id: "More", label: "More", icon: ICONS.more },
+  ];
+  const header = (
+    <header className="flex items-center justify-between gap-2">
+      <div>
+        <div className="text-xs muted">after hours · read-only</div>
+        <div className="text-lg font-extrabold lg:hidden">Algo Desk</div>
       </div>
-      <nav className="flex flex-wrap gap-1">
-        {TABS.map((t) => (
-          <button key={t} className={`pill ${t === tab ? "bg-sky-700" : "bg-slate-800"}`} onClick={() => pick(t)}>{t}</button>
-        ))}
-      </nav>
+      <a className="pill bg-[#1e2a4a] px-3 py-1.5 text-sky-300" href={dash}>Trading desk ›</a>
+    </header>
+  );
+  return (
+    <Shell items={items} tab={tab} setTab={pick} header={header}>
       {err && <div className="card text-xs text-red-400" onClick={() => setErr(null)}>{err}</div>}
-      {tab === "Backtest" && <Lab />}
-      {tab === "Ledger" && <Ledger />}
-      {tab === "Events" && <Events />}
-      {tab === "Strategies" && <><Strategies onError={setErr} readOnly /><Gate onError={setErr} readOnly /><Books /></>}
-      {tab === "Review" && <><Journal /><Books /></>}
-      {tab === "Charts" && <StrategyCharts underlyings={["NIFTY", "BANKNIFTY"]} />}
-    </div>
+      {tab === "Trades" && <TradesView today={today} />}
+      {tab === "Strategies" && <StrategiesView onError={setErr} readOnly />}
+      {tab === "Charts" && <ChartsView underlyings={["NIFTY", "BANKNIFTY"]} openUids={[]} nowIso={null} />}
+      {tab === "Lab" && <Lab />}
+      {tab === "More" && <More s={null} onError={setErr} readOnly />}
+    </Shell>
   );
 }
