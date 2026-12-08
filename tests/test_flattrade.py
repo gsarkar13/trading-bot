@@ -353,3 +353,15 @@ def test_flattrade_connects_over_ipv4_and_explains_invalid_ip() -> None:
 
     with pytest.raises(auth.FlattradeLoginError, match=r"from 13\.127\.250\.122;.*Primary IP"):
         auth.exchange("K", "RC", "S", httpx.Client(transport=httpx.MockTransport(handler)))
+
+
+def test_a_reasonless_refusal_says_what_came_back_without_secrets() -> None:
+    def handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"status": "Not_Ok", "token": "", "emsg": ""})
+
+    with pytest.raises(auth.FlattradeLoginError) as e:
+        auth.exchange(
+            "K" * 32, "RC", "SECRETVALUE123", httpx.Client(transport=httpx.MockTransport(handler))
+        )
+    m = str(e.value)
+    assert "status Not_Ok" in m and "API secret 14 chars" in m and "SECRETVALUE123" not in m
