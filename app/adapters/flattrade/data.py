@@ -36,6 +36,7 @@ import math
 import threading
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -317,10 +318,32 @@ class FlattradeData:
             while d <= end:
                 out += daily_from_minutes(bars, d)
                 d += dt.timedelta(days=1)
-            return out
+            return self._official_close(exch, tok, out)
         if resolution != "1":
             raise ValueError(f"resolution {resolution!r} not supported from Flattrade")
         return bars
+
+    def _official_close(self, exch: str, tok: str, daily: list[Bar]) -> list[Bar]:
+        """An index's official close is NSE's closing value, not the last minute's close
+        (e.g. 8 Dec 2026: 25935.35 vs 25931.25), and pivot/Camarilla/CPR levels are built
+        on it (D106). After 15:30 the index quote's `lp` is that value: today's daily bar
+        takes it. Past days keep the minute close (the stored official Fyers daily bar,
+        where there is one, wins over it in the backtest data)."""
+        now = to_ist(self.now())
+        if exch != "NSE" or not daily or now.time() < dt.time(15, 31):
+            return daily
+        last = daily[-1]
+        if to_ist(last.ts).date() != now.date():
+            return daily
+        try:
+            lp = _f(self._quote(exch, tok).get("lp"))
+        except Exception as e:
+            log.warning("official close for %s|%s unavailable: %s", exch, tok, e)
+            return daily
+        if not lp:
+            return daily
+        fixed = replace(last, close=lp, high=max(last.high, lp), low=min(last.low, lp))
+        return [*daily[:-1], fixed]
 
     def _quote(self, exch: str, tok: str, background: bool = False) -> dict[str, Any]:
         d = self._post("GetQuotes", {"uid": self.uid, "exch": exch, "token": tok}, background)

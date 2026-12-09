@@ -137,3 +137,20 @@ def test_compare_lines_up_trades_and_pnl_per_strategy() -> None:
     s = summary(rows)
     assert s["identical_trades"] == 1 and s["same_verdict"] == 1
     assert s["trades_flattrade"] == 3 and s["same_trades_pct"] == 66.7
+
+
+def test_daily_bars_are_shared_so_pivots_match_across_brokers(migrated_engine: Engine) -> None:
+    # D106: the official daily close (Fyers' stored bar) is used whichever minutes are chosen
+    day = dt.date(2026, 12, 8)
+    upsert_bars(migrated_engine, "INDEX|NIFTY", "1m", "flattrade_hist", session(day, 26100))
+    official = Bar(dt.datetime(2026, 12, 8, tzinfo=dt.UTC), 26100, 26480, 26090, 26477.5, 0)
+    upsert_bars(migrated_engine, "INDEX|NIFTY", "1d", "fyers_hist", [official])
+    ds = load_dataset(
+        migrated_engine,
+        ("NIFTY",),
+        day,
+        day,
+        with_options=False,
+        sources=BROKER_SOURCES["flattrade"],
+    )
+    assert ds.per_underlying["NIFTY"].daily[day].close == 26477.5

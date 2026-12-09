@@ -419,3 +419,39 @@ def test_an_empty_nse_feed_time_after_the_close_gives_no_tick() -> None:
     ok = str(int(NOW.timestamp()) - 2)
     t = parse_feed({**msg, "ft": ok}, m, cache, NOW)
     assert t is not None and t.exchange_ts == dt.datetime.fromtimestamp(int(ok), dt.UTC)
+
+
+def test_todays_index_daily_bar_takes_the_official_close_after_1530() -> None:
+    # D106: NSE's closing value differs from the last minute's close
+    rows = [
+        {
+            "stat": "Ok",
+            "time": "30-11-2026 15:29:00",
+            "into": "24000",
+            "inth": "24010",
+            "intl": "23990",
+            "intc": "24005",
+            "intv": "0",
+        },
+        {
+            "stat": "Ok",
+            "time": "30-11-2026 09:15:00",
+            "into": "23950",
+            "inth": "23960",
+            "intl": "23940",
+            "intc": "23955",
+            "intv": "0",
+        },
+    ]
+
+    def reply(call: Any) -> Any:
+        return {"stat": "Ok", "lp": "24012.40"} if call[0] == "GetQuotes" else rows
+
+    day = dt.date(2026, 11, 30)
+    after = dt.datetime(2026, 11, 30, 10, 40, tzinfo=dt.UTC)  # 16:10 IST
+    c = client(FakePi(reply))
+    c.now = lambda: after
+    d = c.history("NSE:NIFTY50-INDEX", "D", day, day)
+    assert d[0].close == 24012.40 and d[0].high == 24012.40 and d[0].open == 23950
+    c.now = lambda: NOW  # 10:30 IST: the day is not over, the minute close stays
+    assert c.history("NSE:NIFTY50-INDEX", "D", day, day)[0].close == 24005
