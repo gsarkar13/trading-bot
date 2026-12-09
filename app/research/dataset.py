@@ -89,7 +89,9 @@ def _daily_map(
     sources: tuple[str, ...] = SOURCES,
 ) -> dict[dt.date, Bar]:
     built = {to_ist(x.ts).date(): x for x in daily(bars_1m)}
-    stored = {to_ist(x.ts).date(): x for x in load_bars(engine, key, "1d", sources, a, b)}
+    # stored daily bars carry the exchange's official close (pivots, CPR, Camarilla):
+    # the same for every broker, so they come from any broker, Fyers' first (D106)
+    stored = {to_ist(x.ts).date(): x for x in load_bars(engine, key, "1d", SOURCES, a, b)}
     return {**built, **stored}
 
 
@@ -157,9 +159,10 @@ def load_dataset(
     on_expiry_day: str = "next_weekly",
     sources: tuple[str, ...] = SOURCES,
 ) -> Dataset:
-    """`sources` picks whose index and VIX candles are used (D105). Futures (volume) take
-    those first and fill gaps from the other broker: Flattrade cannot give expired
-    futures. Option-chain OI snapshots and option candles are shared."""
+    """`sources` picks whose 1-minute index and VIX candles are used (D105). Futures
+    (volume) take those first and fill gaps from the other broker: Flattrade cannot give
+    expired futures. Stored daily bars (official close), OI snapshots and option candles
+    are shared (D106)."""
     fut_sources = (*sources, *(x for x in SOURCES if x not in sources))
     per = {}
     for u in underlyings:
@@ -188,7 +191,7 @@ def load_dataset(
     vix1 = [x for x in load_bars(engine, "INDEX|INDIAVIX", "1m", sources, a, b) if in_session(x.ts)]
     vixd = {
         to_ist(x.ts).date(): x
-        for x in load_bars(engine, "INDEX|INDIAVIX", "1d", sources, a - dt.timedelta(days=10), b)
+        for x in load_bars(engine, "INDEX|INDIAVIX", "1d", SOURCES, a - dt.timedelta(days=10), b)
     }
     if not vixd:
         vixd = {to_ist(x.ts).date(): x for x in daily(vix1)}

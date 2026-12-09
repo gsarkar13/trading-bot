@@ -118,6 +118,23 @@ def tick_delays(engine: Engine, day: dt.date, key: str) -> dict[str, Any]:
     }
 
 
+def daily_closes(engine: Engine, day: dt.date) -> dict[str, dict[str, float | None]]:
+    """Each broker's stored daily close next to the last 1-minute close (D106): pivot,
+    CPR and Camarilla levels are built on the daily close."""
+    out: dict[str, dict[str, float | None]] = {}
+    for key in ("INDEX|NIFTY", "INDEX|BANKNIFTY"):
+        row: dict[str, float | None] = {}
+        for src in ("fyers_hist", "flattrade_hist"):
+            d = [
+                b for b in load_bars(engine, key, "1d", src, day, day) if to_ist(b.ts).date() == day
+            ]
+            row[src] = d[-1].close if d else None
+        m = _session(load_bars(engine, key, "1m", ("fyers_hist", "flattrade_hist"), day, day), day)
+        row["last_minute"] = m[max(m)].close if m else None
+        out[key] = row
+    return out
+
+
 def run(engine: Engine, day: dt.date) -> dict[str, Any]:
     report: dict[str, Any] = {"date": day.isoformat(), "pairs": {}, "ticks": {}}
     for sa, sb, title in PAIRS:
@@ -136,6 +153,7 @@ def run(engine: Engine, day: dt.date) -> dict[str, Any]:
             report["pairs"][title] = rows
     for key in ("INDEX|NIFTY", "INDEX|BANKNIFTY", "INDEX|INDIAVIX"):
         report["ticks"][key] = tick_delays(engine, day, key)
+    report["daily_close"] = daily_closes(engine, day)
     return report
 
 
@@ -167,6 +185,12 @@ def show(report: dict[str, Any]) -> None:
             f"  {key:16} {t['ticks']} ticks  median {t['delay_median_s']} s"
             f"  95% {t['delay_p95_s']} s  max {t['delay_max_s']} s"
             f"  silences >60 s: {t['silences_over_60s']}"
+        )
+    print("\n== Daily close (pivots, CPR and Camarilla are built on it)")
+    for key, r in report.get("daily_close", {}).items():
+        print(
+            f"  {key:16} Fyers {r['fyers_hist']}  Flattrade {r['flattrade_hist']}"
+            f"  last minute {r['last_minute']}"
         )
     if not any("Fyers (official" in k or "vs Fyers" in k for k in report["pairs"]):
         print(
