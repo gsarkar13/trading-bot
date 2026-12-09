@@ -23,6 +23,16 @@ class SeedRow:
     target_code_status: CodeStatus  # what this build will deliver (Phase 1 for 1 and 2)
     notes: str
 
+    @property
+    def default_active(self) -> bool:
+        """The paper strategies start switched ON in PAPER (D110); everything else,
+        and the test pilot, start off."""
+        return (
+            self.stage is StrategyStage.PAPER
+            and self.target_code_status is CodeStatus.IMPLEMENTED
+            and self.id != "test_pilot"
+        )
+
 
 _IDX = ("NIFTY", "BANKNIFTY")
 _N200 = ("NIFTY200-universe",)
