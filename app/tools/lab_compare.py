@@ -42,6 +42,22 @@ def full_days(engine: Engine, source: str, a: dt.date | None, b: dt.date | None)
     return {d for d, c in n.items() if c >= FULL_DAY}
 
 
+MAX_GAP_DAYS = 5  # Fri -> Thu next week is a hole; a long weekend with holidays is not
+
+
+def longest_run(days: list[dt.date]) -> list[dt.date]:
+    """The longest stretch of sorted days with no gap over MAX_GAP_DAYS calendar days."""
+    best: list[dt.date] = []
+    cur: list[dt.date] = []
+    for d in days:
+        if cur and (d - cur[-1]).days > MAX_GAP_DAYS:
+            cur = []
+        cur.append(d)
+        if len(cur) > len(best):
+            best = list(cur)
+    return best
+
+
 def period(
     fy: set[dt.date], ft: set[dt.date], a: dt.date | None, b: dt.date | None
 ) -> tuple[dt.date, dt.date, list[dt.date]]:
@@ -53,6 +69,9 @@ def period(
             "  sudo algo-tool backfill_flattrade\n"
             "  sudo algo-tool backfill --from <day> --to <day>   (Fyers, after a Fyers login)"
         )
+    if a is None:  # the longest unbroken stretch: a hole in one broker's history would
+        # otherwise show up as "different trades" (D107)
+        common = longest_run(common)
     start = max(a or common[0], common[0] + dt.timedelta(days=WARMUP_DAYS))
     end = min(b or common[-1], common[-1])
     if start > end:
