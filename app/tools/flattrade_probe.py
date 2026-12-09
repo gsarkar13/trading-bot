@@ -80,11 +80,13 @@ def main() -> int:  # pragma: no cover - needs a live Flattrade login
             f"{b.ts.astimezone(IST):%H:%M} close {b.close} (first raw time: "
             f"{rows[-1].get('time') if isinstance(rows, list) and rows else '-'})"
         )
-        first = bars[0].ts.astimezone(IST).time()
-        if first == dt.time(9, 15):
-            print("  ✓ first candle 09:15: candles are stamped by their START minute (as assumed)")
+        # Flattrade also sends a 09:14 pre-open candle (ignored by the engine: the session
+        # starts 09:15); what matters is that the 09:15 candle is there
+        times = {b.ts.astimezone(IST).time() for b in bars}
+        if dt.time(9, 15) in times:
+            print("  ✓ 09:15 candle present: candles are stamped by their START minute")
         else:
-            print(f"  ✗ first candle {first:%H:%M}, expected 09:15: paste this in the chat")
+            print("  ✗ no 09:15 candle: paste this in the chat")
             ok = False
     else:
         print("• history: no candles yet today (normal before 09:16 or on a holiday)")

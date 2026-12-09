@@ -154,3 +154,23 @@ def test_daily_bars_are_shared_so_pivots_match_across_brokers(migrated_engine: E
         sources=BROKER_SOURCES["flattrade"],
     )
     assert ds.per_underlying["NIFTY"].daily[day].close == 26477.5
+
+
+def test_compare_uses_the_longest_unbroken_stretch() -> None:
+    # D107: Flattrade had 11-19 Dec 2025, then nothing until 11 May, then a hole 26 Jun-3 Jul
+    def weekdays(a: dt.date, b: dt.date) -> set[dt.date]:
+        return {
+            a + dt.timedelta(days=i)
+            for i in range((b - a).days + 1)
+            if (a + dt.timedelta(days=i)).weekday() < 5
+        }
+
+    fy = weekdays(dt.date(2025, 12, 1), dt.date(2026, 12, 9))
+    ft = (
+        weekdays(dt.date(2025, 12, 11), dt.date(2025, 12, 19))
+        | weekdays(dt.date(2026, 5, 11), dt.date(2026, 6, 25))
+        | weekdays(dt.date(2026, 7, 6), dt.date(2026, 12, 9))
+    )
+    a, b, one_side = period(fy, ft, None, None)
+    assert a == dt.date(2026, 7, 6) + dt.timedelta(days=45) and b == dt.date(2026, 12, 9)
+    assert one_side == []
