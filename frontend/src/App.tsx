@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ApiError, get, post } from "./api";
-import { Chart } from "./Chart";
+import { IndexChart, OptionChart } from "./FreeChart";
 import { Live } from "./Live";
 import { More } from "./More";
 import { OptionChain } from "./OptionChain";
@@ -28,7 +28,7 @@ export function Login({ done, title = "Algo Desk" }: { done: () => void; title?:
 }
 
 type Tab = "Today" | "Trades" | "Strategies" | "Charts" | "More";
-const CHARTS = ["Today's trades", "Strategy charts", "Index", "Option chain"] as const;
+const CHARTS = ["Today's trades", "Index", "Option", "Option chain", "Strategy charts"] as const;
 
 export function ChartsView({ underlyings, openUids, nowIso, initial }: {
   underlyings: string[]; openUids: string[]; nowIso: string | null; initial?: (typeof CHARTS)[number];
@@ -45,7 +45,8 @@ export function ChartsView({ underlyings, openUids, nowIso, initial }: {
       </div>
       {c === "Today's trades" && nowIso !== null && <Live openUids={openUids} nowIso={nowIso} />}
       {c === "Strategy charts" && <StrategyCharts underlyings={underlyings} />}
-      {c === "Index" && <Chart underlyings={underlyings} />}
+      {c === "Index" && <IndexChart />}
+      {c === "Option" && <OptionChart />}
       {c === "Option chain" && <OptionChain underlyings={underlyings} />}
     </>
   );

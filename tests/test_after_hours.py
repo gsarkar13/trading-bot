@@ -137,7 +137,23 @@ def test_after_hours_pages_on_the_lab_service(migrated_engine: Engine) -> None:
     ).status_code in (404, 405)
     b = c.get("/api/bars", params={"key": "INDEX|NIFTY", "tf": "5", "days": 1}).json()
     assert len(b["bars"]) == 6 and b["prior_day"]["high"] == 24031.0
-    assert c.get("/api/bars", params={"key": "OPT|NIFTY|2026-12-08|24000|CE"}).status_code == 400
+    # an option the recorder did not store: 404; one it stored: its candles (D108)
+    opt = "OPT|NIFTY|2026-12-08|24000|CE"
+    assert c.get("/api/bars", params={"key": opt}).status_code == 404
+    from app.data.store import load_bars
+
+    last3 = load_bars(migrated_engine, "INDEX|NIFTY", "1m", "fyers_hist")[-3:]
+    upsert_bars(
+        migrated_engine,
+        opt,
+        "1m",
+        "fyers_hist",
+        [Bar(x.ts, 120, 125, 118, 124, 650) for x in last3],
+    )
+    ob = c.get("/api/bars", params={"key": opt, "tf": "1", "days": 1}).json()
+    assert len(ob["bars"]) == 3 and ob["bars"][0]["volume"] == 650
+    assert c.get("/api/bars", params={"key": "FUT|NIFTY|2026-12-29"}).status_code == 400
+    assert c.get("/api/bars", params={"key": "EQ|broken"}).status_code == 400
     assert c.get("/api/option-strikes").json()["expiries"] == []
     ch = c.get("/api/strategy-chart", params={"sid": "pivot_r1s1_15m", "u": "NIFTY", "tf": 5})
     assert ch.status_code == 200 and ch.json()["bars"]

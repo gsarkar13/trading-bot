@@ -7,6 +7,7 @@
     python -m app.tools.lab run --ids paper,pdh_pdl_breakout   (... and the baseline)
     python -m app.tools.lab run --ids paper,sideways  (each paper strategy with and without
                                                        the sideways filter, D91)
+    python -m app.tools.lab run --ids priceaction  (the candle + volume strategies, D108)
     python -m app.tools.lab run --ids all --source flattrade   (only Flattrade's candles, D105;
                                                        `fyers` likewise; default: both brokers)
 
@@ -79,9 +80,13 @@ def run(
 
     cfg = load_config()
     cat = full_catalog(cfg)
+    from app.research.lab.catalog import price_action_defs
+
+    pa_ids = {d.id for d in price_action_defs()}
     groups = {
         "all": cat,
         **{b: [d for d in cat if d.bucket == b] for b in ("paper", "research", "sideways")},
+        "priceaction": [d for d in cat if d.id in pa_ids],  # candle + volume ideas (D108)
     }
     want = {d.id for g in ids if g in groups for d in groups[g]} | set(ids)
     defs = [d for d in cat if d.id in want]
@@ -157,7 +162,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("list")
     r = sub.add_parser("run")
     r.add_argument(
-        "--ids", default="all", help="'all', 'paper', 'research', 'sideways' or comma-separated ids"
+        "--ids",
+        default="all",
+        help="'all', 'paper', 'research', 'sideways', 'priceaction' or comma-separated ids",
     )
     r.add_argument("--from", dest="a", type=dt.date.fromisoformat, default=None)
     r.add_argument("--to", dest="b", type=dt.date.fromisoformat, default=None)

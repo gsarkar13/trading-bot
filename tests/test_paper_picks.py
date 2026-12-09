@@ -337,7 +337,7 @@ def test_lab_buckets_and_spreadsheet_sheet() -> None:
     cat = full_catalog(load_config())
     paper = [d.id for d in cat if d.bucket == "paper"]
     assert sorted(paper) == sorted(PICKS)
-    assert sum(d.bucket == "research" for d in cat) == 113
+    assert sum(d.bucket == "research" for d in cat) == 127  # + 14 price-action (D108)
     assert {"ema200_pb_15m", "ema200_pb_30m", "ema200_rev_15m", "ema200_rev_30m"} <= {
         d.id for d in cat
     }
