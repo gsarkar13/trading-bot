@@ -152,6 +152,13 @@ once after an update (any time; best between 09:15 and 15:30):
 
     sudo algo-tool flattrade_probe   # session, history, quotes, 20 s of live feed
 
+After the close, see how good the day's data was (D104):
+
+    sudo algo-tool data_compare      # Flattrade vs Fyers minutes, live feed gaps and delay
+
+(For the Flattrade-vs-Fyers line, log in to Fyers once after 15:45 and run
+`sudo algo-tool backfill --from <day> --to <day>` first.)
+
 **Fyers is now only the backup** (used when the Flattrade login failed). It needs your own login each trading day (D86: Fyers disabled its refresh-token API
 to comply with SEBI, and its web login has an anti-bot check): tap the Telegram login link
 when the 08:45 reminder comes. **One tap, no pasting (D87):** run once

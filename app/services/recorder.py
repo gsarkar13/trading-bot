@@ -140,7 +140,7 @@ def save_master(
     return len(keep)
 
 
-def store_snapshot(engine: Engine, snap: ChainSnapshot) -> int:
+def store_snapshot(engine: Engine, snap: ChainSnapshot, source: str = "fyers") -> int:
     sid = f"{snap.underlying}-{snap.expiry:%Y%m%d}-{uuid.uuid4().hex[:8]}"
     with Session(engine) as s:
         for r in snap.rows:
@@ -163,14 +163,14 @@ def store_snapshot(engine: Engine, snap: ChainSnapshot) -> int:
                     oi_change=r.oi_change,
                     iv=r.iv,
                     delta=r.delta,
-                    source="fyers",
+                    source=source,
                 )
             )
         s.commit()
     return len(snap.rows)
 
 
-def store_ticks(engine: Engine, ticks: list[TickData]) -> None:
+def store_ticks(engine: Engine, ticks: list[TickData], source: str = "fyers") -> None:
     if not ticks:
         return
     with Session(engine) as s:
@@ -186,7 +186,7 @@ def store_ticks(engine: Engine, ticks: list[TickData]) -> None:
                 ask_qty=t.ask_qty,
                 cum_volume=t.cum_volume,
                 oi=t.oi,
-                source="fyers",
+                source=source,
             )
             for t in ticks
         )
@@ -269,6 +269,7 @@ class Recorder:
         self.stale_after_s = stale_after_s
         # where candles are filed: "fyers_*" or "flattrade_*" (D102), by the day's broker
         self.hist_source, self.ws_source = hist_source, ws_source
+        self.broker = ws_source.split("_", 1)[0]  # "fyers" / "flattrade": ticks, snapshots
         self.stats = DayStats()
         self.builders: dict[InstrumentKey, CandleBuilder] = {}
         self.last_tick: dict[InstrumentKey, dt.datetime] = {}
@@ -350,7 +351,7 @@ class Recorder:
                             self.smap,
                             self.now(),
                         )
-                    store_snapshot(self.engine, snap)
+                    store_snapshot(self.engine, snap, self.broker)
                     self.stats.snapshots[f"{u} {exp}"] += 1
                     self.stats.option_keys.update({r.key.canonical: r.key for r in snap.rows})
                 except AuthExpiredError as e:
@@ -403,7 +404,7 @@ class Recorder:
         finally:
             stream.stop()
             try:
-                store_ticks(self.engine, self._pending)
+                store_ticks(self.engine, self._pending, self.broker)
             except Exception:
                 log.exception("could not store the last %d ticks", len(self._pending))
             self._pending = []
@@ -416,7 +417,7 @@ class Recorder:
         if self._pending:
             batch, self._pending = self._pending, []
             try:
-                await asyncio.to_thread(store_ticks, self.engine, batch)
+                await asyncio.to_thread(store_ticks, self.engine, batch, self.broker)
             except Exception:
                 self._pending = batch + self._pending  # retry on the next pass
                 raise
