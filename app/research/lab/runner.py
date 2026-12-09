@@ -159,7 +159,10 @@ def run_lab(
     a: dt.date,
     b: dt.date,
     progress: Callable[[int, int, str], None] = lambda i, n, s: None,
+    sources: tuple[str, ...] | None = None,
 ) -> tuple[list[StratResult], dict[str, Any]]:
+    from app.research.dataset import SOURCES
+
     oos_cfg = cfg.research.out_of_sample_from
     ds = load_dataset(
         engine,
@@ -168,6 +171,7 @@ def run_lab(
         b,
         with_options=False,
         on_expiry_day=cfg.contracts.nifty_expiry_day,
+        sources=sources or SOURCES,
     )
     d = ds.per_underlying["NIFTY"]
     if not d.bars:

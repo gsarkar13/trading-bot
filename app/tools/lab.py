@@ -7,6 +7,8 @@
     python -m app.tools.lab run --ids paper,pdh_pdl_breakout   (... and the baseline)
     python -m app.tools.lab run --ids paper,sideways  (each paper strategy with and without
                                                        the sideways filter, D91)
+    python -m app.tools.lab run --ids all --source flattrade   (only Flattrade's candles, D105;
+                                                       `fyers` likewise; default: both brokers)
 
 Writes reports/lab/lab_<from>_<to>_<stamp>.xlsx (+ a .json summary) and keeps progress in
 data/lab/status.json, which the Backtest tab reads. Read-only on the trading database.
@@ -69,8 +71,11 @@ def _row(i: int, r: StratResult) -> dict[str, Any]:
     }
 
 
-def run(ids: list[str], a: dt.date, b: dt.date, job: str = "") -> dict[str, Any]:
+def run(
+    ids: list[str], a: dt.date, b: dt.date, job: str = "", source: str = "all"
+) -> dict[str, Any]:
     from app.db.session import make_engine
+    from app.research.dataset import BROKER_SOURCES
 
     cfg = load_config()
     cat = full_catalog(cfg)
@@ -101,9 +106,11 @@ def run(ids: list[str], a: dt.date, b: dt.date, job: str = "") -> dict[str, Any]
         state="running", job=job, done=0, total=len(defs), current="loading data", started=started
     )
     engine = make_engine(cfg.database.url, cfg.database.sqlite_busy_timeout_ms)
-    results, meta = run_lab(engine, cfg, defs, a, b, progress)
+    results, meta = run_lab(engine, cfg, defs, a, b, progress, BROKER_SOURCES[source])
+    meta["source"] = source
     stamp = dt.datetime.now(IST).strftime("%Y%m%d_%H%M")
-    xlsx = OUT / f"lab_{meta['from']}_{meta['to']}_{stamp}.xlsx"
+    tag = "" if source == "all" else f"_{source}"
+    xlsx = OUT / f"lab_{meta['from']}_{meta['to']}{tag}_{stamp}.xlsx"
     write_report(xlsx, results, meta)
     summ = {
         "job": job,
@@ -124,6 +131,7 @@ def run(ids: list[str], a: dt.date, b: dt.date, job: str = "") -> dict[str, Any]
                 start=1,
             )
         ],
+        "rows": [_row(i, r) for i, r in enumerate(ranked(results), start=1)],
         "finished": dt.datetime.now(IST).isoformat(timespec="seconds"),
         "elapsed_s": round(time.monotonic() - t0),
     }
@@ -154,6 +162,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--from", dest="a", type=dt.date.fromisoformat, default=None)
     r.add_argument("--to", dest="b", type=dt.date.fromisoformat, default=None)
     r.add_argument("--job", default="")
+    r.add_argument("--source", choices=("all", "fyers", "flattrade"), default="all")
     a = ap.parse_args(argv)
     if a.cmd == "list":
         for d in full_catalog(load_config()):
@@ -163,11 +172,13 @@ def main(argv: list[str] | None = None) -> int:
     b = a.b or today - dt.timedelta(days=1)
     start = a.a or b - dt.timedelta(days=400)
     try:
-        s = run([x.strip() for x in a.ids.split(",") if x.strip()], start, b, a.job)
+        s = run([x.strip() for x in a.ids.split(",") if x.strip()], start, b, a.job, a.source)
     except Exception as e:
         write_status(state="failed", job=a.job, error=f"{type(e).__name__}: {e}")
         raise
-    print(json.dumps({k: v for k, v in s.items() if k != "top"}, default=str, indent=1))
+    print(
+        json.dumps({k: v for k, v in s.items() if k not in ("top", "rows")}, default=str, indent=1)
+    )
     for row in s["top"][:10]:
         print(
             f"{row['rank']:>3}. {row['verdict']:<18} {row['name']}  "
