@@ -212,7 +212,7 @@ def test_waiting_for_login_is_not_a_lost_heartbeat(migrated_engine: Engine, tmp_
     clock = Clock(ist(9, 0))
     w, tg = wd(migrated_engine, tmp_path, FakeLink(), clock)
     asyncio.run(w.check_heartbeat())  # engine never started today, no login yet
-    assert any("waiting for today's Fyers login" in t for _, t in tg.sent)
+    assert any("waiting for today's data login" in t for _, t in tg.sent)
     assert not any("HEARTBEAT LOST" in t for _, t in tg.sent)
     with Session(migrated_engine) as s:
         s.add(
@@ -281,3 +281,25 @@ def test_a_crash_after_starting_today_is_still_a_lost_heartbeat(
         s.commit()
     asyncio.run(w.check_heartbeat())  # no login row, but the engine ran today: a real loss
     assert any("HEARTBEAT LOST" in t for _, t in tg.sent)
+
+
+def test_flattrade_login_but_no_engine_says_start_it(
+    migrated_engine: Engine, tmp_path: Path
+) -> None:
+    # D104: Flattrade logged in by itself at 07:00, but the engine never started today
+    clock = Clock(ist(9, 20))
+    w, tg = wd(migrated_engine, tmp_path, FakeLink(), clock, other_data_login=lambda: True)
+    asyncio.run(w.check_heartbeat())
+    asyncio.run(w.check_heartbeat())
+    texts = [t for _, t in tg.sent]
+    assert sum("has not started today" in t for t in texts) == 1
+    assert not any("waiting for today's data login" in t for t in texts)
+
+
+def test_the_days_data_broker_is_forwarded(migrated_engine: Engine, tmp_path: Path) -> None:
+    w, tg = wd(migrated_engine, tmp_path, FakeLink(), Clock(ist(8, 50)))
+    bus = AlertBus(migrated_engine, "LAP1", Clock(ist(8, 50)))
+    bus.emit("info", "LOGIN", "market data from flattrade")
+    bus.emit("info", "LOGIN", "LIVE unavailable: research instance")
+    asyncio.run(w.relay_alerts())
+    assert len(tg.sent) == 1 and "market data from flattrade" in tg.sent[0][1]

@@ -88,6 +88,8 @@ class Watchdog:
             return True
         if e.category in ("SEMI", "CHECK"):  # CHECK: the daily check's summary (D90)
             return True
+        if e.category == "LOGIN" and e.message.startswith("market data from"):
+            return True  # once a day: which broker serves the data (D104)
         if e.category == "TRADE":
             book = e.message.split(" ", 1)[0].rstrip(":")  # "TEST PAPER: ..." / "TEST: closed"
             if book.startswith("SHADOW:") or book == "TEST":  # TEST: the test pilot (D89)
@@ -138,9 +140,15 @@ class Watchdog:
                 # systemd starts it again (it retries every few seconds)
                 self.waiting_login, self.login_seen_at = True, None
                 await self.bot.say(
-                    "⏳ The engine is waiting for today's Fyers login. Tap the login link "
-                    "(or send /login), log in, and paste the address you land on here. "
-                    "It starts by itself within a minute after that."
+                    "⏳ The engine is waiting for today's data login: Flattrade's automatic "
+                    "login failed, so tap the Fyers login link (or send /login), log in, and "
+                    "paste the address you land on here. It starts by itself within a minute."
+                )
+                return
+            if not started_today:  # logged in, but it never started (D104)
+                await self.bot.say(
+                    "🔴 The engine has not started today although the data login is done. "
+                    "Start it: sudo systemctl start algo-engine"
                 )
                 return
             age = "never" if seen is None else f"{(now - seen).total_seconds():.0f}s ago"
