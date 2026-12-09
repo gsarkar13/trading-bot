@@ -592,7 +592,7 @@ def create_app(ctx: ApiContext) -> FastAPI:
         the engine builds from live quotes. Read-only; never touches orders."""
         try:
             k = InstrumentKey.from_canonical(key)
-        except (ValueError, KeyError) as e:
+        except (ValueError, KeyError, IndexError) as e:
             raise HTTPException(400, "not an instrument key") from e
         if k.kind != "OPT":
             raise HTTPException(400, "options only")
@@ -699,7 +699,7 @@ def create_app(ctx: ApiContext) -> FastAPI:
         candles the engine builds. Read-only."""
         try:
             k = InstrumentKey.from_canonical(key)
-        except (ValueError, KeyError) as e:
+        except (ValueError, KeyError, IndexError) as e:
             raise HTTPException(400, "not an instrument key") from e
         if tf not in ("1", "3", "5", "15", "60", "D"):
             raise HTTPException(400, "timeframe must be 1, 3, 5, 15, 60 or D")

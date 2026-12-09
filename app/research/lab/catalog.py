@@ -485,6 +485,72 @@ def build_catalog() -> list[StrategyDef]:
             **pdh,
         )
     )
+    out += price_action_defs()
+    return out
+
+
+def price_action_defs() -> list[StrategyDef]:
+    """Candle formations and patterns confirmed by volume, and volume-profile levels
+    (D108), each on 5- and 15-minute candles."""
+    from app.research.lab import price_action as pa
+
+    rows: list[tuple[type[LabStrategy], str, str, str, dict[str, Any]]] = [
+        (
+            pa.VolumeEngulfing,
+            "vol_engulf",
+            "Engulfing at level + volume >= 1.5x",
+            "Engulfing at PDH/PDL, VWAP or the 15-min range, on 1.5x normal volume.",
+            {"min_rvol": 1.5},
+        ),
+        (
+            pa.VolumeClimax,
+            "vol_climax",
+            "Volume climax reversal",
+            "Wide candle on 2.5x volume closing at its extreme, then a close back past its middle.",
+            {"min_rvol": 2.5},
+        ),
+        (
+            pa.VolumeDryUpPullback,
+            "vol_dryup",
+            "Low-volume pullback in trend",
+            "Trend pullback to the 20-EMA on falling volume, resumed on normal volume.",
+            {},
+        ),
+        (
+            pa.StarReversal,
+            "star_level",
+            "Morning/evening star at level + volume",
+            "Three-candle star at PDH/PDL, VWAP or the 15-min range, third candle on 1.2x volume.",
+            {},
+        ),
+        (
+            pa.ValueAreaReentry,
+            "va_80",
+            "Value-area 80% rule",
+            "Opens outside yesterday's value area, two closes back inside: target the far edge.",
+            {},
+        ),
+        (
+            pa.ValueAreaRejection,
+            "va_reject",
+            "Value-area edge rejection -> POC",
+            "Long wick through yesterday's VAH/VAL on 1.2x volume, back inside: target the POC.",
+            {},
+        ),
+        (
+            pa.VolumeBreakout,
+            "vol_breakout",
+            "Breakout candle with volume >= 2x",
+            "Wide-bodied close beyond PDH/PDL or the 15-min range on 2x normal volume.",
+            {"min_rvol": 2.0},
+        ),
+    ]
+    out = []
+    for cls, key, label, desc, extra in rows:
+        for tf in (5, 15):
+            out.append(
+                _lab(cls, f"{key}_{tf}m", f"{label}, {_tfn(tf)}, 2R", desc, tf=tf, rr=2.0, **extra)
+            )
     return out
 
 

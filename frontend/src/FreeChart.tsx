@@ -3,7 +3,7 @@ import { get } from "./api";
 import { contractLabel } from "./Live";
 import { PriceChart, type ChartData, type Level, type Line, type Pane } from "./PriceChart";
 import {
-  CATALOG, atr, bollinger, ema, label, macd, rsi, sma, supertrend, toPts, vwap,
+  CATALOG, atr, bollinger, ema, label, macd, rsi, sma, supertrend, toPts, volumeProfile, vwap,
   type Indicator, type IndicatorType, type OHLCV,
 } from "./indicators";
 
@@ -70,11 +70,21 @@ function build(b: OHLCV[], ind: Indicator[], pd: BarsOut["prior_day"], cutoff: n
         break;
       }
       case "ATR": panes.push({ id: "atr", lines: [{ name: label(i), color: "#f472b6", points: toPts(b, atr(b, i.n ?? 14)) }] }); break;
+      case "VP": break;  // drawn from the bars shown, below
     }
   }
   // indicators were computed on the extra history; show only the asked-for days
   const keep = <T extends { time: number }>(xs: T[]) => xs.filter((x) => x.time >= cutoff);
+  // volume profile of the candles on screen (an index: the near-month future's volume)
+  const profile = ind.some((i) => i.type === "VP") ? volumeProfile(keep(b)) : null;
+  if (profile)
+    levels.push(
+      { price: profile.poc, color: "#f59e0b", title: "POC" },
+      { price: profile.vah, color: "#38bdf8", title: "VAH", dashed: true },
+      { price: profile.val, color: "#38bdf8", title: "VAL", dashed: true },
+    );
   return {
+    profile,
     bars: keep(b),
     lines: lines.map((l) => ({ ...l, points: keep(l.points) })),
     panes: panes.map((p) => ({ ...p, lines: p.lines?.map((l) => ({ ...l, points: keep(l.points) })), hist: p.hist && { ...p.hist, points: keep(p.hist.points) } })),
@@ -129,8 +139,8 @@ function OptionPicker({ onPick }: { onPick: (key: string) => void }) {
 }
 
 /** One free chart tab (plan items A and C): any index or option, any timeframe, any indicators. */
-export function FreeChart({ tab, onChange }: { tab: FreeTab; onChange: (t: FreeTab) => void }) {
-  const [picking, setPicking] = useState(false);
+export function FreeChart({ tab, onChange, pick = false }: { tab: FreeTab; onChange: (t: FreeTab) => void; pick?: boolean }) {
+  const [picking, setPicking] = useState(pick);
   const [note, setNote] = useState<string | null>(null);
   const isOpt = tab.key.startsWith("OPT|");
   const set = (p: Partial<FreeTab>) => onChange({ ...tab, ...p });
@@ -158,9 +168,9 @@ export function FreeChart({ tab, onChange }: { tab: FreeTab; onChange: (t: FreeT
         <div className="flex flex-wrap items-center gap-1">
           {tab.ind.map((i, j) => (
             <span key={j} className="pill flex items-center gap-1 bg-slate-800">
-              {label(i).split(" ")[0]}
+              {i.type === "VP" ? "Vol profile" : label(i).split(" ")[0]}
               {i.n !== undefined && i.type !== "MACD" && (
-                <input className="w-10 rounded bg-slate-700 px-1" type="number" min={1} value={i.n}
+                <input className="w-12 rounded bg-slate-700 px-1" type="number" min={1} value={i.n}
                   onChange={(e) => set({ ind: tab.ind.map((x, k) => (k === j ? { ...x, n: Math.max(1, Number(e.target.value) || 1) } : x)) })} />
               )}
               <button className="text-slate-400 hover:text-red-400" onClick={() => set({ ind: tab.ind.filter((_, k) => k !== j) })}>×</button>
@@ -173,7 +183,7 @@ export function FreeChart({ tab, onChange }: { tab: FreeTab; onChange: (t: FreeT
             <option value="">+ indicator</option>
             {CATALOG.filter((c) => !c.pane || !has.has(c.type) || c.type === "EMA").map((c) => <option key={c.type} value={c.type}>{c.label}</option>)}
           </select>
-          {!isOpt && has.has("VWAP") && <span className="text-slate-500">volume/VWAP use the near-month future's volume (an index has none)</span>}
+          {!isOpt && (has.has("VWAP") || has.has("VP") || has.has("VOL")) && <span className="text-slate-500">volume, VWAP and profile use the near-month future's volume (an index has none)</span>}
           {note && <span className="text-amber-400">{note}</span>}
         </div>
       </div>
@@ -196,4 +206,50 @@ export function FreeChart({ tab, onChange }: { tab: FreeTab; onChange: (t: FreeT
       />
     </div>
   );
+}
+
+/** A chart tab whose settings are remembered on this device (Charts > Index / Option). */
+function useSaved(name: string, make: () => FreeTab): [FreeTab, (t: FreeTab) => void] {
+  const [t, setT] = useState<FreeTab>(() => {
+    try {
+      const raw = localStorage.getItem(name);
+      if (raw) return JSON.parse(raw) as FreeTab;
+    } catch { /* private mode */ }
+    return make();
+  });
+  const save = (x: FreeTab) => {
+    setT(x);
+    try { localStorage.setItem(name, JSON.stringify(x)); } catch { /* private mode */ }
+  };
+  return [t, save];
+}
+
+/** Charts > Index: any index, timeframe and indicators; volume profile on by default. */
+export function IndexChart() {
+  const [t, save] = useSaved("chart_index_v2", () => ({
+    id: "index", key: "INDEX|NIFTY", tf: "5", days: 2,
+    ind: [{ type: "EMA", n: 200 }, { type: "VWAP" }, { type: "PDHL" }, { type: "VP" }, { type: "VOL" }],
+  }));
+  return <FreeChart tab={t} onChange={save} />;
+}
+
+/** Charts > Option: an option's own candles; starts on today's ATM call of the nearest
+ *  expiry, and goes back to it when the saved contract has expired. */
+export function OptionChart() {
+  const [t, save] = useSaved("chart_option_v1", () => ({
+    id: "option", key: "", tf: "1", days: 1, ind: [{ type: "VWAP" }, { type: "VP" }, { type: "VOL" }],
+  }));
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const stale = !t.key.startsWith("OPT|") || (t.key.split("|")[2] ?? "") < today;
+  useEffect(() => {
+    if (!stale) return;
+    get<Strikes>("/api/option-strikes?u=NIFTY").then((x) => {
+      const e = x.expiries.find((y) => y.date >= today) ?? x.expiries[0];
+      if (!e || x.spot === null) return;
+      const atm = e.strikes.reduce((a, k) => (Math.abs(k - (x.spot as number)) < Math.abs(a - (x.spot as number)) ? k : a), e.strikes[0]);
+      save({ ...t, key: `OPT|NIFTY|${e.date}|${atm}|CE` });
+    }).catch(() => undefined);
+  }, [stale]);
+  if (stale) return <div className="card text-xs muted">Finding today's at-the-money option…</div>;
+  return <FreeChart tab={t} onChange={save} />;
 }

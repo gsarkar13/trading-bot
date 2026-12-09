@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { VolumeProfile } from "./indicators";
 import {
   createChart, ColorType, LineStyle,
   type AutoscaleInfo, type IChartApi, type IPriceLine, type ISeriesApi, type SeriesMarker, type Time,
@@ -14,6 +15,8 @@ export interface Pane { id: string; lines?: Line[]; hist?: Hist; refs?: number[]
 export interface ChartData {
   bars: Bar[]; line?: { time: number; value: number }[]; lines?: Line[]; hist?: Hist | null;
   panes?: Pane[]; levels?: Level[]; marks?: Mark[];
+  /** drawn as horizontal bars from the price axis (volume at each price) */
+  profile?: VolumeProfile | null;
 }
 
 // IST labels, like the rest of the page (data is in UTC epoch seconds)
@@ -33,6 +36,7 @@ export function PriceChart({ title, load, everyMs, height = 280, deps }: {
   deps: unknown[];
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const cv = useRef<HTMLCanvasElement>(null);
   const [err, setErr] = useState<string | null>(null);
   const [last, setLast] = useState<number | null>(null);
 
@@ -66,6 +70,39 @@ export function PriceChart({ title, load, everyMs, height = 280, deps }: {
     let lines: IPriceLine[] = [];
     let alive = true;
     let first = true;
+    let profile: VolumeProfile | null = null;
+    // the volume profile: horizontal bars growing left from the price axis, value area
+    // brighter, POC amber; redrawn whenever the price scale can have moved
+    const draw = () => {
+      const c = cv.current, el = box.current;
+      if (!c || !el || !alive) return;
+      const w = el.clientWidth, dpr = window.devicePixelRatio || 1;
+      c.width = w * dpr; c.height = height * dpr;
+      c.style.width = `${w}px`; c.style.height = `${height}px`;
+      const g = c.getContext("2d");
+      if (!g) return;
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.clearRect(0, 0, w, height);
+      if (!profile || !profile.bins.length) return;
+      const right = w - chart.priceScale("right").width();
+      const maxW = right * 0.22;
+      const vmax = Math.max(...profile.bins.map((b) => b.vol)) || 1;
+      for (const b of profile.bins) {
+        const y1 = candles.priceToCoordinate(b.hi), y2 = candles.priceToCoordinate(b.lo);
+        if (y1 === null || y2 === null) continue;
+        const mid = (b.lo + b.hi) / 2, bw = (b.vol / vmax) * maxW;
+        const poc = Math.abs(mid - profile.poc) <= (b.hi - b.lo) / 2;
+        g.fillStyle = poc ? "#f59e0bcc" : mid >= profile.val && mid <= profile.vah ? "#38bdf866" : "#64748b40";
+        g.fillRect(right - bw, Math.min(y1, y2), bw, Math.max(1, Math.abs(y2 - y1) - 1));
+      }
+    };
+    // the chart lays itself out a frame or two after new data: draw then, and again later
+    const redraw = () => {
+      requestAnimationFrame(draw);
+      setTimeout(draw, 120);
+    };
+    chart.timeScale().subscribeVisibleLogicalRangeChange(redraw);
+    chart.subscribeCrosshairMove(redraw);
     const run = () =>
       load()
         .then((d) => {
@@ -128,16 +165,23 @@ export function PriceChart({ title, load, everyMs, height = 280, deps }: {
           }
           const lb = d.bars[d.bars.length - 1];
           setLast(lb ? lb.close : null);
+          profile = d.profile ?? null;
+          redraw();
         })
         .catch((e: Error) => alive && setErr(e.message));
     run();
     const t = setInterval(run, everyMs);
-    const ro = new ResizeObserver(() => chart.applyOptions({ width: box.current?.clientWidth ?? 300 }));
+    const ro = new ResizeObserver(() => {
+      chart.applyOptions({ width: box.current?.clientWidth ?? 300 });
+      redraw();
+    });
     ro.observe(box.current);
     return () => {
       alive = false;
       clearInterval(t);
       ro.disconnect();
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(redraw);
+      chart.unsubscribeCrosshairMove(redraw);
       chart.remove();
     };
   }, deps);
@@ -149,7 +193,10 @@ export function PriceChart({ title, load, everyMs, height = 280, deps }: {
         {last !== null && <span className="text-slate-400">last {last.toFixed(2)}</span>}
         {err && <span className="text-red-400">{err}</span>}
       </div>
-      <div ref={box} className="w-full" />
+      <div className="relative w-full">
+        <div ref={box} className="w-full" />
+        <canvas ref={cv} className="pointer-events-none absolute left-0 top-0 z-10" />
+      </div>
     </div>
   );
 }

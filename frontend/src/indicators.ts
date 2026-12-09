@@ -112,7 +112,7 @@ export function supertrend(b: OHLCV[], n = 10, mult = 3): { value: (number | nul
 export const toPts = (b: OHLCV[], v: (number | null)[]): Pt[] =>
   b.flatMap((x, i) => (v[i] === null || v[i] === undefined || Number.isNaN(v[i]) ? [] : [{ time: x.time, value: Math.round((v[i] as number) * 100) / 100 }]));
 
-export type IndicatorType = "EMA" | "SMA" | "VWAP" | "BB" | "ST" | "PDHL" | "VOL" | "RSI" | "MACD" | "ATR";
+export type IndicatorType = "EMA" | "SMA" | "VWAP" | "BB" | "ST" | "PDHL" | "VOL" | "VP" | "RSI" | "MACD" | "ATR";
 export interface Indicator { type: IndicatorType; n?: number; k?: number }
 
 export const CATALOG: { type: IndicatorType; label: string; n?: number; k?: number; pane: boolean }[] = [
@@ -123,6 +123,7 @@ export const CATALOG: { type: IndicatorType; label: string; n?: number; k?: numb
   { type: "ST", label: "Supertrend", n: 10, k: 3, pane: false },
   { type: "PDHL", label: "PDH/PDL", pane: false },
   { type: "VOL", label: "Volume", pane: true },
+  { type: "VP", label: "Volume profile", pane: false },
   { type: "RSI", label: "RSI", n: 14, pane: true },
   { type: "MACD", label: "MACD 12/26/9", pane: true },
   { type: "ATR", label: "ATR", n: 14, pane: true },
@@ -130,3 +131,36 @@ export const CATALOG: { type: IndicatorType; label: string; n?: number; k?: numb
 
 export const label = (i: Indicator) =>
   `${CATALOG.find((c) => c.type === i.type)?.label.split(" ")[0] ?? i.type}${i.n !== undefined && i.type !== "MACD" ? ` ${i.n}` : ""}${i.k !== undefined ? `,${i.k}` : ""}`;
+
+export interface ProfileBin { lo: number; hi: number; vol: number }
+export interface VolumeProfile { bins: ProfileBin[]; poc: number; vah: number; val: number }
+
+/** Volume by price over the bars shown: each candle's volume spread evenly over its
+ *  high-low range (a candle without volume counts 1). POC = the busiest price; the value
+ *  area grows from it, the larger neighbour first, until it holds 70% of the volume.
+ *  Same rule as the lab's `volume_profile` (app/research/lab/price_action.py). */
+export function volumeProfile(b: OHLCV[], bins = 40, area = 0.7): VolumeProfile | null {
+  if (!b.length) return null;
+  const lo = Math.min(...b.map((x) => x.low)), hi = Math.max(...b.map((x) => x.high));
+  if (!(hi > lo)) return null;
+  const step = (hi - lo) / bins;
+  const vol = new Array<number>(bins).fill(0);
+  for (const x of b) {
+    const i0 = Math.min(bins - 1, Math.floor((x.low - lo) / step));
+    const i1 = Math.min(bins - 1, Math.floor((x.high - lo) / step));
+    const w = (x.volume || 1) / (i1 - i0 + 1);
+    for (let i = i0; i <= i1; i++) vol[i] += w;
+  }
+  const total = vol.reduce((a, v) => a + v, 0);
+  const poc = vol.reduce((bi, v, i) => (v > vol[bi] ? i : bi), 0);
+  let a = poc, z = poc, got = vol[poc];
+  while (got < area * total && (a > 0 || z < bins - 1)) {
+    const down = a > 0 ? vol[a - 1] : -1, up = z < bins - 1 ? vol[z + 1] : -1;
+    if (up >= down) { z++; got += up; } else { a--; got += down; }
+  }
+  const r = (v: number) => Math.round(v * 100) / 100;
+  return {
+    bins: vol.map((v, i) => ({ lo: lo + i * step, hi: lo + (i + 1) * step, vol: v })),
+    poc: r(lo + (poc + 0.5) * step), vah: r(lo + (z + 1) * step), val: r(lo + a * step),
+  };
+}

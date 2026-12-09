@@ -312,13 +312,13 @@ def register_after_hours(
         the data broker, which only the engine logs in to)."""
         try:
             k = InstrumentKey.from_canonical(key)
-        except (ValueError, KeyError) as e:
+        except (ValueError, KeyError, IndexError) as e:
             raise HTTPException(400, "not an instrument key") from e
-        if k.kind != "INDEX":
-            raise HTTPException(400, "after hours: index charts only (options need the engine)")
+        if k.kind not in ("INDEX", "OPT"):
+            raise HTTPException(400, "index or option charts only")
         u = k.underlying or ""
         if u not in (*cfg.recorder.underlyings, "INDIAVIX"):
-            raise HTTPException(400, "unknown index")
+            raise HTTPException(400, "unknown underlying")
         if tf not in ("1", "3", "5", "15", "60", "D"):
             raise HTTPException(400, "timeframe must be 1, 3, 5, 15, 60 or D")
         today = to_ist(now()).date()
@@ -326,6 +326,12 @@ def register_after_hours(
         a = today - dt.timedelta(days=days + 7)  # + a week: yesterday's high/low
 
         def load() -> list[Bar]:
+            if k.kind == "OPT":  # after hours: the option's candles the recorder stored
+                return [
+                    b
+                    for b in load_bars(db, k.canonical, "1m", SOURCES, a, today)
+                    if in_session(b.ts)
+                ]
             raw = [
                 b for b in load_bars(db, f"INDEX|{u}", "1m", SOURCES, a, today) if in_session(b.ts)
             ]
@@ -333,6 +339,10 @@ def register_after_hours(
             return [Bar(b.ts, b.open, b.high, b.low, b.close, vol.get(b.ts, 0)) for b in raw]
 
         one = await asyncio.to_thread(load)
+        if k.kind == "OPT" and not one:
+            raise HTTPException(
+                404, "this option was not recorded (only contracts near the money are)"
+            )
         dates = sorted({to_ist(b.ts).date() for b in one})
         pd = None
         if len(dates) >= 2:  # the last day shown, and the trading day before it
