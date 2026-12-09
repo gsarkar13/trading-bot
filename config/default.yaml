@@ -103,6 +103,17 @@ strategies:
     requested_mode: PAPER
     allow_semi: false
     params: {}          # defaults from PinBarVwapParams
+  # Price action with volume (D108-D109), on paper for a forward test
+  - id: vol_engulf_15m
+    active: false
+    requested_mode: PAPER
+    allow_semi: false
+    params: {}          # defaults from VolEngulfParams
+  - id: vol_engulf_5m
+    active: false
+    requested_mode: PAPER
+    allow_semi: false
+    params: {}          # defaults from VolEngulf5Params
   # Not a strategy (D89): signals every 30 minutes so the live paths get exercised every
   # day. TEST book only: never real money, no gate, no limits, not in P&L or Telegram.
   # Switch it on in the Strategies tab like the others.

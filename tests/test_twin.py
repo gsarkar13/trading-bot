@@ -179,7 +179,7 @@ def test_sideways_filter_passes_signals_only_in_a_trend() -> None:
 
     cat = full_catalog(load_config())
     side = [d for d in cat if d.bucket == "sideways"]
-    assert len(side) == 9 and all(d.id.endswith("_trend") for d in side)
+    assert len(side) == 11 and all(d.id.endswith("_trend") for d in side)
     t0 = dt.datetime(2026, 8, 3, 3, 45, tzinfo=dt.UTC)  # 09:15 IST
 
     def run(step: float) -> int:

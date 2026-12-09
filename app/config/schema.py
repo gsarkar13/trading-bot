@@ -358,6 +358,19 @@ class PinBarVwapParams(_Strict):
     rr: Annotated[float, Field(gt=0)] = 2.0
 
 
+class VolEngulfParams(_Strict):
+    """Engulfing at PDH/PDL, VWAP or the 15-min range on >= `min_rvol` x volume (D108-D109)."""
+
+    underlyings: tuple[str, ...] = ("NIFTY",)
+    tf: Literal[5, 15] = 15
+    rr: Annotated[float, Field(gt=0)] = 2.0
+    min_rvol: Annotated[float, Field(gt=0)] = 1.5
+
+
+class VolEngulf5Params(VolEngulfParams):
+    tf: Literal[5, 15] = 5
+
+
 # Params model for each implemented strategy id. Placeholders have none.
 class PilotParams(_Strict):
     """Test pilot (D89): paper-only exerciser, not a strategy."""
@@ -383,6 +396,8 @@ STRATEGY_PARAMS: dict[str, type[BaseModel]] = {
     "orb30_adx": OrbAdxParams,
     "pinbar_vwap_15m": PinBarVwapParams,
     "test_pilot": PilotParams,
+    "vol_engulf_15m": VolEngulfParams,
+    "vol_engulf_5m": VolEngulf5Params,
 }
 
 

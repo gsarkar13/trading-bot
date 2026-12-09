@@ -165,10 +165,10 @@ def test_every_strategy_runs_and_the_spreadsheet_has_all_sheets(
     assert wb.sheetnames == ["Ranking", "Paper", "Read me", "Monthly", "Trades", "Strategies"]
     rows = list(wb["Paper"].iter_rows(min_row=2, values_only=True))
     table = rows[: next(i for i, r in enumerate(rows) if not any(r))]
-    assert len(table) == 10 and table[-1][0] == "baseline"  # 9 + PDH/PDL
+    assert len(table) == 12 and table[-1][0] == "baseline"  # 11 paper + PDH/PDL
     labels = {r[1]: r[2] for r in rows if len(r) > 2 and r[1]}
     together = meta["paper_combined"]
-    assert together["strategies"] == 9 and together["trades"] > 0
+    assert together["strategies"] == 11 and together["trades"] > 0
     assert labels["Trades"] == together["trades"]
     assert labels["Net ₹ (after charges)"] == together["net"]
     paper_trades = sum(r.all_.trades for r in res if r.sdef.bucket == "paper")
