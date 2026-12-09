@@ -35,6 +35,7 @@ from app.config.schema import (
     PinBarVwapParams,
     PivotR1S1Params,
     SupertrendParams,
+    VolEngulfParams,
 )
 from app.core.timeutil import to_ist
 from app.data.bars import Bar
@@ -152,6 +153,7 @@ LAB_PARAMS = (
     Nr7Params,
     OrbAdxParams,
     PinBarVwapParams,
+    VolEngulfParams,
 )
 
 
@@ -210,13 +212,20 @@ def _lab_levels(
         row: dict[str, Any] = {"ts": b.ts}
         today = to_ist(b.ts).date()
         pd = prior.get(today)
-        if isinstance(params, OrbAdxParams):
+        or_min = (
+            params.or_minutes
+            if isinstance(params, OrbAdxParams)
+            else 15
+            if isinstance(params, VolEngulfParams)  # its levels: PDH/PDL, VWAP, 15-min range
+            else None
+        )
+        if or_min is not None:
             hl = day_hl.setdefault(today, [b.high, b.low, 0])
-            if hl[2] < params.or_minutes:
+            if hl[2] < or_min:
                 hl[0], hl[1], hl[2] = max(hl[0], b.high), min(hl[1], b.low), hl[2] + 1
-            if hl[2] >= params.or_minutes:
+            if hl[2] >= or_min:
                 row |= {"or_high": hl[0], "or_low": hl[1]}
-        if isinstance(params, PinBarVwapParams):
+        if isinstance(params, (PinBarVwapParams, VolEngulfParams)):
             v = vw.setdefault(today, [0.0, 0.0])
             w = float(fut_vol.get(int(b.ts.timestamp()), 0)) or 1.0
             v[0] += (b.high + b.low + b.close) / 3 * w
@@ -241,7 +250,7 @@ def _lab_levels(
                     "cpr_width_pct": round((top - bot) / p * 100, 3),
                     "narrow": (top - bot) / p <= 0.0025,
                 }
-            elif isinstance(params, PdhPdlReversalParams):
+            elif isinstance(params, (PdhPdlReversalParams, VolEngulfParams)):
                 row |= {"pdh": h, "pdl": lo}
             elif isinstance(params, Nr7Params):
                 row |= {"pdh": h, "pdl": lo, "nr7_day": narrowest.get(today, False)}

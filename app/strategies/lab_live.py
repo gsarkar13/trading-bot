@@ -36,9 +36,12 @@ from app.config.schema import (
     PinBarVwapParams,
     PivotR1S1Params,
     SupertrendParams,
+    VolEngulf5Params,
+    VolEngulfParams,
 )
 from app.core.types import Segment
 from app.research.lab import families as F
+from app.research.lab import price_action as PA
 from app.research.lab.base import LabParams, LabStrategy
 from app.strategies.base import (
     DataNeeds,
@@ -325,3 +328,27 @@ class PinBarVwap(LabLive):
     def warm_minutes(cls, params: BaseModel) -> int:
         assert isinstance(params, PinBarVwapParams)
         return max(2 * DAY, 2 * 50 * params.tf)  # the 50-EMA trend filter
+
+
+class _VolEngulfBase(LabLive):
+    """Engulfing candle at a level on >= 1.5x normal volume (D108; paper from D109)."""
+
+    family_cls = PA.VolumeEngulfing
+    uses_volume = True  # relative volume and VWAP come from the future's volume
+
+    @classmethod
+    def lab_params(cls, params: BaseModel) -> list[LabParams]:
+        assert isinstance(params, VolEngulfParams)
+        return [_lp(tf=params.tf, rr=params.rr, min_rvol=params.min_rvol)]
+
+
+@register
+class VolEngulf15(_VolEngulfBase):
+    id: ClassVar[str] = "vol_engulf_15m"
+    params_model: ClassVar[type[BaseModel]] = VolEngulfParams
+
+
+@register
+class VolEngulf5(_VolEngulfBase):
+    id: ClassVar[str] = "vol_engulf_5m"
+    params_model: ClassVar[type[BaseModel]] = VolEngulf5Params

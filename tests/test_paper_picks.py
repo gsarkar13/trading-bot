@@ -54,6 +54,8 @@ PICKS = (
     "nr7_r1.5",
     "orb30_adx",
     "pinbar_vwap_15m",
+    "vol_engulf_15m",  # D109: price action with volume, forward test
+    "vol_engulf_5m",
 )
 DROPPED = (
     "ema200_reversal",
@@ -337,7 +339,7 @@ def test_lab_buckets_and_spreadsheet_sheet() -> None:
     cat = full_catalog(load_config())
     paper = [d.id for d in cat if d.bucket == "paper"]
     assert sorted(paper) == sorted(PICKS)
-    assert sum(d.bucket == "research" for d in cat) == 127  # + 14 price-action (D108)
+    assert sum(d.bucket == "research" for d in cat) == 125  # +14 (D108), 2 to paper (D109)
     assert {"ema200_pb_15m", "ema200_pb_30m", "ema200_rev_15m", "ema200_rev_30m"} <= {
         d.id for d in cat
     }

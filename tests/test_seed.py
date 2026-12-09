@@ -15,13 +15,13 @@ NOW = dt.datetime(2026, 11, 27, 4, 0, tzinfo=dt.UTC)
 
 def test_seed_inserts_all_rows_once(migrated_engine: Engine) -> None:
     with Session(migrated_engine) as s:
-        assert len(sync_strategies_table(s, NOW)) == len(SEED_ROWS) == 26
+        assert len(sync_strategies_table(s, NOW)) == len(SEED_ROWS) == 28
         s.commit()
         assert sync_strategies_table(s, NOW) == []  # idempotent
         rows = s.scalars(select(StrategyRow).order_by(StrategyRow.priority)).all()
-        assert [r.priority for r in rows] == list(range(1, 27))
+        assert [r.priority for r in rows] == list(range(1, 29))
         assert all(not r.active and r.requested_mode == "PAPER" for r in rows)
-        assert len(s.scalars(select(StrategyHistory)).all()) == 26
+        assert len(s.scalars(select(StrategyHistory)).all()) == 28
 
 
 def test_seed_keeps_trader_edits_and_refreshes_code_status(

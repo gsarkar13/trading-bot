@@ -291,6 +291,27 @@ SEED_ROWS: tuple[SeedRow, ...] = (
         "D89: signals every 30 min to exercise the live paths; TEST book only: no "
         "money, no gate, no limits, not in P&L",
     ),
+    SeedRow(
+        27,
+        "vol_engulf_15m",
+        "Engulfing at level + volume >= 1.5x, 15m, 2R",
+        Segment.OPTIONS,
+        ("NIFTY",),
+        StrategyStage.PAPER,
+        CodeStatus.IMPLEMENTED,
+        "Backtest Lab (D109): unseen 27 trades, 63% win, +1,444/trade, PF 3.5; Unstable "
+        "(weaker older months): forward test on paper",
+    ),
+    SeedRow(
+        28,
+        "vol_engulf_5m",
+        "Engulfing at level + volume >= 1.5x, 5m, 2R",
+        Segment.OPTIONS,
+        ("NIFTY",),
+        StrategyStage.PAPER,
+        CodeStatus.IMPLEMENTED,
+        "Backtest Lab Candidate (D109): unseen 40 trades, 48% win, +199/trade, PF 1.3",
+    ),
 )
 
 SEED_IDS = frozenset(r.id for r in SEED_ROWS)
