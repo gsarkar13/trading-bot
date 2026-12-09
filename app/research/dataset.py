@@ -30,6 +30,12 @@ from app.strategies.oi import ChainPoint
 # REST history first (either broker), then candles built live from ticks (D102)
 SOURCES = ("fyers_hist", "flattrade_hist", "fyers_ws", "flattrade_ws")
 HIST_SOURCES = ("fyers_hist", "flattrade_hist")
+# one broker's candles only (D105): to backtest the same strategies on each broker's data
+BROKER_SOURCES = {
+    "all": SOURCES,
+    "fyers": ("fyers_hist", "fyers_ws"),
+    "flattrade": ("flattrade_hist", "flattrade_ws"),
+}
 
 
 @dataclass
@@ -75,10 +81,15 @@ class Dataset:
 
 
 def _daily_map(
-    engine: Engine, key: str, bars_1m: list[Bar], a: dt.date | None, b: dt.date | None
+    engine: Engine,
+    key: str,
+    bars_1m: list[Bar],
+    a: dt.date | None,
+    b: dt.date | None,
+    sources: tuple[str, ...] = SOURCES,
 ) -> dict[dt.date, Bar]:
     built = {to_ist(x.ts).date(): x for x in daily(bars_1m)}
-    stored = {to_ist(x.ts).date(): x for x in load_bars(engine, key, "1d", SOURCES, a, b)}
+    stored = {to_ist(x.ts).date(): x for x in load_bars(engine, key, "1d", sources, a, b)}
     return {**built, **stored}
 
 
@@ -144,7 +155,12 @@ def load_dataset(
     b: dt.date,
     with_options: bool = True,
     on_expiry_day: str = "next_weekly",
+    sources: tuple[str, ...] = SOURCES,
 ) -> Dataset:
+    """`sources` picks whose index and VIX candles are used (D105). Futures (volume) take
+    those first and fill gaps from the other broker: Flattrade cannot give expired
+    futures. Option-chain OI snapshots and option candles are shared."""
+    fut_sources = (*sources, *(x for x in SOURCES if x not in sources))
     per = {}
     for u in underlyings:
         # Regular session only (09:15-15:29 IST). Special evening sessions such as Diwali
@@ -152,25 +168,27 @@ def load_dataset(
         # next day's PDH/PDL; futures candles after 15:30 are dropped too (D48).
         idx = [
             x
-            for x in load_bars(engine, f"INDEX|{u}", "1m", SOURCES, a, b)
+            for x in load_bars(engine, f"INDEX|{u}", "1m", sources, a, b)
             if a <= to_ist(x.ts).date() <= b and in_session(x.ts)
         ]
         fut = {
-            x.ts: x for x in load_bars(engine, f"FUTC|{u}", "1m", SOURCES, a, b) if in_session(x.ts)
+            x.ts: x
+            for x in load_bars(engine, f"FUTC|{u}", "1m", fut_sources, a, b)
+            if in_session(x.ts)
         }
         days = sorted({to_ist(x.ts).date() for x in idx})
         per[u] = UnderlyingData(
             u,
             idx,
             fut,
-            _daily_map(engine, f"INDEX|{u}", idx, a - dt.timedelta(days=10), b),
+            _daily_map(engine, f"INDEX|{u}", idx, a - dt.timedelta(days=10), b, sources),
             days,
             load_chain_points(engine, u, a, b, on_expiry_day),
         )
-    vix1 = [x for x in load_bars(engine, "INDEX|INDIAVIX", "1m", SOURCES, a, b) if in_session(x.ts)]
+    vix1 = [x for x in load_bars(engine, "INDEX|INDIAVIX", "1m", sources, a, b) if in_session(x.ts)]
     vixd = {
         to_ist(x.ts).date(): x
-        for x in load_bars(engine, "INDEX|INDIAVIX", "1d", SOURCES, a - dt.timedelta(days=10), b)
+        for x in load_bars(engine, "INDEX|INDIAVIX", "1d", sources, a - dt.timedelta(days=10), b)
     }
     if not vixd:
         vixd = {to_ist(x.ts).date(): x for x in daily(vix1)}
