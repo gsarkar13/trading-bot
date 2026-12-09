@@ -56,8 +56,8 @@ strategies:
     requested_mode: PAPER
     allow_semi: false
     params: {}          # defaults from PdhPdlParams
-  # The nine paper strategies (DECISIONS.md D77-D81), chosen from the Backtest Lab by
-  # the trader. Switch each on in the dashboard's Strategies tab.
+  # The paper strategies (DECISIONS.md D77-D81, D109), chosen from the Backtest Lab by
+  # the trader. They start ON in PAPER (D110); switch any off in the Strategies tab.
   - id: pivot_r1s1_15m
     active: false
     requested_mode: PAPER
