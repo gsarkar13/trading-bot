@@ -191,6 +191,47 @@ def test_unlock_script_remembers_only_on_request_and_only_a_checked_passphrase()
     assert "enable algo-autounlock.service" in (REPO_ROOT / "deploy" / "linux_setup.sh").read_text()
 
 
+def test_auto_unlock_does_not_wait_for_units_ordered_after_it(tmp_path: Path) -> None:
+    """At boot, a waiting systemctl call on a unit ordered After= algo-autounlock deadlocks
+    until the unit's timeout, which marks it failed although the vault is unlocked."""
+    import os
+    import re
+    import subprocess
+
+    s = (REPO_ROOT / "deploy" / "linux" / "algo-unlock.sh").read_text()
+    after_autounlock = [
+        u.name
+        for u in (REPO_ROOT / "deploy" / "linux").glob("*.service")
+        if re.search(r"^After=.*\balgo-autounlock\.service\b", u.read_text(), re.M)
+    ]
+    assert "algo-watchdog.service" in after_autounlock
+    for line in s.splitlines():
+        m = re.match(r"\s*(?:if !\s+)?systemctl (start|restart)\b(.*)", line)
+        if m and any(u in m.group(2) for u in after_autounlock):
+            assert '"${NOBLOCK[@]}"' in m.group(2), line
+
+    # run the tail of the script with a fake systemctl: --auto queues, a manual unlock waits
+    tail = s[s.index("NOBLOCK=()") :]
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    log = tmp_path / "calls"
+    fake = bindir / "systemctl"
+    fake.write_text(f'#!/bin/sh\necho "$*" >> {log}\n')
+    fake.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}"}
+    for mode, want in (("--auto", "--no-block "), ("", "")):
+        log.write_text("")
+        subprocess.run(  # noqa: S603
+            ["bash", "-c", f"set -euo pipefail; MODE={mode!r}\n{tail}"],  # noqa: S607
+            env=env,
+            check=True,
+            capture_output=True,
+        )
+        calls = log.read_text().splitlines()
+        assert calls[0] == f"restart {want}algo-watchdog.service"
+        assert all(c.startswith(("restart " + want, "start " + want)) for c in calls)
+
+
 def test_daily_check_endpoint_serves_the_latest_summary(
     migrated_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
