@@ -237,3 +237,37 @@ def test_paper_loss_streak_resets_next_morning_but_real_does_not(
     assert any("reset automatically" in a.message for a in h.alerts.recent)
     asyncio.run(h.engine.start())  # a restart the same day changes nothing more
     assert sum("reset automatically" in a.message for a in h.alerts.recent) == 1
+
+
+def test_trade_messages_name_strategy_trade_number_prices_and_reason(
+    migrated_engine: Engine, tmp_path: Path
+) -> None:
+    # D111: one "opened" message on the fill with the option price, stop and target; one
+    # "closed" message naming the strategy, the trade number and why it closed
+    from app.engine.engine import contract_label, trade_ref
+
+    activate(migrated_engine)
+    h = Harness(migrated_engine, tmp_path)
+    h.strategy.script[ist(10, 0).astimezone(dt.UTC)] = ("LONG_CE", 24000, 23985, 24030)
+
+    async def go() -> None:
+        await h.minute(10, 0, 24000)
+        await h.engine.on_timer()
+        await h.option("131.00", "131.40")
+        await h.index(24031, ist(10, 1, 10))
+        await h.engine.on_timer()
+
+    asyncio.run(go())
+    msgs = [a for a in h.alerts.recent if a.category == "TRADE" and a.data.get("book") == "PAPER"]
+    opened = [a for a in msgs if a.data["event"] == "opened"]
+    closed = [a for a in msgs if a.data["event"] == "closed"]
+    assert len(opened) == 1 and len(closed) == 1
+    uid = opened[0].data["uid"]
+    ref = f"#{trade_ref(str(uid))}"
+    o, c = opened[0].message, closed[0].message
+    assert "PAPER PAPER" not in o and "pdh_pdl_breakout" in o and ref in o
+    assert "BUY CALL" in o and contract_label(OPT) in o and "Entry ₹120.50" in o
+    assert "NIFTY stop 23985.00 · target 24030.00" in o
+    assert c.startswith("✅ CLOSED") and ref in c and "pdh_pdl_breakout" in c
+    assert "target" in c and "₹120.50 → ₹131.00" in c and "Net +₹" in c
+    assert closed[0].data["uid"] == uid

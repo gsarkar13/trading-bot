@@ -91,7 +91,8 @@ class Watchdog:
         if e.category == "LOGIN" and e.message.startswith("market data from"):
             return True  # once a day: which broker serves the data (D104)
         if e.category == "TRADE":
-            book = e.message.split(" ", 1)[0].rstrip(":")  # "TEST PAPER: ..." / "TEST: closed"
+            # the book travels with the message (D111); older messages start with it
+            book = str((e.data or {}).get("book") or e.message.split(" ", 1)[0].rstrip(":"))
             if book.startswith("SHADOW:") or book == "TEST":  # TEST: the test pilot (D89)
                 return False
             return not (self.cfg.telegram.mute_paper_trade_alerts and book.startswith("PAPER"))
@@ -111,7 +112,10 @@ class Watchdog:
         for e in rows:
             self.last_event_id = e.id
             if self._wanted(e):
-                await self.bot.say(f"{ICON.get(e.severity, '')} {e.category}: {e.message}")
+                if e.category == "TRADE" and (e.data or {}).get("event"):
+                    await self.bot.say(e.message)  # carries its own icon and layout (D111)
+                else:
+                    await self.bot.say(f"{ICON.get(e.severity, '')} {e.category}: {e.message}")
                 n += 1
         return n
 

@@ -4,7 +4,7 @@ import { ago, get, post } from "./api";
 import { contractLabel } from "./Live";
 import { SemiTasks } from "./Panels";
 import type { LiveTrade, SignalOut, Status } from "./types";
-import { Card, Dot, StopTargetBar, StratChip, Tile, num, outcome, rupees, tone } from "./ui";
+import { Card, Dot, StopTargetBar, StratChip, Tile, num, outcome, rupees, tone, tradeRef } from "./ui";
 
 const fresh = (iso: string | null | undefined, nowIso: string, s = 30) =>
   !!iso && Date.parse(nowIso) - Date.parse(iso) < s * 1000;
@@ -56,7 +56,10 @@ function PositionCard({ t, spot, onError }: { t: LiveTrade; spot: number | null;
   return (
     <div className="space-y-2 rounded-2xl border border-[#22305a] bg-[#131a33] p-3">
       <div className="flex items-center justify-between gap-2">
-        <StratChip id={t.strategy} />
+        <span className="flex items-center gap-2">
+          <StratChip id={t.strategy} />
+          <span className="muted font-mono text-[11px]">{tradeRef(t.uid)}</span>
+        </span>
         <span className={`text-base font-extrabold ${tone(t.unrealized)}`}>{rupees(t.unrealized)}</span>
       </div>
       <div className="flex justify-between gap-2 text-[13px]">

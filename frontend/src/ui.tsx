@@ -183,3 +183,6 @@ export function Shell<T extends string>({ items, tab, setTab, header, children }
     </div>
   );
 }
+
+/** The trade number used in Telegram messages: the trade id's last 5 characters (D111). */
+export const tradeRef = (uid?: string | null) => (uid ? `#${uid.slice(-5).toUpperCase()}` : "");

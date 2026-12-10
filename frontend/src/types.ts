@@ -39,7 +39,7 @@ export interface SignalOut {
   ai: { approve: boolean; confidence: number; reason: string } | null;
 }
 export interface TradeOut {
-  id: number; strategy: string | null; book: string; instrument: string; entry_at: string;
+  id: number; uid?: string; strategy: string | null; book: string; instrument: string; entry_at: string;
   exit_at: string; qty: number; entry: string; exit: string; gross: string;
   charges: Record<string, string>; charges_total: string; net: string;
   compliance: number | null; overrides: Record<string, unknown>[]; self_reported: boolean;

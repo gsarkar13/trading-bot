@@ -37,7 +37,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import ClassVar, Protocol
+from typing import Any, ClassVar, Protocol
 
 from pydantic import BaseModel
 from sqlalchemy import Engine, select
@@ -176,6 +176,8 @@ class LivePos:
     product: Product = Product.MIS
     exit_sent: bool = False
     overrides: list[dict[str, object]] = field(default_factory=list)
+    announced: bool = False  # the "opened" message went out (on the first fill)
+    exit_reason: str = ""
 
     @property
     def long(self) -> bool:
@@ -1139,12 +1141,7 @@ class TradingEngine:
         if not virtual_book(book):
             self._breakers(book).record_entry(now)
         await router.execute(puid, cmds)
-        self.alerts.emit(
-            "info",
-            "TRADE",
-            f"{book} {mode.value}: {slot.id} {sig.direction} {key.canonical} "
-            f"x{lots} lot(s), stop {stop:.2f}",
-        )
+        # the "opened" message goes out when the entry fills, with the fill price (D111)
 
     def _record(
         self, uid: str, slot: Slot, sig: Signal, checklist: dict[str, object], outcome: str
@@ -1209,7 +1206,65 @@ class TradingEngine:
                 elif p.target is not None and low <= p.target:
                     await self._exit(p, "target")
 
+    # ---------------------------------------------------------------- trade messages
+    def _trade_head(self, p: LivePos | None, sid: str | None, book: str, uid: str) -> str:
+        mode = p.mode.value if p else book
+        where = book if mode == book else f"{book} · {mode}"
+        return f"{sid or '?'} · #{trade_ref(uid)} · {where}"
+
+    def _announce_open(self, p: LivePos) -> None:
+        p.announced = True
+        m, k = p.machine, p.key
+        info = self.instruments.get(k)
+        qty = m.long_qty or sum(o.filled for o in m.orders.values() if o.side.value == "BUY")
+        lots = f"{qty // info.lot_size} lot ({qty})" if info and info.lot_size else f"{qty} qty"
+        px = _avg_fill(m, "BUY")
+        u = k.underlying or ""
+        spot = self.spot.get(u)
+        side = "BUY CALL" if p.signal.direction == "LONG_CE" else "BUY PUT"
+        tgt = f" · target {p.target:.2f}" if p.target is not None else ""
+        self.alerts.emit(
+            "info",
+            "TRADE",
+            f"🟢 OPENED {self._trade_head(p, p.slot.id, p.book, p.uid)}\n"
+            f"{side} {contract_label(k)} · {lots}\n"
+            f"Entry ₹{px:.2f}" + (f" · {u} {spot:.2f}" if spot else "") + "\n"
+            f"{u} stop {p.stop:.2f}{tgt}",
+            {"book": p.book, "uid": p.uid, "strategy": p.slot.id, "event": "opened"},
+        )
+
+    def _announce_close(self, p: LivePos | None, sid: str | None, book: str, t: Any) -> None:
+        win = t.net_pnl > 0
+        m = p.machine if p else None
+        why = (p.exit_reason if p and p.exit_reason else "stop-loss order filled") if p else ""
+        held = ""
+        if t.entry_at and t.exit_at:
+            mins = int((t.exit_at - t.entry_at).total_seconds() // 60)
+            held = f" · held {mins // 60}h {mins % 60:02d}m" if mins >= 60 else f" · held {mins}m"
+        key = p.key if p else InstrumentKey.from_canonical(t.instrument_key)
+        u = key.underlying or ""
+        spot = self.spot.get(u)
+        self.alerts.emit(
+            "info",
+            "TRADE",
+            f"{'✅' if win else '❌'} CLOSED {self._trade_head(p, sid, book, t.position_uid)}"
+            + (f" · {why}" if why else "")
+            + f"\n{contract_label(key)} x {t.qty}: ₹{t.entry_price:.2f} → ₹{t.exit_price:.2f}"
+            + (f" · {u} {spot:.2f}" if spot else "")
+            + f"\nNet {'+' if win else ''}₹{t.net_pnl:,.2f} (gross {t.gross_pnl:+,.2f}, "
+            f"charges {t.charges_total:.2f}){held}",
+            {
+                "book": book,
+                "uid": t.position_uid,
+                "strategy": sid,
+                "event": "closed",
+                "reason": why,
+                "machine": m is not None,
+            },
+        )
+
     async def _exit(self, p: LivePos, reason: str) -> None:
+        p.exit_reason = p.exit_reason or reason
         p.exit_sent = True
         # recorded so the daily check (D90) can tell a stop from a target or square-off
         self.alerts.emit(
@@ -1378,6 +1433,9 @@ class TradingEngine:
                     p = self._recent.pop(puid)
                     p.exit_sent = False
                     self.positions[puid] = p
+            for p_open in self.positions.values():
+                if not p_open.announced and p_open.machine.long_qty > 0:
+                    self._announce_open(p_open)
             for m in r.untrack_closed():
                 lp: LivePos | None = self.positions.pop(m.position_uid, None)
                 lp = lp or self._recent.get(m.position_uid)
@@ -1388,7 +1446,24 @@ class TradingEngine:
                 ovr = (lp.overrides if lp else []) + self._adopt_overrides.pop(m.position_uid, [])
                 t = self.store.record_trade(m, self.charges, broker, ovr)
                 if t is None:
+                    if lp is not None and not lp.announced and lp.mode is not Mode.LIVE:
+                        lp.announced = True  # nothing filled: say so once
+                        self.alerts.emit(
+                            "info",
+                            "TRADE",
+                            f"⚪ NOT FILLED {self._trade_head(lp, lp.slot.id, book, lp.uid)}\n"
+                            f"{contract_label(lp.key)}: the price ran away from the entry "
+                            "limit; no trade",
+                            {
+                                "book": book,
+                                "uid": lp.uid,
+                                "strategy": lp.slot.id,
+                                "event": "not_filled",
+                            },
+                        )
                     continue
+                if lp is not None and not lp.announced:
+                    self._announce_open(lp)  # filled and closed within one pass
                 # book only the change if this trade was booked before (late re-open)
                 delta = t.net_pnl - self._booked.get(m.position_uid, Decimal(0))
                 self._booked[m.position_uid] = t.net_pnl
@@ -1397,12 +1472,7 @@ class TradingEngine:
                 sid = lp.slot.id if lp else self.store.meta[m.position_uid].strategy_id
                 if sid:
                     self.last_exit[f"{book}|{sid}"] = now  # per-strategy cooldown
-                self.alerts.emit(
-                    "info",
-                    "TRADE",
-                    f"{book}: closed {t.instrument_key} net {t.net_pnl:+.2f} "
-                    f"(gross {t.gross_pnl:+.2f}, charges {t.charges_total:.2f})",
-                )
+                self._announce_close(lp, sid, book, t)
         # forget positions the routers have dropped (after their grace period)
         live = {puid for r in self.routers.values() for puid in r.positions}
         for puid in [x for x in self._recent if x not in live]:
@@ -1531,3 +1601,26 @@ def _jsonable(d: dict[str, object]) -> dict[str, object]:
         else:
             out[k] = str(v)
     return out
+
+
+# ---------------------------------------------------------------- message helpers (D111)
+def trade_ref(uid: str) -> str:
+    """The short trade number shown in Telegram and on the dashboard."""
+    return uid[-5:].upper()
+
+
+def contract_label(k: InstrumentKey) -> str:
+    """NIFTY 15 Dec 25900 PE (an option), else the instrument key."""
+    if k.kind == "OPT" and k.expiry is not None and k.strike is not None:
+        strike = f"{float(k.strike):g}"
+        ot = k.option_type.value if k.option_type else ""
+        return f"{k.underlying} {k.expiry:%d %b} {strike} {ot}"
+    return k.canonical
+
+
+def _avg_fill(m: PositionMachine, side: str) -> Decimal:
+    legs = [o for o in m.orders.values() if o.side.value == side and o.filled]
+    q = sum(o.filled for o in legs)
+    if not q:
+        return Decimal(0)
+    return sum(((o.avg_price or Decimal(0)) * o.filled for o in legs), Decimal(0)) / q
