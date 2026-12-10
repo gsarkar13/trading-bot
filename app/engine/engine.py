@@ -61,6 +61,7 @@ from app.core.types import (
     GateStatus,
     InstrumentKey,
     Mode,
+    OrderType,
     PositionState,
     Product,
     Segment,
@@ -178,6 +179,9 @@ class LivePos:
     overrides: list[dict[str, object]] = field(default_factory=list)
     announced: bool = False  # the "opened" message went out (on the first fill)
     exit_reason: str = ""
+    quote_bid: Decimal | None = None  # the option quote when the entry was decided
+    quote_ask: Decimal | None = None
+    exit_bid: Decimal | None = None  # the bid when the exit was asked for
 
     @property
     def long(self) -> bool:
@@ -1134,6 +1138,7 @@ class TradingEngine:
             abs(entry_px - stop),
             now,
         )
+        self.positions[puid].quote_bid, self.positions[puid].quote_ask = depth.bid, depth.ask
         cmds = m.start_entry(now, Quote(depth.bid, depth.ask, depth.ltp, depth.at))
         if mode is Mode.SEMI and self.semi is not None and cmds:
             first = cmds[0]
@@ -1219,24 +1224,59 @@ class TradingEngine:
         qty = m.long_qty or sum(o.filled for o in m.orders.values() if o.side.value == "BUY")
         lots = f"{qty // info.lot_size} lot ({qty})" if info and info.lot_size else f"{qty} qty"
         px = _avg_fill(m, "BUY")
+        first = _first(m, "BUY")
+        order_px = (first.first_limit or first.limit) if first else None
+        reprices = sum(o.reprices for o in m.orders.values() if o.side.value == "BUY")
+        ask = p.quote_ask
         u = k.underlying or ""
         spot = self.spot.get(u)
         side = "BUY CALL" if p.signal.direction == "LONG_CE" else "BUY PUT"
         tgt = f" · target {p.target:.2f}" if p.target is not None else ""
+        slip = (px - ask) if ask else None
+        order_line = (
+            (f"Order ₹{order_px:.2f}" if order_px is not None else "Order ?")
+            + (f" (ask ₹{ask:.2f})" if ask else "")
+            + f" → filled ₹{px:.2f}"
+            + (
+                f" · slippage {slip:+.2f} ({slip / ask * 100:+.2f}%)"
+                if slip is not None and ask
+                else ""
+            )
+            + (f" · repriced {reprices}x" if reprices else "")
+        )
         self.alerts.emit(
             "info",
             "TRADE",
             f"🟢 OPENED {self._trade_head(p, p.slot.id, p.book, p.uid)}\n"
             f"{side} {contract_label(k)} · {lots}\n"
-            f"Entry ₹{px:.2f}" + (f" · {u} {spot:.2f}" if spot else "") + "\n"
-            f"{u} stop {p.stop:.2f}{tgt}",
-            {"book": p.book, "uid": p.uid, "strategy": p.slot.id, "event": "opened"},
+            f"{order_line}\n" + (f"{u} {spot:.2f} · " if spot else "") + f"stop {p.stop:.2f}{tgt}",
+            {
+                "book": p.book,
+                "uid": p.uid,
+                "strategy": p.slot.id,
+                "event": "opened",
+                "contract": contract_label(k),
+                "side": side,
+                "qty": qty,
+                "order": _s(order_px),
+                "ask": _s(ask),
+                "fill": _s(px),
+                "reprices": reprices,
+                "index": spot,
+                "stop": p.stop,
+                "target": p.target,
+            },
         )
 
     def _announce_close(self, p: LivePos | None, sid: str | None, book: str, t: Any) -> None:
         win = t.net_pnl > 0
         m = p.machine if p else None
-        why = (p.exit_reason if p and p.exit_reason else "stop-loss order filled") if p else ""
+        if p is None:
+            why = ""
+        elif p.exit_reason:
+            why = p.exit_reason
+        else:  # nothing asked the engine to exit: the resting stop-loss order filled
+            why = "stop-loss order filled"
         held = ""
         if t.entry_at and t.exit_at:
             mins = int((t.exit_at - t.entry_at).total_seconds() // 60)
@@ -1244,14 +1284,26 @@ class TradingEngine:
         key = p.key if p else InstrumentKey.from_canonical(t.instrument_key)
         u = key.underlying or ""
         spot = self.spot.get(u)
+        xo = _first(m, "SELL") if m else None
+        exit_order = (xo.first_limit or xo.limit) if xo else None
+        stop_order = xo is not None and xo.order_type is OrderType.SL_LMT
+        bid = p.exit_bid if p else None
+        xslip = (bid - t.exit_price) if bid else None  # + = received less than the bid
+        exit_line = (
+            ("Stop order" if stop_order else "Exit order")
+            + (f" ₹{exit_order:.2f}" if exit_order is not None else "")
+            + (f" (bid ₹{bid:.2f})" if bid else "")
+            + f" → filled ₹{t.exit_price:.2f}"
+            + (f" · slippage {xslip:+.2f}" if xslip is not None else "")
+        )
         self.alerts.emit(
             "info",
             "TRADE",
-            f"{'✅' if win else '❌'} CLOSED {self._trade_head(p, sid, book, t.position_uid)}"
-            + (f" · {why}" if why else "")
-            + f"\n{contract_label(key)} x {t.qty}: ₹{t.entry_price:.2f} → ₹{t.exit_price:.2f}"
-            + (f" · {u} {spot:.2f}" if spot else "")
-            + f"\nNet {'+' if win else ''}₹{t.net_pnl:,.2f} (gross {t.gross_pnl:+,.2f}, "
+            f"{'✅' if win else '❌'} CLOSED {self._trade_head(p, sid, book, t.position_uid)}\n"
+            + (f"Reason: {why}" + (f" · {u} {spot:.2f}" if spot else "") + "\n" if why else "")
+            + f"{contract_label(key)} x {t.qty}: ₹{t.entry_price:.2f} → ₹{t.exit_price:.2f}\n"
+            + f"{exit_line}\n"
+            + f"Net {'+' if win else ''}₹{t.net_pnl:,.2f} (gross {t.gross_pnl:+,.2f}, "
             f"charges {t.charges_total:.2f}){held}",
             {
                 "book": book,
@@ -1259,12 +1311,23 @@ class TradingEngine:
                 "strategy": sid,
                 "event": "closed",
                 "reason": why,
-                "machine": m is not None,
+                "contract": contract_label(key),
+                "qty": t.qty,
+                "entry": _s(t.entry_price),
+                "exit_order": _s(exit_order),
+                "exit_bid": _s(bid),
+                "exit_fill": _s(t.exit_price),
+                "index": spot,
+                "net": _s(t.net_pnl),
+                "gross": _s(t.gross_pnl),
+                "charges": _s(t.charges_total),
             },
         )
 
     async def _exit(self, p: LivePos, reason: str) -> None:
         p.exit_reason = p.exit_reason or reason
+        if p.exit_bid is None and (q := self.depth.get(p.key)) is not None:
+            p.exit_bid = q.bid
         p.exit_sent = True
         # recorded so the daily check (D90) can tell a stop from a target or square-off
         self.alerts.emit(
@@ -1624,3 +1687,15 @@ def _avg_fill(m: PositionMachine, side: str) -> Decimal:
     if not q:
         return Decimal(0)
     return sum(((o.avg_price or Decimal(0)) * o.filled for o in legs), Decimal(0)) / q
+
+
+def _first(m: PositionMachine, side: str) -> Any:
+    """The first order of a side (its first limit is the price first asked)."""
+    xs = [o for o in m.orders.values() if o.side.value == side and (side == "BUY" or o.filled)]
+    if not xs:
+        return None
+    return min(xs, key=lambda o: o.created_at or dt.datetime.max.replace(tzinfo=dt.UTC))
+
+
+def _s(v: object) -> str | None:
+    return None if v is None else str(v)

@@ -455,3 +455,34 @@ def test_todays_index_daily_bar_takes_the_official_close_after_1530() -> None:
     assert d[0].close == 24012.40 and d[0].high == 24012.40 and d[0].open == 23950
     c.now = lambda: NOW  # 10:30 IST: the day is not over, the minute close stays
     assert c.history("NSE:NIFTY50-INDEX", "D", day, day)[0].close == 24005
+
+
+def test_a_new_day_high_the_snapshots_missed_becomes_a_tick() -> None:
+    # D112: snapshots ~1 s apart can miss a wick; the day high/low fields still report it
+    from app.adapters.flattrade.data import day_extreme_ticks
+
+    m, cache = fmap(), QuoteCache()
+    ack = {
+        "t": "tk",
+        "e": "NSE",
+        "tk": "26000",
+        "lp": "24000",
+        "h": "24010",
+        "l": "23950",
+        "ft": str(FT),
+    }
+    assert day_extreme_ticks(ack, None, m, NOW) == []  # never from the first snapshot
+    parse_feed(ack, m, cache, NOW)
+    prev = cache.get("NSE", "26000")
+    upd = {"t": "tf", "e": "NSE", "tk": "26000", "lp": "24008", "h": "24015", "ft": str(FT + 1)}
+    [x] = day_extreme_ticks(upd, prev, m, NOW)
+    assert float(x.ltp) == 24015 and x.key == InstrumentKey.index("NIFTY")
+    low = {"t": "tf", "e": "NSE", "tk": "26000", "lp": "23955", "l": "23940", "ft": str(FT + 2)}
+    assert [float(t.ltp) for t in day_extreme_ticks(low, prev, m, NOW)] == [23940]
+    # a new high that IS the snapshot price adds nothing; options are left alone
+    same = {"t": "tf", "e": "NSE", "tk": "26000", "lp": "24020", "h": "24020", "ft": str(FT + 3)}
+    assert day_extreme_ticks(same, prev, m, NOW) == []
+    exch, tok = m.scrip(CE)
+    opt_prev = {"lp": "100", "h": "110", "ft": str(FT)}
+    opt = {"t": "tf", "e": exch, "tk": tok, "lp": "105", "h": "115", "ft": str(FT + 1)}
+    assert day_extreme_ticks(opt, opt_prev, m, NOW) == []

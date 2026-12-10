@@ -86,7 +86,7 @@ class Watchdog:
     def _wanted(self, e: EventLog) -> bool:
         if e.severity in ("critical", "warn"):
             return True
-        if e.category in ("SEMI", "CHECK"):  # CHECK: the daily check's summary (D90)
+        if e.category in ("SEMI", "CHECK", "JOURNAL"):  # CHECK (D90), JOURNAL (D112)
             return True
         if e.category == "LOGIN" and e.message.startswith("market data from"):
             return True  # once a day: which broker serves the data (D104)
@@ -112,7 +112,9 @@ class Watchdog:
         for e in rows:
             self.last_event_id = e.id
             if self._wanted(e):
-                if e.category == "TRADE" and (e.data or {}).get("event"):
+                if e.category == "JOURNAL" or (
+                    e.category == "TRADE" and (e.data or {}).get("event")
+                ):
                     await self.bot.say(e.message)  # carries its own icon and layout (D111)
                 else:
                     await self.bot.say(f"{ICON.get(e.severity, '')} {e.category}: {e.message}")

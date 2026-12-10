@@ -526,6 +526,41 @@ def parse_feed(
     )
 
 
+def day_extreme_ticks(
+    msg: dict[str, Any], prev: dict[str, Any] | None, fmap: FeedMap, received: dt.datetime
+) -> list[TickData]:
+    """The touchline sends price SNAPSHOTS (~0.5-1 s apart), so a brief print can be
+    missed; it also sends the day's high/low when they change. A new day high (low) that
+    is beyond this update's price is a real print the snapshots missed: give it to the
+    index's candles as a tick, so a target or stop touched only by that wick is seen
+    live as it is in the official candle (D112). Index only; never on the first ack."""
+    if msg.get("t") != "tf" or not prev:
+        return []
+    exch, tok = str(msg.get("e", "")), str(msg.get("tk", ""))
+    key = fmap.key(exch, tok)
+    if key is None or key.kind != "INDEX":
+        return []
+    ft = _int(msg.get("ft")) or _int(prev.get("ft"))
+    if not feed_time_ok(ft, received):
+        return []
+    lp = _f(msg.get("lp")) or _f(prev.get("lp"))
+    out = []
+    for f, up in (("h", True), ("l", False)):
+        new, old = _f(msg.get(f)), _f(prev.get(f))
+        if new is None or old is None or lp is None:
+            continue
+        if (up and new > old and new > lp) or (not up and new < old and new < lp):
+            out.append(
+                TickData(
+                    key=key,
+                    exchange_ts=from_epoch(ft or 0),
+                    received_ts=received,
+                    ltp=Decimal(str(new)),
+                )
+            )
+    return out
+
+
 class FlattradeTickStream:
     """One Flattrade market-data WebSocket in its own thread; reconnects and
     re-subscribes by itself. Callbacks run on that thread: keep them quick."""
@@ -663,7 +698,11 @@ class FlattradeTickStream:
                 if self._ws is not None:
                     self._ws.close()
             return
-        tick = parse_feed(msg, self.fmap, self.cache, dt.datetime.now(dt.UTC))
+        now = dt.datetime.now(dt.UTC)
+        prev = self.cache.get(str(msg.get("e", "")), str(msg.get("tk", ""))) if t == "tf" else None
+        tick = parse_feed(msg, self.fmap, self.cache, now)
+        for x in day_extreme_ticks(msg, prev, self.fmap, now):
+            self._on_tick(x)  # before the snapshot, so the minute still closes on it
         if tick is not None:
             self._on_tick(tick)
         elif t not in ("tk", "tf", "hk"):

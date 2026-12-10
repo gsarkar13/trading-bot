@@ -483,6 +483,12 @@ def main() -> int:  # pragma: no cover - needs a live broker login
     finally:
         rec.end_of_day(start_bytes)
         stats = write_journal(db, today)
+        try:  # the day's trades, formatted: Telegram + reports/journal/<day>.md (D112)
+            from app.engine.trade_journal import write_and_send
+
+            write_and_send(db, today, svc.alerts, Path("reports") / "journal")
+        except Exception:
+            log.exception("trade journal failed")
         try:  # Phase 3 gate: re-evaluated after every trading day
             from app.engine.gate import evaluate_all
 

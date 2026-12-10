@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 
 from app.config.loader import REPO_ROOT, trade_config_hash
 from app.config.schema import PlatformConfig
-from app.core.timeutil import IST
+from app.core.timeutil import IST, to_ist
 from app.db.models import EventLog, SignalRow, StrategyRow
 from app.db.models import Position as PositionRow
 from app.db.models import Trade as TradeRow
@@ -43,6 +43,56 @@ from app.strategies.registry import get_plugin
 
 # differences that point at a possible bug (the others are explained by a rule or data)
 SERIOUS = ("ENGINE_NO_SIGNAL", "BACKTEST_NO_SIGNAL", "EXIT_TYPE_DIFFERS", "EXIT_TIME_DIFFERS")
+
+
+def explain_exit_times(db: Engine, day: dt.date, diffs: list[Any]) -> list[Any]:
+    """An exit that came later in paper than in the backtest: was the level touched only
+    by a wick the live feed never saw? Compare, at the backtest's exit minute, the official
+    1-minute candle (what the backtest used) with the candle built from the live feed
+    (what the engine saw) (D112)."""
+    from dataclasses import replace
+
+    from app.data.store import load_bars
+    from app.research.dataset import HIST_SOURCES
+
+    hist = {b.ts: b for b in load_bars(db, "INDEX|NIFTY", "1m", HIST_SOURCES, day, day)}
+    live = {
+        b.ts: b for b in load_bars(db, "INDEX|NIFTY", "1m", ("flattrade_ws", "fyers_ws"), day, day)
+    }
+    out = []
+    for d in diffs:
+        e, b = d.engine, d.backtest
+        late = (
+            e is not None
+            and b is not None
+            and e.exit_minute is not None
+            and b.exit_minute is not None
+            and (e.exit_minute - b.exit_minute).total_seconds() > 60
+        )
+        if not late:
+            out.append(d)
+            continue
+        m = b.exit_minute
+        off, lv = hist.get(m), live.get(m)
+        if off is None or lv is None:
+            out.append(d)
+            continue
+        wick = max(off.high - lv.high, lv.low - off.low)
+        rng = (
+            f"at {to_ist(m):%H:%M} official candle {off.low:.2f}-{off.high:.2f}, "
+            f"live feed {lv.low:.2f}-{lv.high:.2f}"
+        )
+        if wick > 0.01:
+            out.append(
+                replace(
+                    d,
+                    category="FEED_MISSED_WICK",
+                    detail=f"{d.detail} ({rng}: the feed missed a {wick:.1f}-pt wick)",
+                )
+            )
+        else:
+            out.append(replace(d, detail=f"{d.detail} ({rng}: same range, look into it)"))
+    return out
 
 
 def _day_bounds(day: dt.date) -> tuple[dt.datetime, dt.datetime]:
@@ -263,6 +313,7 @@ def run_daily_check(db: Engine, cfg: PlatformConfig, day: dt.date) -> dict[str, 
         tol_inr=1e12,  # prices are not compared: real quotes vs the model
         check_strike=False,
     )
+    diffs = explain_exit_times(db, day, diffs)
     a, b = _day_bounds(day)
     with Session(db) as s:
         alerts = Counter(
@@ -333,7 +384,7 @@ def message(s: dict[str, Any]) -> tuple[Literal["info", "warn"], str]:
     for d in s["differences"][:4]:
         t = d["engine"] or d["backtest"] or {}
         when = (t.get("entry_minute") or "")[-5:]
-        lines.append(f"• {d['strategy']} {when}: {d['detail'][:90]}")
+        lines.append(f"• {d['strategy']} {when}: {d['detail'][:200]}")
     if len(s["differences"]) > 4:
         lines.append(f"• … {len(s['differences']) - 4} more")
     if s["alerts"]:
