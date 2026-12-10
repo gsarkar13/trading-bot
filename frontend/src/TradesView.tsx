@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { get } from "./api";
 import { contractLabel } from "./Live";
 import type { SignalOut, TradeOut } from "./types";
-import { Card, StratChip, num, outcome, rupees, tone } from "./ui";
+import { Card, StratChip, num, outcome, rupees, tone, tradeRef } from "./ui";
 
 interface Check {
   day?: string; skipped?: string; compared?: number; matched?: number; serious?: number;
@@ -136,6 +136,7 @@ export function TradesView({ today }: { today: string }) {
             <div className="flex items-center justify-between gap-2">
               <span className="flex min-w-0 items-center gap-2 text-[13px] font-bold">
                 <span className="muted">{t.entry_at.slice(11, 16)}</span><StratChip id={t.strategy} />
+                {t.uid && <span className="muted font-mono text-[11px]">{tradeRef(t.uid)}</span>}
               </span>
               <span className={`text-sm font-extrabold ${tone(t.net)}`}>{rupees(t.net)}</span>
             </div>

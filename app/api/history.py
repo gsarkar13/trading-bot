@@ -130,6 +130,7 @@ def register_history(app: FastAPI, db: Engine, who: Callable[[Request], str]) ->
                 "strategy": t.strategy_id,
                 "book": t.book,
                 "instrument": t.instrument_key,
+                "uid": t.position_uid,  # the trade number in Telegram = its last 5 (D111)
                 "entry_at": _ist(t.entry_at),
                 "exit_at": _ist(t.exit_at),
                 "qty": t.qty,
