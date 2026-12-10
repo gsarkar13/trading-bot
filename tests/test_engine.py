@@ -266,8 +266,37 @@ def test_trade_messages_name_strategy_trade_number_prices_and_reason(
     ref = f"#{trade_ref(str(uid))}"
     o, c = opened[0].message, closed[0].message
     assert "PAPER PAPER" not in o and "pdh_pdl_breakout" in o and ref in o
-    assert "BUY CALL" in o and contract_label(OPT) in o and "Entry ₹120.50" in o
-    assert "NIFTY stop 23985.00 · target 24030.00" in o
+    assert "BUY CALL" in o and contract_label(OPT) in o and "filled ₹120.50" in o
+    assert "stop 23985.00 · target 24030.00" in o and "Order ₹" in o and "(ask ₹120.50)" in o
     assert c.startswith("✅ CLOSED") and ref in c and "pdh_pdl_breakout" in c
-    assert "target" in c and "₹120.50 → ₹131.00" in c and "Net +₹" in c
+    assert "Reason: target" in c and "₹120.50 → ₹131.00" in c and "Net +₹" in c
+    assert "Exit order ₹" in c and "(bid ₹" in c and "filled ₹131.00" in c
     assert closed[0].data["uid"] == uid
+
+
+def test_the_day_journal_lists_each_trade_with_order_fill_and_reason(
+    migrated_engine: Engine, tmp_path: Path
+) -> None:
+    # D112: formatted journal, Telegram text and a Markdown file
+    from app.engine.trade_journal import write_and_send
+
+    activate(migrated_engine)
+    h = Harness(migrated_engine, tmp_path)
+    h.strategy.script[ist(10, 0).astimezone(dt.UTC)] = ("LONG_CE", 24000, 23985, 24030)
+
+    async def go() -> None:
+        await h.minute(10, 0, 24000)
+        await h.engine.on_timer()
+        await h.option("131.00", "131.40")
+        await h.index(24031, ist(10, 1, 10))
+        await h.engine.on_timer()
+
+    asyncio.run(go())
+    day = ist(10, 0).date()
+    p = write_and_send(migrated_engine, day, h.alerts, tmp_path / "journal")
+    md = p.read_text(encoding="utf-8")
+    [msg] = [a for a in h.alerts.recent if a.category == "JOURNAL"]
+    assert "📒 JOURNAL" in msg.message and "1 trade(s) · 1 won" in msg.message
+    assert "pdh_pdl_breakout" in msg.message and "target" in msg.message
+    assert "| # | Strategy |" in md and "| 120.50 |" in md and "| 131.00 |" in md
+    assert "target" in md and "SHADOW" not in md  # the portfolio book only
