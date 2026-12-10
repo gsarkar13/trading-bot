@@ -2,6 +2,7 @@
 // signal of a day with its reason.
 import { useEffect, useMemo, useState } from "react";
 import { get } from "./api";
+import { JournalView } from "./JournalView";
 import { contractLabel } from "./Live";
 import type { SignalOut, TradeOut } from "./types";
 import { Card, StratChip, num, outcome, rupees, tone, tradeRef } from "./ui";
@@ -72,7 +73,30 @@ function Calendar({ month, byDay, pick, picked }: { month: string; byDay: Map<st
   );
 }
 
+/** Trades screen: the day-by-day trades, or the detailed journal (D114). */
 export function TradesView({ today }: { today: string }) {
+  const [view, setView] = useState<"trades" | "journal">(() => {
+    try { return localStorage.getItem("trades_view") === "journal" ? "journal" : "trades"; } catch { return "trades"; }
+  });
+  const pick = (v: "trades" | "journal") => {
+    setView(v);
+    try { localStorage.setItem("trades_view", v); } catch { /* private mode */ }
+  };
+  return (
+    <>
+      <div className="flex gap-1.5">
+        {(["trades", "journal"] as const).map((v) => (
+          <button key={v} onClick={() => pick(v)} className={`pill px-4 py-1.5 font-bold ${view === v ? "bg-sky-700 text-white" : "bg-[#131a33] muted"}`}>
+            {v === "trades" ? "Trades" : "📒 Journal"}
+          </button>
+        ))}
+      </div>
+      {view === "journal" ? <JournalView today={today} /> : <TradesList today={today} />}
+    </>
+  );
+}
+
+function TradesList({ today }: { today: string }) {
   const [trades, setTrades] = useState<TradeOut[]>([]);
   const [signals, setSignals] = useState<SignalOut[]>([]);
   const [book, setBook] = useState<Book>("PAPER");

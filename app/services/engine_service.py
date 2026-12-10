@@ -507,6 +507,13 @@ def main() -> int:  # pragma: no cover - needs a live broker login
             report(check_drift(db, cfg, today), svc.alerts)
         except Exception:
             log.exception("drift monitor failed")
+        if cfg.ai.enabled and today.weekday() == 4:  # weekly AI journal review (D114)
+            try:
+                from app.research.journal_book import run_ai_review
+
+                asyncio.run(run_ai_review(cfg, db, today - dt.timedelta(days=6), today, svc.alerts))
+            except Exception:
+                log.exception("weekly AI journal review failed (advisory only)")
         try:
             asyncio.run(advisor.post_mortem(today, stats))
         except Exception:
