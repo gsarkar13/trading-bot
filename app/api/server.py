@@ -463,6 +463,9 @@ def create_app(ctx: ApiContext) -> FastAPI:
         return {"overridden": True}
 
     register_history(app, db, who)
+    from app.api.journal_routes import register_journal
+
+    register_journal(app, db, who)  # the detailed journal (D114)
 
     @app.get("/api/candles")
     async def candles(
