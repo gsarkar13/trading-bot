@@ -135,15 +135,26 @@ def rows(db: Engine, day: dt.date) -> list[Row]:
     return out
 
 
-def _signals(db: Engine, day: dt.date) -> Counter[str]:
+def _reasons(outcome: str) -> list[str]:
+    """'BLOCKED: a; b' -> ['a', 'b'] (a signal can be held back for several reasons)."""
+    o = outcome or "?"
+    if o.startswith("OPENED"):
+        return ["traded"]
+    if o.startswith("BLOCKED: "):
+        return [x.strip()[:70] for x in o[len("BLOCKED: ") :].split("; ") if x.strip()]
+    return [o[:70]]  # e.g. "SUPERSEDED by pivot_r1s1_15m"
+
+
+def _signals(db: Engine, day: dt.date) -> Counter[tuple[str, str]]:
+    """(strategy, outcome) counts: why each signal did or did not trade (D113)."""
     a, b = _bounds(day)
-    out: Counter[str] = Counter()
+    out: Counter[tuple[str, str]] = Counter()
     with Session(db) as s:
         for r in s.scalars(
             select(SignalRow).where(SignalRow.created_at >= a, SignalRow.created_at < b)
         ):
-            o = r.outcome or "?"
-            out["traded" if o.startswith("OPENED") else o.split(":")[0].split(" by ")[0]] += 1
+            for why in _reasons(r.outcome or "?"):
+                out[(r.strategy_id or "?", why)] += 1
     return out
 
 
@@ -182,7 +193,7 @@ def summary(rs: list[Row]) -> dict[str, Any]:
     }
 
 
-def telegram_text(day: dt.date, rs: list[Row], sig: Counter[str]) -> str:
+def telegram_text(day: dt.date, rs: list[Row], sig: Counter[tuple[str, str]]) -> str:
     s = summary(rs)
     head = f"📒 JOURNAL {day:%a %d %b}"
     if not rs:
@@ -214,16 +225,22 @@ def telegram_text(day: dt.date, rs: list[Row], sig: Counter[str]) -> str:
     return "\n".join(x for x in lines if x)
 
 
-def _signal_line(sig: Counter[str]) -> str:
+def _signal_line(sig: Counter[tuple[str, str]]) -> str:
     if not sig:
         return ""
-    rest = ", ".join(f"{k.lower()} {n}" for k, n in sig.most_common() if k != "traded")
-    return f"\nSignals: {sum(sig.values())}, traded {sig.get('traded', 0)}" + (
-        f"; not traded: {rest}" if rest else ""
-    )
+    traded = sum(n for (_, why), n in sig.items() if why == "traded")
+    why: Counter[str] = Counter()
+    for (_, w), n in sig.items():
+        if w != "traded":
+            why[w] += n
+    lines = [f"\nSignals not traded ({sum(why.values())}; traded {traded}):"]
+    lines += [f"• {w}: {n}" for w, n in why.most_common(6)]
+    if len(why) > 6:
+        lines.append(f"• … {len(why) - 6} more reasons in the file")
+    return "\n".join(lines) if why else f"\nSignals: {traded}, all traded"
 
 
-def markdown(day: dt.date, rs: list[Row], sig: Counter[str]) -> str:
+def markdown(day: dt.date, rs: list[Row], sig: Counter[tuple[str, str]]) -> str:
     s = summary(rs)
     out = [f"# Trade journal {day:%A %d %B %Y}", ""]
     if not rs:
@@ -259,8 +276,11 @@ def markdown(day: dt.date, rs: list[Row], sig: Counter[str]) -> str:
         out += [f"| {k} | {n} | {_r(v, True)} |" for k, (n, v) in s["by_strategy"].items()]
         out.append("")
     if sig:
-        out += ["## Signals", "", "| Outcome | Count |", "|---|---:|"]
-        out += [f"| {k} | {n} |" for k, n in sig.most_common()]
+        out += ["## Signals", "", "| Strategy | Outcome | Count |", "|---|---|---:|"]
+        out += [
+            f"| {st} | {why} | {n} |"
+            for (st, why), n in sorted(sig.items(), key=lambda x: (x[0][0], -x[1]))
+        ]
         out.append("")
     out.append(
         "Slippage: entry = fill - ask at the decision; exit = bid when the exit was asked "
