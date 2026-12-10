@@ -300,3 +300,21 @@ def test_the_day_journal_lists_each_trade_with_order_fill_and_reason(
     assert "pdh_pdl_breakout" in msg.message and "target" in msg.message
     assert "| # | Strategy |" in md and "| 120.50 |" in md and "| 131.00 |" in md
     assert "target" in md and "SHADOW" not in md  # the portfolio book only
+
+
+def test_journal_splits_blocked_signals_by_reason() -> None:
+    from app.engine.trade_journal import _reasons, _signal_line
+
+    assert _reasons("OPENED PAPER PAPER") == ["traded"]
+    assert _reasons("BLOCKED: strategy switched off") == ["strategy switched off"]
+    assert _reasons("BLOCKED: max positions; cooldown after exit") == [
+        "max positions",
+        "cooldown after exit",
+    ]
+    assert _reasons("SUPERSEDED by pivot_r1s1_15m") == ["SUPERSEDED by pivot_r1s1_15m"]
+    from collections import Counter
+
+    line = _signal_line(
+        Counter({("a", "traded"): 2, ("a", "strategy switched off"): 5, ("b", "position open"): 1})
+    )
+    assert "Signals not traded (6; traded 2)" in line and "• strategy switched off: 5" in line
