@@ -573,8 +573,19 @@ def main() -> int:  # pragma: no cover - runs after the close
             continue  # still recording
         info = finalize_day(root, day)
         log.info("archive %s: %s rows, %s bytes", day, info.get("rows"), info.get("bytes"))
+    db = make_engine(cfg.database.url, cfg.database.sqlite_busy_timeout_ms)
+    try:  # D119: today's option minutes into the combined 5-year history (once trusted)
+        from app.research import dhan_options as dh
+
+        if dh.DB_PATH.exists() and dh.trusted():
+            from app.tools.dhan_check import fill_line, run_fill
+
+            odb = dh.connect()
+            log.info("option history: %s", fill_line(run_fill(odb, cfg)))
+            odb.close()
+    except Exception:
+        log.exception("option history fill failed")
     if ac.keep_raw_ticks:
-        db = make_engine(cfg.database.url, cfg.database.sqlite_busy_timeout_ms)
         try:
             for r in export_missing_raw(db, root, today):
                 log.info("raw ticks %s: %s rows", r.get("day"), r.get("rows"))

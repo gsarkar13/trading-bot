@@ -274,7 +274,10 @@ Edit `config/calendar/events.yaml` (date, name, optional from/to IST), then
    10 free Fyers requests of the day and prints how well each contract agrees.
 3. After about 20 contracts over 2 years agree, the Lab uses these prices by itself. (Fyers'
    Standard plan serves expired 1-minute candles for about the last 2 years only.)
-4. For 5-year backtests the index history is needed too:
+4. Gaps (D119): `sudo algo-tool dhan_import --gaps` shows them; once trusted they are filled
+   by themselves (each `dhan_check` and every day at 15:50) from Fyers' check candles, the
+   engine's own option candles and the per-second archive. `--fill` does it at once.
+5. For 5-year backtests the index history is needed too:
    `sudo algo-tool backfill --from 2021-11-01 --to <yesterday>` (Fyers login), then
    `sudo algo-tool lab run --from 2021-11-01 ...` (after hours; it needs more memory).
 
