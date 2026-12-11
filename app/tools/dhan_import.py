@@ -77,6 +77,10 @@ def main(argv: list[str] | None = None) -> int:
     if now.weekday() < 5 and dt.time(9, 0) <= now.time() <= dt.time(15, 45):
         print("Not during market hours (09:00-15:45 IST): run it after 15:45.")
         return 2
+    print(
+        "Opening the option history (first time after an update: builds an index, minutes)",
+        flush=True,
+    )
     db = dh.connect()
     done = {r[0] for r in db.execute("SELECT name FROM files")}
     for y in a.years:
@@ -107,6 +111,7 @@ def main(argv: list[str] | None = None) -> int:
         db.commit()
         path.unlink(missing_ok=True)
         print(f"{y}: {r['files']} files, {r['rows']:,} option minutes", flush=True)
+    print("Mapping days to expiries and checking expiry days ...", flush=True)
     counts = dh.assign_expiries(db, dh.rule_from_specs(db))
     sanity = dh.expiry_day_sanity(db)
     print(
