@@ -484,6 +484,56 @@ class RecorderConfig(_Strict):
     underlyings: tuple[str, ...] = ("NIFTY", "BANKNIFTY")
 
 
+class ArchiveConfig(_Strict):
+    """Per-second market archive (D115): its own process and Flattrade connection, so it
+    can be paused or stopped without touching trading."""
+
+    enabled: bool = True
+    start: dt.time = dt.time(9, 0)
+    stop: dt.time = dt.time(15, 31)
+    underlyings: tuple[str, ...] = ("NIFTY", "BANKNIFTY")  # index + near-month future
+    option_underlyings: tuple[str, ...] = ("NIFTY",)
+    option_expiries: PosInt = 2  # current + next weekly
+    strikes_each_side: PosInt = 10  # ATM +/- n, CE and PE; follows the price
+    max_contracts: PosInt = 220
+    keep_raw_ticks: bool = True  # export the database's raw ticks before they are pruned
+    dir: str = "data/archive"
+
+
+class ServerPlan(_Strict):
+    name: str
+    ram_gb: float
+    vcpu: int
+    disk_gb: int
+    transfer_tb: float
+    usd_month: float
+
+
+class ServerHealthConfig(_Strict):
+    """Server limits (D115): Telegram at warn/critical; the archive pauses under pressure
+    and its oldest days are deleted when the disk stays full. Trading is never touched."""
+
+    warn_pct: Pct = 80
+    critical_pct: Pct = 90
+    sample_s: PosInt = 15
+    cpu_sustain_min: PosInt = 5  # CPU must stay high this long before it counts
+    steal_warn_pct: Pct = 20  # Lightsail CPU credits used up: the box is being slowed
+    prune_after_days: PosInt = 3  # disk >= warn this many days in a row: delete oldest
+    prune_to_pct: Pct = 75
+    pause_mem_avail_pct: Pct = 10
+    resume_after_min: PosInt = 10
+    max_pauses_per_day: PosInt = 3
+    monthly_transfer_gb: Annotated[float, Field(gt=0)] = 1024.0  # plan allowance (in+out)
+    # Lightsail Linux plans with a public IPv4 (approximate; check the console before buying)
+    plans: tuple[ServerPlan, ...] = (
+        ServerPlan(name="1 GB", ram_gb=1, vcpu=2, disk_gb=40, transfer_tb=2, usd_month=7),
+        ServerPlan(name="2 GB", ram_gb=2, vcpu=2, disk_gb=60, transfer_tb=3, usd_month=12),
+        ServerPlan(name="4 GB", ram_gb=4, vcpu=2, disk_gb=80, transfer_tb=4, usd_month=24),
+        ServerPlan(name="8 GB", ram_gb=8, vcpu=2, disk_gb=160, transfer_tb=5, usd_month=44),
+        ServerPlan(name="16 GB", ram_gb=16, vcpu=4, disk_gb=320, transfer_tb=6, usd_month=84),
+    )
+
+
 class UnderlyingCostModel(_Strict):
     half_spread_points: NonNegFloat  # added to buys, taken from sells (modeled layer)
     iv_vs_vix: Annotated[float, Field(gt=0)]  # ATM IV = India VIX x this (documented guess)
@@ -554,6 +604,8 @@ class PlatformConfig(_Strict):
     ai: AIConfig = AIConfig()
     telegram: TelegramConfig = TelegramConfig()
     recorder: RecorderConfig = RecorderConfig()
+    archive: ArchiveConfig = ArchiveConfig()
+    server: ServerHealthConfig = ServerHealthConfig()
     database: DatabaseConfig = DatabaseConfig()
     dashboard: DashboardConfig = DashboardConfig()
     research: ResearchConfig = ResearchConfig()

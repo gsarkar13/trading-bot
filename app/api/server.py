@@ -466,6 +466,9 @@ def create_app(ctx: ApiContext) -> FastAPI:
     from app.api.journal_routes import register_journal
 
     register_journal(app, db, who)  # the detailed journal (D114)
+    from app.api.system_routes import register_system
+
+    register_system(app, cfg, who)  # server health (D115)
 
     @app.get("/api/candles")
     async def candles(

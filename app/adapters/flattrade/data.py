@@ -610,6 +610,27 @@ class FlattradeTickStream:
         if new and self._ready:
             self._send({"t": "t", "k": "#".join(new)})
 
+    def subscribe_keys(self, keys: Sequence[InstrumentKey]) -> None:
+        """Subscribe by instrument key (no Fyers symbol needed: the archive, D115)."""
+        new: list[str] = []
+        for k in keys:
+            try:
+                exch, tok = self.fmap.scrip(k)
+            except InstrumentMappingError:
+                log.warning("not on Flattrade's feed: %s", k.canonical)
+                continue
+            sc = f"{exch}|{tok}"
+            with self._lock:
+                if sc not in self._scrips:
+                    self._scrips.append(sc)
+                    new.append(sc)
+        if new and self._ready:
+            self._send({"t": "t", "k": "#".join(new)})
+
+    @property
+    def connected(self) -> bool:
+        return self._ready
+
     @property
     def scrips(self) -> list[str]:
         return list(self._scrips)
