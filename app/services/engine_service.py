@@ -423,6 +423,13 @@ def main() -> int:  # pragma: no cover - needs a live broker login
         lock.release()
         return 2
     client = feed.client
+    from app.services.archive import start_in_engine
+
+    try:  # per-second archive on the engine's own Flattrade connection (D116)
+        archive = start_in_engine(cfg, feed, today)
+    except Exception:
+        log.exception("archive not started")
+        archive = None
     db = make_engine(cfg.database.url, cfg.database.sqlite_busy_timeout_ms)
     save_master(db, infos, today)
     s1 = cfg.strategy_params("ema200_hammer_rvol_oi")
@@ -473,6 +480,8 @@ def main() -> int:  # pragma: no cover - needs a live broker login
     from app.services.recorder import db_bytes
 
     start_bytes = db_bytes(db_path)
+    if archive is not None:
+        archive.start()
     try:
         pw = secrets.dashboard_password_hash
         asyncio.run(svc.run(rec.stop_at, pw.get_secret_value() if pw else None))
@@ -481,6 +490,11 @@ def main() -> int:  # pragma: no cover - needs a live broker login
     except Exception:
         log.exception("engine stopped by an error")
     finally:
+        if archive is not None:
+            try:
+                archive.stop()  # last minute written; joined into the day file at 15:50
+            except Exception:
+                log.exception("archive stop failed")
         rec.end_of_day(start_bytes)
         stats = write_journal(db, today)
         try:  # the day's trades, formatted: Telegram + reports/journal/<day>.md (D112)

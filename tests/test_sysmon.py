@@ -263,4 +263,4 @@ def test_system_status_reads_the_monitor_files(
     out = system_status(cfg, tmp_path / "data")
     assert out["monitor_ok"] and out["now"]["cpu_pct"] == 50.0
     assert out["plan"]["name"] == "1 GB" and out["next_plan"]["ram"]["name"] == "2 GB"
-    assert out["archive"]["probe_ok"] is False and out["history"]
+    assert out["archive"]["paused"] is None and out["history"]

@@ -1,8 +1,8 @@
 [Unit]
-Description=Start the per-second market archive on weekdays at 09:00 IST
+Description=Per-second archive housekeeping on weekdays at 15:50 IST (the recording runs in the engine)
 
 [Timer]
-OnCalendar=Mon..Fri *-*-* 09:00:00 Asia/Kolkata
+OnCalendar=Mon..Fri *-*-* 15:50:00 Asia/Kolkata
 Persistent=true
 
 [Install]

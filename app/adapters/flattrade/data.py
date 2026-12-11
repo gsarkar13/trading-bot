@@ -581,6 +581,12 @@ class FlattradeTickStream:
         self.uid, self._token, self.fmap, self.cache = uid, token, fmap, cache
         self._on_tick, self._on_status, self.url = on_tick, on_status, url
         self._scrips: list[str] = []  # "NFO|43210"
+        # D116: the per-second archive rides on this connection. Scrips the engine asked
+        # for (subscribe) are always passed on; those only the archive added
+        # (subscribe_keys) go to `tap` alone, never to the trading loop.
+        self._engine_scrips: set[str] = set()
+        self._tap_scrips: set[str] = set()
+        self.tap: Callable[[TickData], None] | None = None
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._ready = False
@@ -604,6 +610,7 @@ class FlattradeTickStream:
                 continue
             sc = f"{exch}|{tok}"
             with self._lock:
+                self._engine_scrips.add(sc)
                 if sc not in self._scrips:
                     self._scrips.append(sc)
                     new.append(sc)
@@ -611,7 +618,8 @@ class FlattradeTickStream:
             self._send({"t": "t", "k": "#".join(new)})
 
     def subscribe_keys(self, keys: Sequence[InstrumentKey]) -> None:
-        """Subscribe by instrument key (no Fyers symbol needed: the archive, D115)."""
+        """Subscribe for the archive, by instrument key (D116). Scrips the engine has not
+        asked for are archive-only: their ticks go to `tap`, not to the engine."""
         new: list[str] = []
         for k in keys:
             try:
@@ -621,11 +629,44 @@ class FlattradeTickStream:
                 continue
             sc = f"{exch}|{tok}"
             with self._lock:
+                if sc not in self._engine_scrips:
+                    self._tap_scrips.add(sc)
                 if sc not in self._scrips:
                     self._scrips.append(sc)
                     new.append(sc)
         if new and self._ready:
             self._send({"t": "t", "k": "#".join(new)})
+
+    def unsubscribe_keys(self, keys: Sequence[InstrumentKey]) -> None:
+        """Drop archive-only scrips; anything the engine asked for stays subscribed."""
+        gone: list[str] = []
+        for k in keys:
+            try:
+                exch, tok = self.fmap.scrip(k)
+            except InstrumentMappingError:
+                continue
+            sc = f"{exch}|{tok}"
+            with self._lock:
+                self._tap_scrips.discard(sc)
+                if sc in self._engine_scrips or sc not in self._scrips:
+                    continue
+                self._scrips.remove(sc)
+                gone.append(sc)
+        if gone and self._ready:
+            self._send({"t": "u", "k": "#".join(gone)})
+
+    def _for_engine(self, msg: dict[str, Any]) -> bool:
+        sc = f"{msg.get('e', '')}|{msg.get('tk', '')}"
+        with self._lock:
+            return sc in self._engine_scrips or sc not in self._tap_scrips
+
+    def _to_tap(self, t: TickData) -> None:
+        if self.tap is None:
+            return
+        try:
+            self.tap(t)
+        except Exception:  # the archive must never disturb the feed (D116)
+            log.exception("archive tap failed")
 
     @property
     def connected(self) -> bool:
@@ -722,9 +763,14 @@ class FlattradeTickStream:
         now = dt.datetime.now(dt.UTC)
         prev = self.cache.get(str(msg.get("e", "")), str(msg.get("tk", ""))) if t == "tf" else None
         tick = parse_feed(msg, self.fmap, self.cache, now)
+        engine = self._for_engine(msg)
         for x in day_extreme_ticks(msg, prev, self.fmap, now):
-            self._on_tick(x)  # before the snapshot, so the minute still closes on it
+            self._to_tap(x)
+            if engine:
+                self._on_tick(x)  # before the snapshot, so the minute still closes on it
         if tick is not None:
-            self._on_tick(tick)
+            self._to_tap(tick)
+            if engine:
+                self._on_tick(tick)
         elif t not in ("tk", "tf", "hk"):
             self._on_status("message", {"t": t})

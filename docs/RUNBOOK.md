@@ -148,7 +148,8 @@ vault - type them only there, never in chat:
     sudo algo-tool autologin run --force       # test now: the result also goes to Telegram
 
 **Market data comes from Flattrade (D102)**, so a normal day needs no tap at all. Check it
-once after an update (any time; best between 09:15 and 15:30):
+once after an update, only while the engine is stopped (after 15:40): Flattrade allows one
+live data connection per login, so the check would cut the engine's feed (D116):
 
     sudo algo-tool flattrade_probe   # session, history, quotes, 20 s of live feed
 
@@ -252,9 +253,10 @@ Edit `config/calendar/events.yaml` (date, name, optional from/to IST), then
 
 ## 3.9 Per-second archive and server health (D115)
 
-- **Once, before the archive runs:** outside market hours, with the engine stopped:
-  `sudo algo-tool archive probe`. It opens two Flattrade connections and checks the first
-  keeps working. Only after "All good" does the 09:00 archive start.
+- **Where it runs:** inside the engine, on its Flattrade connection (Flattrade allows only
+  one per login, D116), 09:00-15:31 on Flattrade days. At 15:50 the day's files are joined.
+- **Never run `flattrade_probe` while the engine runs:** it would cut the engine's feed (it
+  refuses to).
 - **Status:** `sudo algo-tool archive status` (size, days, paused or not).
 - **Server panel:** the CPU/RAM/Disk bar at the top of both dashboards, or More -> Server.
 - **Telegram:** 🟠 at 80%, 🔴 at 90% (CPU/RAM over 5 minutes, disk, monthly transfer),

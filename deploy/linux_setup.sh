@@ -41,7 +41,7 @@ for t in algo-unlock algo-tool; do
 done
 systemctl daemon-reload
 systemctl enable --now algo-engine.timer >/dev/null
-# per-second market archive (D115): waits for `sudo algo-tool archive probe` to pass
+# per-second archive housekeeping after the close (D116; the recording runs in the engine)
 systemctl enable --now algo-archive.timer >/dev/null
 # the watchdog waits for `algo-unlock` (its unit needs /run/algo/vault.env)
 systemctl enable algo-watchdog.service >/dev/null
