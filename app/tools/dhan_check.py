@@ -166,7 +166,8 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - needs a Fy
     if left == 0:
         print(f"Today's {DAILY_LIMIT} Fyers requests are used. Run again tomorrow.")
     results = []
-    for e, k, ot in dh.pick_contracts(db, left, seed=int(today.replace("-", ""))):
+    since = dt.date.fromisoformat(today) - dt.timedelta(days=dh.CHECKABLE_DAYS)
+    for e, k, ot in dh.pick_contracts(db, left, seed=int(today.replace("-", "")), since=since):
         try:
             r = check_one(db, client, e, k, ot, today)
         except RateLimitedError as ex:

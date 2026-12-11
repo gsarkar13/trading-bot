@@ -70,7 +70,10 @@ CE, PE = 0, 1
 
 # trust rule (D117): enough contracts, spread over the years, and nearly every minute equal
 TRUST_MIN_CONTRACTS = 20
-TRUST_MIN_YEARS = 3
+TRUST_MIN_YEARS = 2  # Fyers Standard serves expired 1-minute candles for ~2 years only
+# Fyers Standard plan: expired intraday candles only this far back (2021-2024 contracts
+# came back "-50 Invalid input" on 2026-12-12; a March 2025 one worked)
+CHECKABLE_DAYS = 700
 TRUST_MIN_MATCH = 0.95  # share of compared minutes whose close agrees
 
 
@@ -384,15 +387,19 @@ def trusted(path: Path | None = None) -> bool:
         db.close()
 
 
-def pick_contracts(db: sqlite3.Connection, n: int, seed: int = 0) -> list[tuple[str, int, int]]:
-    """Contracts not yet checked, spread over the years: for each expiry the strike that
-    was at the money at 10:00 on its first stored day, CE or PE alternately."""
+def pick_contracts(
+    db: sqlite3.Connection, n: int, seed: int = 0, since: dt.date | None = None
+) -> list[tuple[str, int, int]]:
+    """Contracts not yet checked, spread over the years (only expiries on/after `since`,
+    the oldest Fyers will serve): for each expiry the strike that was at the money at
+    10:00 on its first stored day, CE or PE alternately."""
     import random
 
     done = {(r[0], r[1], r[2]) for r in db.execute("SELECT expiry, strike, ot FROM checks")}
     by_year: dict[str, list[str]] = {}
     for (e,) in db.execute("SELECT DISTINCT expiry FROM days WHERE expiry IS NOT NULL"):
-        by_year.setdefault(e[:4], []).append(e)
+        if since is None or e >= since.isoformat():
+            by_year.setdefault(e[:4], []).append(e)
     rng = random.Random(seed)  # noqa: S311 - picking samples, not security
     out: list[tuple[str, int, int]] = []
     years = sorted(by_year)

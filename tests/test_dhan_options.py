@@ -149,7 +149,7 @@ def test_trust_needs_enough_contracts_years_and_agreement(store: Any) -> None:
         )
 
     for i in range(19):
-        add(f"{2022 + i % 3}-01-{1 + i:02d}", 17000 + i, 300, 300)
+        add(f"{2025 + i % 2}-01-{1 + i:02d}", 17000 + i, 300, 300)
     t = dh.trust_summary(store)
     assert not t["trusted"] and t["need"] == 1
     add("2024-06-01", 1, 300, 300)
@@ -201,6 +201,9 @@ def test_pick_contracts_spreads_over_years(store: Any) -> None:
     picks = dh.pick_contracts(store, 5)
     assert {p[0] for p in picks} == {"2023-03-02", "2023-03-09"}  # only two expiries stored
     assert all(p[1] == 17450 for p in picks)  # ATM at 10:00
+    recent = dh.pick_contracts(store, 5, since=dt.date(2023, 3, 5))
+    assert recent and all(p[0] == "2023-03-09" for p in recent)
+    assert dh.pick_contracts(store, 5, since=dt.date(2023, 3, 10)) == []  # older than Fyers serves
 
 
 def test_lab_prices_from_the_history_when_trusted(monkeypatch: pytest.MonkeyPatch) -> None:
