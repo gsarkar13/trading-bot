@@ -272,7 +272,8 @@ Edit `config/calendar/events.yaml` (date, name, optional from/to IST), then
    yearly pieces, keeps ~1 GB; 5-15 minutes). `sudo algo-tool dhan_import --status` later.
 2. Every day you log in to Fyers (weekends too): `sudo algo-tool dhan_check`. It uses the
    10 free Fyers requests of the day and prints how well each contract agrees.
-3. After about 20 contracts over 3+ years agree, the Lab uses these prices by itself.
+3. After about 20 contracts over 2 years agree, the Lab uses these prices by itself. (Fyers'
+   Standard plan serves expired 1-minute candles for about the last 2 years only.)
 4. For 5-year backtests the index history is needed too:
    `sudo algo-tool backfill --from 2021-11-01 --to <yesterday>` (Fyers login), then
    `sudo algo-tool lab run --from 2021-11-01 ...` (after hours; it needs more memory).
