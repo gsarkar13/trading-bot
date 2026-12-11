@@ -78,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
         print("Not during market hours (09:00-15:45 IST): run it after 15:45.")
         return 2
     print(
-        "Opening the option history (the first time after an update this builds an index: a few minutes) ...",
+        "Opening the option history (first time after an update: builds an index, minutes)",
         flush=True,
     )
     db = dh.connect()
