@@ -21,6 +21,18 @@ from typing import Any
 from app.core.timeutil import IST
 
 
+def engine_running(iid: str, data: Path = Path("data")) -> bool:
+    """Flattrade allows one live data connection per login (D116): a probe opened while
+    the engine runs would cut the engine's feed."""
+    for f in (data / f"engine-{iid}.pid", data / f"engine-{iid}.lock"):
+        try:
+            pid = int(f.read_text(encoding="utf-8").strip().splitlines()[0])
+        except (OSError, ValueError, IndexError):
+            continue
+        return Path(f"/proc/{pid}").exists()
+    return False
+
+
 def main() -> int:  # pragma: no cover - needs a live Flattrade login
     from app.adapters.flattrade.auth import VAULT_KEY, FlattradeToken
     from app.adapters.flattrade.data import parse_tpseries
@@ -33,6 +45,12 @@ def main() -> int:  # pragma: no cover - needs a live Flattrade login
     from app.tools.fyers_probe import scrub
 
     cfg = load_config()
+    if engine_running(cfg.instance.instance_id):
+        print(
+            "The engine is running. Flattrade allows one live data connection per login, so "
+            "this check would cut the engine's feed. Run it after the engine stops (15:40)."
+        )
+        return 2
     vault = open_vault(Secrets())
     raw = vault.get(VAULT_KEY)
     if not raw:

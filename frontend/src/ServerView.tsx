@@ -15,7 +15,7 @@ interface Hist { at: string; cpu_pct?: number; steal_pct?: number; mem_pct?: num
 export interface SystemStatus {
   now: Sample; history: Hist[]; monitor_ok: boolean; warn_pct: number; critical_pct: number;
   monthly_transfer_gb: number; plan: Plan | null; next_plan: { ram: Plan | null; disk: Plan | null };
-  archive: { running: boolean; bytes: number; days: number; first: string | null; last: string | null; paused: string | null; probe_ok: boolean };
+  archive: { running: boolean; bytes: number; days: number; first: string | null; last: string | null; paused: string | null };
   archive_enabled: boolean;
 }
 
@@ -77,10 +77,9 @@ function Spark({ data, k, color }: { data: Hist[]; k: keyof Hist; color: string 
 function archiveLine(s: SystemStatus): [string, string] {
   const a = s.archive;
   if (!s.archive_enabled) return ["Off", "muted"];
-  if (!a.probe_ok) return ["Waiting: run `sudo algo-tool archive probe` once", "text-amber-300"];
   if (a.paused) return [`Paused: ${a.paused}`, "text-amber-300"];
   if (a.running) return ["Recording", "text-emerald-300"];
-  return ["Idle (records 09:00–15:31 on trading days)", "muted"];
+  return ["Idle (records 09:00–15:31 inside the engine, on Flattrade days)", "muted"];
 }
 
 export function ServerPanel() {

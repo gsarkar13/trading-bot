@@ -529,5 +529,4 @@ def archive_info(root: Path, running: bool) -> dict[str, Any]:
         "first": sec[0].isoformat() if sec else None,
         "last": sec[-1].isoformat() if sec else None,
         "paused": pause.read_text("utf-8").strip() if pause.exists() else None,
-        "probe_ok": (root / "probe_ok.json").exists(),
     }

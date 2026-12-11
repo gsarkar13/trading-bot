@@ -1,24 +1,23 @@
-"""Per-second market archive (D115): a small process of its own, beside the engine.
+"""Per-second market archive (D115, D116): recorded inside the engine.
 
-    python -m app.services.archive        (systemd: algo-archive.timer, 09:00 IST)
+Flattrade allows ONE live data connection per login (a second one drops the first: the
+probe of 2026-12-11), so the recorder rides on the engine's connection:
 
-* its own Flattrade market-data connection (the engine's is never shared or touched)
 * NIFTY, BANKNIFTY, India VIX, the near-month futures, and NIFTY options of the current
   and next weekly expiry, ATM +/- 10 strikes, CE and PE; the strikes follow the price
 * one row per instrument per second in which it changed: last price, the second's
   high/low, bid/ask and their quantities, volume and OI (`app/research/tickarchive.py`)
-* written each minute to per-instrument live files; after the close joined into one
-  day file, and the engine's raw ticks of the day exported beside it (kept forever,
-  while the database deletes them after 30 days)
+* written each minute to per-instrument live files by its own thread; after the close
+  (`python -m app.services.archive`, algo-archive.timer 15:50) joined into one day file,
+  and earlier days' raw ticks copied out of the database (kept after its 30 days)
 
 It never gets in trading's way:
-* systemd caps it (CPU quota, memory limit, lowest CPU and disk priority)
+* the ticks of the options it adds never reach the trading loop (filtered on the feed
+  thread); a tick costs a dict update under a lock there, nothing more
 * `data/archive/PAUSE` (written by the watchdog's server monitor when the box is under
-  pressure) disconnects it until the file is removed
-* if the engine's market data goes quiet while the archive's own feed is fine, it
-  assumes a clash, stops for the day and says so on Telegram
-* it refuses to start until `algo-tool archive probe` has shown that a second
-  Flattrade connection does not disconnect the first one
+  pressure) stops recording and unsubscribes the archive-only options until removed
+* any error in it is logged and swallowed; it never raises into the feed or the engine
+* only on Flattrade days (when Fyers serves the data, nothing is recorded)
 """
 
 from __future__ import annotations
@@ -33,7 +32,7 @@ import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
@@ -56,11 +55,6 @@ from app.research.tickarchive import (
 log = logging.getLogger("archive")
 
 PAUSE_FILE = "PAUSE"
-PROBE_FILE = "probe_ok.json"
-
-
-def conflict_file(root: Path, day: dt.date) -> Path:
-    return root / f"conflict_{day.isoformat()}.json"
 
 
 def sec_of_day(ts: dt.datetime) -> int:
@@ -209,59 +203,64 @@ def option_window(
     return out
 
 
-class Stream(Protocol):
-    def subscribe_keys(self, keys: Sequence[InstrumentKey]) -> None: ...
-    def start(self) -> None: ...
-    def stop(self) -> None: ...
-
-
 # ------------------------------------------------------------------ the recorder
 @dataclass
 class ArchiveStats:
     rows: dict[str, int] = field(default_factory=dict)
-    disconnects: list[list[str]] = field(default_factory=list)  # [from, to] IST times
-    pauses: list[list[str]] = field(default_factory=list)
-    stopped: str = ""
+    pauses: list[list[str]] = field(default_factory=list)  # [from, to] IST times
 
 
 class ArchiveRecorder:
+    """Rides on the ENGINE's Flattrade connection (Flattrade allows one per login, D116).
+
+    * `on_tick` is called on the feed thread for every tick; it only updates an in-memory
+      second (a dict and a lock), never blocks and never raises into the feed
+    * `run()` (its own thread) closes seconds, adds/removes option subscriptions, writes
+      the files once a minute and obeys the PAUSE file
+    * the options it adds are archive-only: their ticks are not passed to the trading loop
+      (the stream filters them), and on PAUSE they are unsubscribed again
+    """
+
     def __init__(
         self,
         root: Path,
         day: dt.date,
         master: Sequence[InstrumentKey],
-        stream_factory: Callable[
-            [Callable[[TickData], None], Callable[[str, dict[str, Any]], None]], Stream
-        ],
+        subscribe: Callable[[list[InstrumentKey]], None],
+        unsubscribe: Callable[[list[InstrumentKey]], None],
         *,
+        start: dt.time = dt.time(9, 0),
+        stop: dt.time = dt.time(15, 31),
         underlyings: Sequence[str] = ("NIFTY", "BANKNIFTY"),
         option_underlyings: Sequence[str] = ("NIFTY",),
         option_expiries: int = 2,
         each_side: int = 10,
         max_contracts: int = 220,
         now: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.UTC),
-        engine_feed_ok: Callable[[], bool | None] = lambda: None,
-        alert: Callable[[str, str], None] = lambda level, msg: None,
         sleep: Callable[[float], None] = time.sleep,
+        pid: int | None = None,
     ) -> None:
         self.root, self.day, self.master = root, day, list(master)
         self.live_dir = root / "live" / day.isoformat()
-        self.factory, self.now, self.sleep = stream_factory, now, sleep
+        self.subscribe, self.unsubscribe = subscribe, unsubscribe
+        self.start_at, self.stop_at = ist_dt(day, start), ist_dt(day, stop)
+        self.now, self.sleep, self.pid = now, sleep, pid
         self.underlyings, self.option_underlyings = tuple(underlyings), tuple(option_underlyings)
-        self.option_expiries, self.each_side, self.max_contracts = (
-            option_expiries,
-            each_side,
-            max_contracts,
-        )
-        self.engine_feed_ok, self.alert = engine_feed_ok, alert
+        self.option_expiries, self.each_side = option_expiries, each_side
+        self.max_contracts = max_contracts
         self.book = SecondBook()
         self.stats = ArchiveStats()
         self.subscribed: list[InstrumentKey] = []
-        self.stream: Stream | None = None
+        self.recording = False
         self._enc: dict[str, SectionEncoder] = {}
-        self._down_since: str | None = None
         self._paused_since: str | None = None
-        self._bad_guard = 0
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    # ------------------------------------------------------------ feed thread
+    def on_tick(self, t: TickData) -> None:
+        if self.recording:
+            self.book.add(t)
 
     # ------------------------------------------------------------ contracts
     def base_keys(self) -> list[InstrumentKey]:
@@ -291,37 +290,9 @@ class ArchiveRecorder:
         if room <= 0 or not new:
             return 0
         new = new[:room]
-        self.subscribed += new  # never unsubscribed during the day: a strike once watched stays
-        if self.stream is not None:
-            self.stream.subscribe_keys(new)
+        self.subscribed += new  # kept all day: a strike once watched stays
+        self.subscribe(new)
         return len(new)
-
-    # ------------------------------------------------------------ feed
-    def _status(self, kind: str, msg: dict[str, Any]) -> None:
-        hhmm = to_ist(self.now()).strftime("%H:%M:%S")
-        if kind == "close" and self._down_since is None:
-            self._down_since = hhmm
-        elif kind == "connect" and self._down_since is not None:
-            self.stats.disconnects.append([self._down_since, hhmm])
-            self._down_since = None
-        elif kind == "error":
-            log.warning("archive feed: %s", str(msg)[:200])
-
-    def connect(self) -> None:
-        if self.stream is not None:
-            return
-        self.stream = self.factory(self.book.add, self._status)
-        if self.subscribed:
-            self.stream.subscribe_keys(list(self.subscribed))
-        self.stream.start()
-
-    def disconnect(self) -> None:
-        if self.stream is not None:
-            try:
-                self.stream.stop()
-            except Exception:
-                log.exception("could not stop the archive feed")
-            self.stream = None
 
     # ------------------------------------------------------------ writing
     def flush(self) -> int:
@@ -334,73 +305,92 @@ class ArchiveRecorder:
             enc = self._enc.setdefault(k, SectionEncoder(SEC_COLS))
             append_live(self.live_dir / (k.replace("|", "_") + ".gz"), k, rs, enc, new)
             self.stats.rows[k] = self.stats.rows.get(k, 0) + len(rs)
+        if by_key or self.stats.pauses:
+            self.live_dir.mkdir(parents=True, exist_ok=True)
+            (self.live_dir / "stats.json").write_text(
+                json.dumps({"rows": self.stats.rows, "pauses": self.stats.pauses}), "utf-8"
+            )
         return len(rows)
 
-    # ------------------------------------------------------------ guards
     def paused(self) -> bool:
         return (self.root / PAUSE_FILE).exists()
 
-    def check_guard(self) -> bool:
-        """False = stop for the day: the engine's data went quiet while ours is live."""
-        own = self.book.last_seen.get(InstrumentKey.index("NIFTY").canonical)
-        if own is None or self.now().timestamp() - own > 15:
-            self._bad_guard = 0
-            return True  # our feed is quiet too: the market or the network, not a clash
-        ok = self.engine_feed_ok()
-        self._bad_guard = self._bad_guard + 1 if ok is False else 0
-        return self._bad_guard < 2
+    def _pause(self, hhmm: str) -> None:
+        self.recording = False
+        self._paused_since = hhmm
+        self.book.close_before(10**6)
+        self.unsubscribe(list(self.subscribed))  # the stream keeps what the engine needs
+        self.subscribed = []
+        log.warning("archive paused (%s)", self.root / PAUSE_FILE)
 
-    # ------------------------------------------------------------ main loop
-    def run(self, stop_at: dt.datetime) -> ArchiveStats:
-        last_sec = -1
-        next_flush = next_subs = next_guard = 0.0
-        self.refresh_subscriptions()
-        try:
-            while self.now() < stop_at:
-                mono = self.now().timestamp()
-                hhmm = to_ist(self.now()).strftime("%H:%M:%S")
-                if self.paused():
-                    if self.stream is not None:
-                        self.disconnect()
-                        self._paused_since = hhmm
-                        log.warning("archive paused (%s)", self.root / PAUSE_FILE)
-                elif self.stream is None:
-                    if self._paused_since is not None:
-                        self.stats.pauses.append([self._paused_since, hhmm])
-                        self._paused_since = None
-                    self.connect()
-                sec = sec_of_day(self.now())
-                if sec != last_sec:
-                    self.book.close_before(sec)
-                    last_sec = sec
-                if mono >= next_subs:
-                    self.refresh_subscriptions()
-                    next_subs = mono + 15
-                if mono >= next_flush:
-                    self.flush()
-                    next_flush = mono + 60
-                if mono >= next_guard and self.stream is not None:
-                    next_guard = mono + 10
-                    if not self.check_guard():
-                        self.stats.stopped = f"{hhmm}: engine market data went quiet"
-                        self.alert(
-                            "critical",
-                            "Archive stopped for today: the engine's market data went quiet "
-                            "while the archive's own connection was live. Trading data comes "
-                            "first, so the archive will not reconnect today.",
-                        )
-                        conflict_file(self.root, self.day).write_text(
-                            json.dumps({"at": hhmm, "why": "engine feed quiet"}), "utf-8"
-                        )
-                        break
-                self.sleep(0.2)
-        finally:
-            self.disconnect()
-            self.book.close_before(10**6)
+    # ------------------------------------------------------------ own thread
+    def step(self, state: dict[str, float]) -> None:
+        now = self.now()
+        t = now.timestamp()
+        hhmm = to_ist(now).strftime("%H:%M:%S")
+        if now < self.start_at:
+            return
+        if self.paused():
+            if self.recording or self._paused_since is None:
+                self._pause(hhmm)
+            return
+        if not self.recording:
+            if self._paused_since is not None and state.get("started"):
+                self.stats.pauses.append([self._paused_since, hhmm])
+            self._paused_since = None
+            self.recording = True
+            state["started"] = 1
+            self.refresh_subscriptions()
+        sec = sec_of_day(now)
+        if sec != state.get("sec"):
+            self.book.close_before(sec)
+            state["sec"] = sec
+        if t >= state.get("subs", 0):
+            self.refresh_subscriptions()
+            state["subs"] = t + 15
+        if t >= state.get("flush", t + 60):
             self.flush()
-            if self._paused_since is not None:
+            state["flush"] = t + 60
+        state.setdefault("flush", t + 60)
+
+    def run(self) -> ArchiveStats:
+        state: dict[str, float] = {}
+        if self.pid is not None:
+            self.root.mkdir(parents=True, exist_ok=True)
+            (self.root / "archive.pid").write_text(str(self.pid), "utf-8")
+        try:
+            while not self._stop.is_set() and self.now() < self.stop_at:
+                try:
+                    self.step(state)
+                except Exception:
+                    log.exception("archive step failed")
+                self.sleep(0.25)
+        finally:
+            self.recording = False
+            if self._paused_since is not None and state.get("started"):
                 self.stats.pauses.append([self._paused_since, "end"])
+            self.book.close_before(10**6)
+            try:
+                self.flush()
+            except Exception:
+                log.exception("archive: last flush failed")
+            if self.subscribed:
+                try:
+                    self.unsubscribe(list(self.subscribed))
+                except Exception:
+                    log.exception("archive: unsubscribe failed")
+            if self.pid is not None:
+                (self.root / "archive.pid").unlink(missing_ok=True)
         return self.stats
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self.run, name="archive", daemon=True)
+        self._thread.start()
+
+    def stop(self, timeout: float = 10.0) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout)
 
 
 # ------------------------------------------------------------------ after the close
@@ -408,6 +398,12 @@ def finalize_day(root: Path, day: dt.date, stats: ArchiveStats | None = None) ->
     """Join the live per-instrument files into the day file (no recompression)."""
     live = root / "live" / day.isoformat()
     parts = sorted(live.glob("*.gz")) if live.exists() else []
+    if stats is None and (live / "stats.json").exists():
+        try:
+            j = json.loads((live / "stats.json").read_text("utf-8"))
+            stats = ArchiveStats(rows=j.get("rows", {}), pauses=j.get("pauses", []))
+        except ValueError:
+            stats = None
     info: dict[str, Any] = {"day": day.isoformat(), "kind": "sec", "files": len(parts)}
     if not parts:
         return info
@@ -418,13 +414,12 @@ def finalize_day(root: Path, day: dt.date, stats: ArchiveStats | None = None) ->
             rows=sum(stats.rows.values()),
             instruments=len(stats.rows),
             rows_by_key=stats.rows,
-            disconnects=stats.disconnects,
             pauses=stats.pauses,
-            stopped=stats.stopped,
         )
     write_manifest(root, "sec", day, info)
     for p in parts:
         p.unlink()
+    (live / "stats.json").unlink(missing_ok=True)
     with contextlib.suppress(OSError):
         live.rmdir()
     return info
@@ -502,118 +497,89 @@ def raw_days_in_db(db: Engine) -> list[dt.date]:
     return out
 
 
-def engine_feed_fn(
-    db: Engine, pid_files: Sequence[Path], now: Callable[[], dt.datetime]
-) -> Callable[[], bool | None]:
-    """None when the engine isn't running or the market is shut; else whether its last
-    NIFTY tick is under 45 s old."""
-    from app.db.models import Tick
+def start_in_engine(cfg: Any, feed: Any, today: dt.date) -> ArchiveRecorder | None:
+    """Build the recorder for the engine's own Flattrade stream (None when switched off
+    or when the day's data comes from Fyers)."""
+    ac = cfg.archive
+    if not ac.enabled:
+        return None
+    if feed.name != "flattrade":
+        log.warning("archive off today: market data comes from %s, not Flattrade", feed.name)
+        return None
+    master = [i.key for i in feed.client.fmap.ft.infos()]
+    holder: dict[str, Any] = {}
 
-    def alive() -> bool:
-        for f in pid_files:
-            try:
-                pid = int(f.read_text(encoding="utf-8").strip().splitlines()[0])
-            except (OSError, ValueError, IndexError):
-                continue
-            return Path(f"/proc/{pid}").exists() if os.name == "posix" else True
-        return False
+    def sub(keys: list[InstrumentKey]) -> None:
+        s = holder.get("stream")
+        if s is not None:
+            s.subscribe_keys(keys)
 
-    def ok() -> bool | None:
-        t = to_ist(now()).time()
-        if not (dt.time(9, 16) <= t <= dt.time(15, 29)) or not alive():
-            return None
-        with Session(db) as s:
-            last = s.scalar(
-                select(func.max(Tick.exchange_ts)).where(Tick.instrument_key == "INDEX|NIFTY")
-            )
-        if last is None:
-            return None
-        if last.tzinfo is None:
-            last = last.replace(tzinfo=dt.UTC)
-        return (now() - last).total_seconds() < 45
+    def unsub(keys: list[InstrumentKey]) -> None:
+        s = holder.get("stream")
+        if s is not None:
+            s.unsubscribe_keys(keys)
 
-    return ok
+    rec = ArchiveRecorder(
+        Path(ac.dir),
+        today,
+        master,
+        sub,
+        unsub,
+        start=ac.start,
+        stop=ac.stop,
+        underlyings=ac.underlyings,
+        option_underlyings=ac.option_underlyings,
+        option_expiries=ac.option_expiries,
+        each_side=ac.strikes_each_side,
+        max_contracts=ac.max_contracts,
+        pid=os.getpid(),
+    )
+    inner = feed.stream_factory
+
+    def factory(
+        on_tick: Callable[[TickData], None], on_status: Callable[[str, dict[str, Any]], None]
+    ) -> Any:
+        stream = inner(on_tick, on_status)
+        stream.tap = rec.on_tick
+        holder["stream"] = stream
+        if rec.subscribed:  # a new stream object: ask again for what the archive had
+            stream.subscribe_keys(list(rec.subscribed))
+        return stream
+
+    feed.stream_factory = factory
+    return rec
 
 
-def main() -> int:  # pragma: no cover - needs a live broker login
-    from app.adapters.flattrade.auth import VAULT_KEY, FlattradeToken
-    from app.adapters.flattrade.data import FeedMap, FlattradeTickStream, QuoteCache
-    from app.adapters.flattrade.symbols import MASTER_URLS, FlattradeSymbols, parse_nfo_master
-    from app.adapters.fyers.session import open_vault
-    from app.adapters.fyers.symbols import SymbolMap
-    from app.config.loader import REPO_ROOT, load_config
-    from app.config.secrets import Secrets
+def main() -> int:  # pragma: no cover - runs after the close
+    """After the close (algo-archive.timer, 15:50): join today's per-second files into
+    the day file and copy earlier days' raw ticks out of the database. The recording
+    itself runs inside the engine (D116)."""
+    from app.config.loader import load_config
     from app.core.logsetup import setup_logging
     from app.db.session import make_engine
-    from app.engine.alerts import AlertBus
-    from app.services.execution_setup import _download
-    from app.services.recorder import is_trading_day
 
     setup_logging(Path("logs") / f"archive-{dt.datetime.now(IST):%Y%m%d}.log")
     cfg = load_config()
     ac = cfg.archive
     root = Path(ac.dir)
     today = dt.datetime.now(IST).date()
-    if not ac.enabled:
-        log.info("archive switched off (archive.enabled)")
-        return 0
-    ok, why = is_trading_day(today, REPO_ROOT / "config" / "calendar")
-    if not ok:
-        log.info("not a trading day: %s", why)
-        return 0
-    if not (root / PROBE_FILE).exists():
-        log.error("not started: run `sudo algo-tool archive probe` once first")
-        return 3
-    if conflict_file(root, today).exists():
-        log.error("stopped earlier today after a clash with the engine's feed")
-        return 0
-    db = make_engine(cfg.database.url, cfg.database.sqlite_busy_timeout_ms)
-    bus = AlertBus(db, "archive", lambda: dt.datetime.now(dt.UTC))
-    raw = open_vault(Secrets()).get(VAULT_KEY)
-    if not raw:
-        log.error("no Flattrade login today")
-        return 2
-    tok = FlattradeToken.from_json(raw).require_valid(dt.datetime.now(dt.UTC))
-    ft = FlattradeSymbols(parse_nfo_master(_download(MASTER_URLS["NFO_INDEX"])))
-    fmap = FeedMap(SymbolMap([]), ft)
-    cache = QuoteCache()
-    master = [i.key for i in ft.infos()]
-    (root / "archive.pid").parent.mkdir(parents=True, exist_ok=True)
-    (root / "archive.pid").write_text(str(os.getpid()), "utf-8")
-
-    def factory(
-        on_tick: Callable[[TickData], None], on_status: Callable[[str, dict[str, Any]], None]
-    ) -> Stream:
-        return FlattradeTickStream(tok.client_id, tok.token, fmap, cache, on_tick, on_status)
-
-    iid = cfg.instance.instance_id
-    rec = ArchiveRecorder(
-        root,
-        today,
-        master,
-        factory,
-        underlyings=ac.underlyings,
-        option_underlyings=ac.option_underlyings,
-        option_expiries=ac.option_expiries,
-        each_side=ac.strikes_each_side,
-        max_contracts=ac.max_contracts,
-        engine_feed_ok=engine_feed_fn(
-            db,
-            [Path("data") / f"engine-{iid}.pid", Path("data") / f"engine-{iid}.lock"],
-            lambda: dt.datetime.now(dt.UTC),
-        ),
-        alert=lambda level, msg: bus.emit(level, "SERVER", msg),  # type: ignore[arg-type]
-    )
-    stats = rec.run(ist_dt(today, ac.stop))
-    info = finalize_day(root, today, stats)
-    log.info("archive %s: %s rows, %s bytes", today, info.get("rows"), info.get("bytes"))
+    live = root / "live"
+    for d in sorted(live.iterdir()) if live.exists() else []:
+        try:
+            day = dt.date.fromisoformat(d.name)
+        except ValueError:
+            continue
+        if day == today and dt.datetime.now(IST).time() < ac.stop:
+            continue  # still recording
+        info = finalize_day(root, day)
+        log.info("archive %s: %s rows, %s bytes", day, info.get("rows"), info.get("bytes"))
     if ac.keep_raw_ticks:
+        db = make_engine(cfg.database.url, cfg.database.sqlite_busy_timeout_ms)
         try:
             for r in export_missing_raw(db, root, today):
                 log.info("raw ticks %s: %s rows", r.get("day"), r.get("rows"))
         except Exception:
             log.exception("raw tick export failed")
-    (root / "archive.pid").unlink(missing_ok=True)
     return 0
 
 

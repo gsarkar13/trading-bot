@@ -1,23 +1,15 @@
 [Unit]
-Description=Per-second market archive (D115): own Flattrade connection, never shared with the engine
-After=network-online.target algo-autounlock.service
-Wants=network-online.target
-ConditionPathExists=/run/algo/vault.env
+Description=Per-second market archive, after the close (D116): join the day's files, keep the raw ticks
+After=network-online.target
 
 [Service]
-Type=simple
+Type=oneshot
 User=@USER@
 WorkingDirectory=@REPO@
-EnvironmentFile=/run/algo/vault.env
 Environment=PYTHONUNBUFFERED=1
 ExecStart=@REPO@/.venv/bin/python -m app.services.archive
-# exits by itself after 15:31; a crash restarts it. 2 = no login, 3 = probe not run: no retry
-Restart=on-failure
-RestartSec=30
-RestartPreventExitStatus=2 3
-# hard limits so it can never take what trading needs
+# light housekeeping, but never in the way of anything else
 CPUQuota=25%
 MemoryMax=250M
 Nice=15
 IOSchedulingClass=idle
-TimeoutStopSec=60

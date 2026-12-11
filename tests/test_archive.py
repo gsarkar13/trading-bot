@@ -30,7 +30,6 @@ from app.services.archive import (
     PAUSE_FILE,
     ArchiveRecorder,
     SecondBook,
-    conflict_file,
     export_missing_raw,
     finalize_day,
     front_future,
@@ -166,25 +165,6 @@ def test_front_future_rolls_near_expiry() -> None:
 
 
 # ------------------------------------------------------------------ the recorder
-class FakeStream:
-    def __init__(self, on_tick: Any, on_status: Any, log: list[str]) -> None:
-        self.on_tick, self.on_status, self.log = on_tick, on_status, log
-        self.keys: list[InstrumentKey] = []
-        self.stopped = False
-
-    def subscribe_keys(self, keys: Any) -> None:
-        self.keys += list(keys)
-        self.log.append(f"sub {len(keys)}")
-
-    def start(self) -> None:
-        self.log.append("start")
-        self.on_status("connect", {})
-
-    def stop(self) -> None:
-        self.stopped = True
-        self.log.append("stop")
-
-
 class Clock:
     def __init__(self, t: dt.datetime) -> None:
         self.t = t
@@ -193,86 +173,176 @@ class Clock:
         return self.t
 
 
-def recorder(
-    tmp_path: Path, clock: Clock, log: list[str], streams: list[FakeStream], **kw: Any
-) -> ArchiveRecorder:
-    def factory(on_tick: Any, on_status: Any) -> FakeStream:
-        s = FakeStream(on_tick, on_status, log)
-        streams.append(s)
-        return s
-
-    return ArchiveRecorder(
-        tmp_path, DAY, master(), factory, underlyings=("NIFTY",), now=clock, **kw
-    )
-
-
 def test_recorder_records_seconds_adds_options_and_pauses(tmp_path: Path) -> None:
-    clock, log, streams = Clock(ist(9, 15)), [], []  # type: ignore[var-annotated]
-    rec = recorder(tmp_path, clock, log, streams)
-    script: list[Any] = []
+    clock = Clock(ist(8, 59, 50))
+    subs: list[list[str]] = []
+    unsubs: list[list[str]] = []
+    rec = ArchiveRecorder(
+        tmp_path,
+        DAY,
+        master(),
+        lambda keys: subs.append([k.canonical for k in keys]),
+        lambda keys: unsubs.append([k.canonical for k in keys]),
+        underlyings=("NIFTY",),
+        stop=dt.time(9, 2, 30),
+        now=clock,
+        pid=4242,
+    )
+    n = [0]
 
-    def sleep(_s: float) -> None:  # each loop pass moves the clock 1 s and feeds a tick
-        n = len(script)
-        script.append(n)
-        if streams and not streams[-1].stopped and n < 120:
-            px = "25931.00" if n % 2 else "25930.00"
-            streams[-1].on_tick(tick(NIFTY, clock.t, px))
-        if n == 40:
+    def sleep(_s: float) -> None:  # each pass: the feed delivers one tick, 1 s goes by
+        i = n[0]
+        n[0] += 1
+        if i < 140:
+            px = "25931.00" if i % 2 else "25930.00"
+            rec.on_tick(tick(NIFTY, clock.t, px))  # as the feed thread would
+        if i == 50:
+            assert (tmp_path / "archive.pid").read_text() == "4242"
             (tmp_path / PAUSE_FILE).write_text("test", "utf-8")
-        if n == 50:
+        if i == 60:
             (tmp_path / PAUSE_FILE).unlink()
         clock.t += dt.timedelta(seconds=1)
 
     rec.sleep = sleep
-    stats = rec.run(ist(9, 17, 30))
-    assert log[0].startswith("sub") and "start" in log
-    assert log.count("start") == 2 and log.count("stop") == 2  # paused, resumed, stopped
-    assert len(rec.subscribed) == 3 + 2 * 21 * 2  # NIFTY, VIX, future + 84 options
-    assert stats.pauses and stats.pauses[0] == ["09:15:41", "09:15:51"]
-    info = finalize_day(tmp_path, DAY, stats)
+    stats = rec.run()
+    assert not (tmp_path / "archive.pid").exists()
+    assert subs[0] == ["INDEX|NIFTY", "INDEX|INDIAVIX", "FUT|NIFTY|2026-12-29"]  # at 09:00
+    assert len(subs[1]) == 2 * 21 * 2  # the options, once the index has a price
+    assert len(unsubs[0]) == 3 + 84  # paused: everything the archive added is dropped
+    assert stats.pauses == [["09:00:41", "09:00:51"]]
+    assert len(rec.subscribed) == 3 + 84  # resubscribed after the pause
+    info = finalize_day(tmp_path, DAY)  # as the 15:50 job does, from stats.json
     assert info["files"] >= 1 and not (tmp_path / "live" / DAY.isoformat()).exists()
     rows = read_day(tmp_path, DAY)["INDEX|NIFTY"]
-    assert len(rows) == 120 - 10  # one row per second with a tick; none while paused
-    assert rows[0]["t"] == 33300
-    assert info["rows"] == len(rows)
+    assert rows[0]["t"] == 32400  # nothing before 09:00
+    assert len(rows) == 130 - 10  # one row per second with a tick; none while paused
+    assert info["rows"] == len(rows) and info["pauses"] == [["09:00:41", "09:00:51"]]
     with gzip.open(day_path(tmp_path, "sec", DAY), "rt") as f:
         assert f.readline() == "#INDEX|NIFTY\n"
 
 
-def test_recorder_stops_for_the_day_when_the_engine_feed_goes_quiet(tmp_path: Path) -> None:
-    clock, log, streams = Clock(ist(10, 0)), [], []  # type: ignore[var-annotated]
-    alerts: list[tuple[str, str]] = []
-    rec = recorder(
+def test_recorder_errors_never_stop_it(tmp_path: Path) -> None:
+    clock = Clock(ist(9, 0))
+    calls = [0]
+
+    def bad(_keys: Any) -> None:
+        calls[0] += 1
+        raise RuntimeError("feed gone")
+
+    rec = ArchiveRecorder(
         tmp_path,
-        clock,
-        log,
-        streams,
-        engine_feed_ok=lambda: False,
-        alert=lambda level, msg: alerts.append((level, msg)),
+        DAY,
+        master(),
+        bad,
+        bad,
+        stop=dt.time(9, 0, 40),
+        now=clock,
+        sleep=lambda _s: setattr(clock, "t", clock.t + dt.timedelta(seconds=1)),
+    )
+    rec.run()
+    assert calls[0] >= 2 and clock.t >= ist(9, 0, 40)
+
+
+# ------------------------------------------------------------------ the shared stream
+def shared_stream() -> tuple[Any, list[dict[str, Any]], list[TickData], list[TickData]]:
+    from app.adapters.base import InstrumentInfo
+    from app.adapters.flattrade.data import FeedMap, FlattradeTickStream, QuoteCache
+    from app.adapters.flattrade.symbols import FlattradeSymbols
+    from app.adapters.fyers.symbols import SymbolMap
+
+    opt = InstrumentKey.option("NIFTY", dt.date(2026, 12, 15), 25950, OptionType.CE)
+    infos = [
+        InstrumentInfo(
+            key=opt,
+            broker_symbol="NSE:NIFTY26D1525950CE",
+            lot_size=65,
+            tick_size=Decimal("0.05"),
+            broker_token="43210",
+        )
+    ]
+    fyers = SymbolMap(
+        [
+            InstrumentInfo(
+                key=opt,
+                broker_symbol="NSE:NIFTY26D1525950CE",
+                lot_size=65,
+                tick_size=Decimal("0.05"),
+                broker_token="",
+            ),
+            InstrumentInfo(
+                key=NIFTY,
+                broker_symbol="NSE:NIFTY50-INDEX",
+                lot_size=1,
+                tick_size=Decimal("0.05"),
+                broker_token="",
+            ),
+        ]
+    )
+    engine_ticks: list[TickData] = []
+    tap_ticks: list[TickData] = []
+    sent: list[dict[str, Any]] = []
+    s = FlattradeTickStream(
+        "U",
+        "T",
+        FeedMap(fyers, FlattradeSymbols(infos)),
+        QuoteCache(),
+        engine_ticks.append,
+        lambda *_a: None,
+        app_factory=object,
+    )
+    s._send = sent.append  # type: ignore[method-assign]
+    s._ready = True
+    s.tap = tap_ticks.append
+    return s, sent, engine_ticks, tap_ticks
+
+
+def feed_msg(s: Any, exch: str, tok: str, lp: str) -> None:
+    import json as _json
+    import time as _time
+
+    s._message(
+        None, _json.dumps({"t": "tf", "e": exch, "tk": tok, "lp": lp, "ft": str(int(_time.time()))})
     )
 
-    def sleep(_s: float) -> None:
-        if streams:
-            streams[-1].on_tick(tick(NIFTY, clock.t, "25930.00"))
-        clock.t += dt.timedelta(seconds=1)
 
-    rec.sleep = sleep
-    stats = rec.run(ist(11, 0))
-    assert stats.stopped and clock.t < ist(10, 1)  # two failed checks 10 s apart
-    assert alerts and alerts[0][0] == "critical"
-    assert conflict_file(tmp_path, DAY).exists()
-    assert log[-1] == "stop"
+def test_archive_only_ticks_never_reach_the_engine() -> None:
+    s, sent, engine, tap = shared_stream()
+    s.subscribe(["NSE:NIFTY50-INDEX"])  # the engine
+    opt = InstrumentKey.option("NIFTY", dt.date(2026, 12, 15), 25950, OptionType.CE)
+    s.subscribe_keys([NIFTY, opt])  # the archive
+    assert sent == [{"t": "t", "k": "NSE|26000"}, {"t": "t", "k": "NFO|43210"}]
+    feed_msg(s, "NSE", "26000", "25930.5")
+    feed_msg(s, "NFO", "43210", "120.5")
+    assert [t.key for t in engine] == [NIFTY]  # the option went to the archive only
+    assert [t.key for t in tap] == [NIFTY, opt]
+    s.subscribe(["NSE:NIFTY26D1525950CE"])  # now the engine wants it too (a position)
+    feed_msg(s, "NFO", "43210", "121.0")
+    assert engine[-1].key == opt
+    s.unsubscribe_keys([NIFTY, opt])  # the archive pauses: the engine's scrips stay
+    assert all(m["t"] != "u" for m in sent)
+    assert s.scrips == ["NSE|26000", "NFO|43210"]
 
 
-def test_engine_quiet_is_ignored_when_our_feed_is_quiet_too(tmp_path: Path) -> None:
-    clock, log, streams = Clock(ist(10, 0)), [], []  # type: ignore[var-annotated]
-    rec = recorder(tmp_path, clock, log, streams, engine_feed_ok=lambda: False)
+def test_archive_pause_unsubscribes_only_its_own_scrips() -> None:
+    s, sent, _engine, _tap = shared_stream()
+    s.subscribe(["NSE:NIFTY50-INDEX"])
+    opt = InstrumentKey.option("NIFTY", dt.date(2026, 12, 15), 25950, OptionType.CE)
+    s.subscribe_keys([NIFTY, opt])
+    s.unsubscribe_keys([NIFTY, opt])
+    assert sent[-1] == {"t": "u", "k": "NFO|43210"}
+    assert s.scrips == ["NSE|26000"]
 
-    def sleep(_s: float) -> None:
-        clock.t += dt.timedelta(seconds=1)
 
-    rec.sleep = sleep
-    assert rec.run(ist(10, 2)).stopped == ""
+def test_a_failing_tap_never_disturbs_the_engine() -> None:
+    s, _sent, engine, _tap = shared_stream()
+    s.subscribe(["NSE:NIFTY50-INDEX"])
+
+    def boom(_t: TickData) -> None:
+        raise RuntimeError("disk full")
+
+    s.tap = boom
+    feed_msg(s, "NSE", "26000", "25930.5")
+    assert [t.key for t in engine] == [NIFTY]
 
 
 # ------------------------------------------------------------------ raw ticks
@@ -345,3 +415,45 @@ def test_flattrade_stream_subscribes_by_key() -> None:
     s.subscribe_keys([NIFTY, InstrumentKey.index("INDIAVIX"), InstrumentKey.future("NIFTY", DAY)])
     assert sent == [{"t": "t", "k": "NSE|26000#NSE|26017"}]  # the future isn't in this master
     assert s.connected
+
+
+def test_start_in_engine_wraps_the_engines_stream(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from app.config.loader import load_config
+    from app.config.schema import ArchiveConfig
+    from app.services.archive import start_in_engine
+
+    made: list[Any] = []
+
+    class S:
+        def __init__(self) -> None:
+            self.tap: Any = None
+            self.keys: list[InstrumentKey] = []
+
+        def subscribe_keys(self, keys: Any) -> None:
+            self.keys += list(keys)
+
+        def unsubscribe_keys(self, keys: Any) -> None:
+            pass
+
+    def inner(_on_tick: Any, _on_status: Any) -> S:
+        made.append(S())
+        return made[-1]
+
+    ft = SimpleNamespace(infos=lambda: [SimpleNamespace(key=k) for k in master()])
+    feed = SimpleNamespace(
+        name="flattrade", stream_factory=inner, client=SimpleNamespace(fmap=SimpleNamespace(ft=ft))
+    )
+    cfg = load_config().model_copy(update={"archive": ArchiveConfig(dir=str(tmp_path))})
+    rec = start_in_engine(cfg, feed, DAY)
+    assert rec is not None and feed.stream_factory is not inner
+    s1 = feed.stream_factory(None, None)
+    assert s1.tap == rec.on_tick
+    rec.subscribed = [NIFTY]
+    s2 = feed.stream_factory(None, None)  # a new stream object asks again
+    assert s2.keys == [NIFTY]
+    fy = SimpleNamespace(name="fyers", stream_factory=inner, client=None)
+    assert start_in_engine(cfg, fy, DAY) is None  # Fyers days: nothing recorded
+    off = cfg.model_copy(update={"archive": ArchiveConfig(enabled=False)})
+    assert start_in_engine(off, feed, DAY) is None
