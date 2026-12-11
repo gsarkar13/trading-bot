@@ -112,10 +112,18 @@ def test_after_hours_pages_on_the_lab_service(migrated_engine: Engine) -> None:
         sync_strategies_table(s, dt.datetime(2026, 12, 4, tzinfo=dt.UTC))
         s.commit()
     bars = []
-    for day in (dt.date(2026, 12, 2), dt.date(2026, 12, 3)):
+    # the two weekdays before today: /api/bars looks back from today, so fixed dates
+    # stop working a week later (the test failed on 2026-12-12)
+    d2 = dt.datetime.now(IST).date() - dt.timedelta(days=1)
+    while d2.weekday() >= 5:
+        d2 -= dt.timedelta(days=1)
+    d1 = d2 - dt.timedelta(days=1)
+    while d1.weekday() >= 5:
+        d1 -= dt.timedelta(days=1)
+    for day in (d1, d2):
         t0 = dt.datetime.combine(day, dt.time(9, 15), IST)
         for i in range(30):
-            px = 24000.0 + i + (50 if day.day == 3 else 0)
+            px = 24000.0 + i + (50 if day == d2 else 0)
             bars.append(Bar(t0 + dt.timedelta(minutes=i), px, px + 2, px - 2, px + 1))
     upsert_bars(migrated_engine, "INDEX|NIFTY", "1m", "fyers_hist", bars)
     c = TestClient(

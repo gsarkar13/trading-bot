@@ -14,7 +14,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from app.core.timeutil import to_ist
-from app.research.lab.runner import Metrics, StratResult, net_1lot, ranked
+from app.research.lab.runner import Metrics, StratResult, leg_of, net_1lot, ranked
 
 BUCKET = {"paper": "Paper", "sideways": "Paper + sideways filter"}
 
@@ -132,6 +132,9 @@ def _rank_row(i: int, r: StratResult) -> dict[str, Any]:
         "All win %": _pct(r.all_.win_rate),
         "All net ₹": r.all_.net,
         "All charges ₹": r.all_.charges,
+        "Real option prices %": round(100 * r.all_.real_priced / r.all_.trades)
+        if r.all_.trades
+        else None,
         "Target hit %": _pct(r.all_.target_hit_rate),
         "Avg R (index)": r.all_.avg_r,
         "Max losing streak": r.all_.max_loss_streak,
@@ -179,7 +182,7 @@ def _rest(wb: Any, rank: list[StratResult], meta: dict[str, Any]) -> None:
         ),
         (
             "P&L is MODELLED",
-            "Option prices of expired contracts are not available, so each trade's option (ATM, next weekly expiry) is repriced with Black-Scholes from the index move, IV from India VIX, plus half-spread and slippage. 1 lot, all charges (brokerage, STT, exchange, SEBI, GST, stamp) included. Real fills can differ; paper trading measures that.",
+            "Each trade's option (ATM, nearest weekly expiry) is priced from its real 1-minute candles where known (column Prices = real: recorded by the engine, or the free 5-year NIFTY history once checked against Fyers), otherwise repriced with Black-Scholes from the index move, IV from India VIX; half-spread and slippage are added either way. 1 lot, all charges (brokerage, STT, exchange, SEBI, GST, stamp) included. Real fills can differ; paper trading measures that.",
         ),
         (
             "Fill rules",
@@ -231,7 +234,7 @@ def _rest(wb: Any, rank: list[StratResult], meta: dict[str, Any]) -> None:
     oos_from = meta.get("out_of_sample_from", "9999-12-31")
     for r in rank:
         for t in r.trades:
-            leg = t.modeled.get(1.0)
+            leg = leg_of(t)
             d = to_ist(t.entry_at)
             trows.append(
                 {
@@ -254,6 +257,7 @@ def _rest(wb: Any, rank: list[StratResult], meta: dict[str, Any]) -> None:
                     "Premium out": None if leg is None else leg.exit_premium,
                     "Charges ₹": None if leg is None else round(leg.charges_1lot, 2),
                     "Net ₹ (1 lot)": None if net_1lot(t) is None else round(net_1lot(t) or 0, 2),
+                    "Prices": "real" if t.real is not None else "model",
                 }
             )
     _sheet(tr, trows, {"Strategy": 42})
