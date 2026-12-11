@@ -81,6 +81,8 @@ CREATE TABLE IF NOT EXISTS bars(
   strike INTEGER, ot INTEGER, ts INTEGER,
   o INTEGER, h INTEGER, l INTEGER, c INTEGER, v INTEGER, oi INTEGER, iv REAL, spot INTEGER,
   PRIMARY KEY(strike, ot, ts)) WITHOUT ROWID;
+-- by minute: the expiry-day check and the contract picker look up one minute's rows
+CREATE INDEX IF NOT EXISTS bars_ts ON bars(ts);
 CREATE TABLE IF NOT EXISTS expiries(expiry TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS files(name TEXT PRIMARY KEY, sha256 TEXT, imported_at TEXT);
 CREATE TABLE IF NOT EXISTS checks(
