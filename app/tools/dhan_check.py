@@ -39,12 +39,14 @@ def count_request(db: Any, day: str) -> None:
     db.commit()
 
 
-def fetch_expiries(db: Any, client: Any) -> int:
-    """Fyers' NIFTY expiry list over the stored range, 366 days per request."""
+def fetch_expiries(db: Any, client: Any, today: dt.date | None = None) -> int:
+    """Fyers' NIFTY expiry list from the first stored day to today (+ a month), 366 days
+    per request."""
     a, b = db.execute("SELECT min(day), max(day) FROM days").fetchone()
     if a is None:
         return 0
-    start, end = dt.date.fromisoformat(a), dt.date.fromisoformat(b) + dt.timedelta(days=10)
+    last = max(dt.date.fromisoformat(b), today or dt.date.fromisoformat(b))
+    start, end = dt.date.fromisoformat(a), last + dt.timedelta(days=31)
     got: set[dt.date] = set()
     while start <= end:
         stop = min(end, start + dt.timedelta(days=365))
@@ -83,6 +85,9 @@ def check_one(
     count_request(db, today)
     resp = client.expired_candles(sym, days[0], days[1])
     res = dh.compare(dh.our_closes(db, expiry, strike, ot), closes_from(resp))
+    from app.research.option_fill import keep_pending
+
+    keep_pending(db, expiry, strike, ot, resp)  # merged into the history once trusted (D119)
     _save(
         db,
         expiry,
@@ -130,6 +135,34 @@ def line(r: dict[str, Any]) -> str:
     )
 
 
+def run_fill(db: Any, cfg: Any) -> dict[str, Any]:  # pragma: no cover - server paths
+    """D119: fill the trusted history's missing days/minutes from Fyers' check candles, the
+    engine's own option candles and the per-second archive."""
+    from app.config.loader import REPO_ROOT
+    from app.db.session import make_engine
+    from app.research import option_fill as of
+
+    eng = make_engine(cfg.database.url, cfg.database.sqlite_busy_timeout_ms)
+    return of.fill(
+        db,
+        eng,
+        Path(cfg.archive.dir),
+        dt.datetime.now(IST).date(),
+        of.holidays(REPO_ROOT / "config" / "calendar"),
+        dh.rule_from_specs(db),
+    )
+
+
+def fill_line(f: dict[str, Any]) -> str:
+    if not f.get("trusted"):
+        return "Gaps are filled once the history is trusted."
+    return (
+        f"Filled into the history: {f['fyers_minutes']:,} minutes from Fyers, "
+        f"{f['engine_minutes']:,} from the engine's own candles ({len(f['engine_days'])} days), "
+        f"{f['archive_minutes']:,} from the per-second archive."
+    )
+
+
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover - needs a Fyers login
     ap = argparse.ArgumentParser(prog="algo-tool dhan_check")
     ap.add_argument("--status", action="store_true")
@@ -155,8 +188,9 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - needs a Fy
         return 2
     db = dh.connect()
     today = dt.datetime.now(IST).date().isoformat()
-    if not db.execute("SELECT 1 FROM expiries LIMIT 1").fetchone():
-        n = fetch_expiries(db, client)
+    last_known = db.execute("SELECT max(expiry) FROM expiries").fetchone()[0]
+    if last_known is None or last_known < today:
+        n = fetch_expiries(db, client, dt.date.fromisoformat(today))
         before = dict(db.execute("SELECT day, expiry FROM days").fetchall())
         dh.assign_expiries(db, dh.rule_from_specs(db))
         after = dict(db.execute("SELECT day, expiry FROM days").fetchall())
@@ -194,10 +228,15 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - needs a Fy
         else f"Not trusted yet: {t['need']} more contract(s) needed (or too many differ). "
         "Run again tomorrow with a Fyers login."
     )
+    filled: dict[str, Any] = {}
+    if t["trusted"]:
+        filled = run_fill(db, cfg)
+        print(fill_line(filled))
     out = Path("reports") / "dhan_check"
     out.mkdir(parents=True, exist_ok=True)
     (out / f"{today}.json").write_text(
-        json.dumps({"results": results, "summary": t}, indent=1, default=str), "utf-8"
+        json.dumps({"results": results, "summary": t, "filled": filled}, indent=1, default=str),
+        "utf-8",
     )
     return 0
 

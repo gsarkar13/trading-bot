@@ -102,7 +102,22 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path, timeout=30)
     db.executescript(SCHEMA)
+    migrate(db)
     return db
+
+
+def migrate(db: sqlite3.Connection) -> None:
+    """D119: where each minute came from (0 GitHub, 1 engine, 2 Fyers, 3 archive), and
+    Fyers' check candles held until the history is trusted."""
+    cols = {r[1] for r in db.execute("PRAGMA table_info(bars)")}
+    if "src" not in cols:
+        db.execute("ALTER TABLE bars ADD COLUMN src INTEGER DEFAULT 0")
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS pending(strike INTEGER, ot INTEGER, ts INTEGER, o INTEGER,"
+        " h INTEGER, l INTEGER, c INTEGER, v INTEGER, oi INTEGER, expiry TEXT,"
+        " PRIMARY KEY(strike, ot, ts)) WITHOUT ROWID"
+    )
+    db.commit()
 
 
 def p(x: Any) -> int | None:
@@ -164,7 +179,11 @@ def import_json(db: sqlite3.Connection, d: dict[str, Any], file: str) -> int:
     if d.get("index") != "NIFTY":
         return 0
     rows = sorted(rows_of_file(d))
-    db.executemany("INSERT OR REPLACE INTO bars VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows)
+    db.executemany(
+        "INSERT OR REPLACE INTO bars(strike, ot, ts, o, h, l, c, v, oi, iv, spot, src) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,0)",
+        rows,
+    )
     per_day: dict[str, set[int]] = {}
     for r in rows:
         per_day.setdefault(ist_day(r[2]), set()).add(r[2])

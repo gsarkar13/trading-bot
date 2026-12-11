@@ -65,14 +65,54 @@ def status(db_path: Path | None = None) -> int:
     return 0
 
 
+def gaps_and_fill(do_fill: bool) -> int:  # pragma: no cover - server paths
+    from app.config.loader import REPO_ROOT, load_config
+    from app.research import option_fill as of
+    from app.tools.dhan_check import fill_line, run_fill
+
+    if not dh.DB_PATH.exists():
+        print("Nothing imported yet: sudo algo-tool dhan_import")
+        return 2
+    db = dh.connect()
+    today = dt.datetime.now(IST).date()
+    g = of.gaps(db, today, of.holidays(REPO_ROOT / "config" / "calendar"))
+    print(
+        f"Trading days with no data: {len(g['missing_days'])}"
+        + (
+            f" ({', '.join(g['missing_days'][:12])}{' ...' if len(g['missing_days']) > 12 else ''})"
+            if g["missing_days"]
+            else ""
+        )
+    )
+    print(
+        f"Weekdays with no data in years without a holiday list (most likely NSE holidays): "
+        f"{len(g['probably_holidays'])}"
+    )
+    print(f"Short days (< 370 minutes): {len(g['short_days'])}")
+    print(f"Minutes with fewer than 42 strikes: {g['thin_minutes']:,}")
+    print(f"Data set ends; new days needed from: {g['tail_from']}")
+    src = dict(db.execute("SELECT src, count(*) FROM bars GROUP BY src").fetchall())
+    print(
+        "Minutes by source: "
+        + ", ".join(f"{of.SRC_NAME.get(k, k)} {v:,}" for k, v in sorted(src.items()))
+    )
+    if do_fill:
+        print(fill_line(run_fill(db, load_config())))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="algo-tool dhan_import")
     ap.add_argument("--years", nargs="*", type=int, default=list(range(2021, 2027)))
     ap.add_argument("--status", action="store_true")
+    ap.add_argument("--gaps", action="store_true", help="missing days / minutes, no changes")
+    ap.add_argument("--fill", action="store_true", help="fill gaps now (only once trusted)")
     ap.add_argument("--again", action="store_true", help="re-import years already done")
     a = ap.parse_args(argv)
     if a.status:
         return status()
+    if a.gaps or a.fill:
+        return gaps_and_fill(a.fill)
     now = dt.datetime.now(IST)
     if now.weekday() < 5 and dt.time(9, 0) <= now.time() <= dt.time(15, 45):
         print("Not during market hours (09:00-15:45 IST): run it after 15:45.")

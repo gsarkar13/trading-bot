@@ -240,3 +240,108 @@ def test_store_is_off_unless_trusted(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert backtest._dhan_store(cfg) is None  # imported, not checked
     on = cfg.model_copy(update={"research": cfg.research.model_copy(update={"dhan_options": "on"})})
     assert isinstance(backtest._dhan_store(on), dh.DhanOptions)
+
+
+# ------------------------------------------------------------------ D119: combined history
+def trust(db: Any) -> None:
+    for i in range(20):
+        db.execute(
+            "INSERT OR REPLACE INTO checks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                f"{2025 + i % 2}-02-{1 + i:02d}",
+                100 + i,
+                0,
+                "S",
+                "now",
+                300,
+                300,
+                300,
+                300,
+                300,
+                0.0,
+                None,
+                "",
+            ),
+        )
+    db.commit()
+
+
+def test_gaps_report(store: Any) -> None:
+    from app.research import option_fill as of
+
+    dh.assign_expiries(store, dh.rule_from_specs(store))
+    g = of.gaps(store, dt.date(2023, 3, 9), {"2023-03-07", "YEAR:2023"})
+    assert g["missing_days"] == ["2023-03-06", "2023-03-08"]  # 7th is a holiday
+    g2 = of.gaps(store, dt.date(2023, 3, 9), {"YEAR:2026"})  # no 2023 holiday list
+    assert g2["missing_days"] == [] and len(g2["probably_holidays"]) == 3
+    assert g["tail_from"] == "2023-03-04" and g["short_days"] == {}
+    assert g["thin_minutes"] == 750  # 3 of 42 strikes stored in the fixture
+
+
+def test_fyers_candles_wait_until_trusted_then_fill_only_missing_minutes(store: Any) -> None:
+    from app.research import option_fill as of
+
+    store.executemany("INSERT INTO expiries VALUES (?)", [("2023-03-02",), ("2023-03-09",)])
+    dh.assign_expiries(store, dh.rule_from_specs(store))
+    t0 = epoch(FRI, 9, 15)
+    resp = {
+        "columns": ["timestamp", "open", "high", "low", "close", "volume", "open_interest"],
+        "candles": [
+            [t0, 1, 2, 0.5, 1.5, 10, 5],  # minute already stored: kept as is
+            [epoch(dt.date(2023, 3, 6), 9, 15), 90, 91, 89, 90.5, 650, 7],  # a missing day
+        ],
+    }
+    assert of.keep_pending(store, "2023-03-09", 17450, dh.CE, resp) == 2
+    r = of.fill(store, None, Path("/nonexistent"), dt.date(2023, 3, 7), set(), None)
+    assert r == {"trusted": False}
+    assert store.execute("SELECT count(*) FROM pending").fetchone()[0] == 2
+    trust(store)
+    r = of.fill(store, None, Path("/nonexistent"), dt.date(2023, 3, 7), set(), None)
+    assert r["trusted"] and r["fyers_minutes"] == 1
+    kept = store.execute(
+        "SELECT c, src FROM bars WHERE strike = 17450 AND ot = 0 AND ts = ?", (t0,)
+    ).fetchone()
+    assert kept == (8000, of.SRC_DHAN)
+    new = store.execute("SELECT day, expiry, minutes, file FROM days WHERE day = '2023-03-06'")
+    assert new.fetchone() == ("2023-03-06", "2023-03-09", 1, "fyers")
+    assert store.execute("SELECT count(*) FROM pending").fetchone()[0] == 0
+
+
+def test_engine_candles_fill_the_nearest_expiry_only(store: Any, migrated_engine: Any) -> None:
+    from app.data.store import upsert_bars
+    from app.research import option_fill as of
+
+    dh.assign_expiries(store, dh.rule_from_specs(store))
+    mon = dt.date(2023, 3, 6)
+    at = dt.datetime(2023, 3, 6, 9, 15, tzinfo=IST).astimezone(dt.UTC)
+    bar = Bar(at, 50, 52, 49, 51, 1300, 900)
+    upsert_bars(migrated_engine, "OPT|NIFTY|2023-03-09|17500|CE", "1m", "flattrade_hist", [bar])
+    upsert_bars(migrated_engine, "OPT|NIFTY|2023-03-16|17500|CE", "1m", "flattrade_hist", [bar])
+    upsert_bars(
+        migrated_engine,
+        "INDEX|NIFTY",
+        "1m",
+        "flattrade_hist",
+        [Bar(at, 17500, 17510, 17490, 17505)],
+    )
+    out = of.fill_from_engine(store, migrated_engine, [mon.isoformat()], dh.rule_from_specs(store))
+    assert out == {"2023-03-06": 1}  # the next week's contract is left out
+    row = store.execute(
+        "SELECT o, c, v, oi, spot, src FROM bars WHERE ts = ?", (int(at.timestamp()),)
+    )
+    assert row.fetchone() == (5000, 5100, 1300, 900, 1750500, of.SRC_ENGINE)
+
+
+def test_seconds_roll_up_into_minutes() -> None:
+    from app.research import option_fill as of
+
+    base = dh.ist_epoch(FRI, dt.time(0, 0))
+    secs = [
+        {"t": 33300, "ltp": 100, "hi": 101, "lo": 100, "vol": 1000, "oi": 5},
+        {"t": 33330, "ltp": 104, "hi": 106, "lo": 103, "vol": 1300, "oi": 5},
+        {"t": 33359, "ltp": 102, "hi": 102, "lo": 99, "vol": 1350, "oi": 6},
+        {"t": 33360, "ltp": 103, "hi": 103, "lo": 103, "vol": 1400, "oi": 6},
+    ]
+    rows = of.minute_rows(secs, base, 17450, dh.CE, {base + 33300: 1744100})
+    assert rows[0] == (17450, dh.CE, base + 33300, 100, 106, 99, 102, 0, 6, 1744100)
+    assert rows[1][2] == base + 33360 and rows[1][7] == 50  # volume since the last minute
