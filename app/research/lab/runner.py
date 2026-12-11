@@ -4,9 +4,10 @@ All strategies share one dataset load and one set of candle views; each runs as 
 "book" through the platform backtester (`simulate`), so fills, time guards, risk limits
 and modelled option P&L after charges are exactly those of the Phase 1 backtests.
 
-P&L is the MODELLED option P&L for 1 lot at the base IV (India VIX x scale 1.0), after
-all charges: expired option prices are not available, so the option is repriced
-(Black-Scholes) from the index move. Points and R come from the index itself.
+P&L is for 1 lot after all charges. Where the option's real 1-minute prices are known
+(recorded by the engine, or the free 5-year NIFTY history once it is trusted, D117) the
+trade is priced from them; otherwise the option is repriced (Black-Scholes) from the
+index move at the base IV (India VIX x scale 1.0). Points and R come from the index.
 
 Periods: in-sample (before `research.out_of_sample_from`) and out-of-sample (from it).
 The ranking uses the out-of-sample period, so a strategy cannot rank high by having
@@ -59,6 +60,7 @@ class Metrics:
     worst: float | None = None
     target_hit_rate: float | None = None
     priced: int = 0
+    real_priced: int = 0  # trades priced from real option candles, not the model
 
 
 @dataclass
@@ -76,8 +78,15 @@ class StratResult:
     reasons: list[str] = field(default_factory=list)
 
 
+def leg_of(t: Trade, scale: float = 1.0) -> Any:
+    """The leg the Lab scores: real option prices when known (D117), else the model."""
+    if scale == 1.0 and t.real is not None:
+        return t.real
+    return t.modeled.get(scale)
+
+
 def net_1lot(t: Trade, scale: float = 1.0) -> float | None:
-    leg = t.modeled.get(scale)
+    leg = leg_of(t, scale)
     return None if leg is None else leg.net_1lot
 
 
@@ -88,6 +97,7 @@ def metrics(trades: Sequence[Trade], n_days: int) -> Metrics:
     m.trades_per_day = round(len(trades) / n_days, 3) if n_days else 0.0
     pnl = [x for x in (net_1lot(t) for t in trades) if x is not None]
     m.priced = len(pnl)
+    m.real_priced = sum(1 for t in trades if t.real is not None)
     rs = [t.r_multiple for t in trades if t.exit is not None]
     m.avg_r = round(statistics.fmean(rs), 3) if rs else None
     m.target_hit_rate = round(sum(1 for t in trades if t.exit_reason == "TARGET") / len(trades), 3)
@@ -103,7 +113,7 @@ def metrics(trades: Sequence[Trade], n_days: int) -> Metrics:
     m.profit_factor = round(sum(wins) / gl, 2) if gl > 0 else None
     m.expectancy = round(statistics.fmean(pnl), 2)
     m.net = round(sum(pnl), 2)
-    m.charges = round(sum(t.modeled[1.0].charges_1lot for t in trades if 1.0 in t.modeled), 2)
+    m.charges = round(sum(leg.charges_1lot for t in trades if (leg := leg_of(t)) is not None), 2)
     m.max_drawdown = round(max_drawdown(pnl), 2)
     streak = best = 0
     for x in pnl:
@@ -253,18 +263,18 @@ def combined(
     the worst losing stretch, how much premium is tied up at once, and what capital keeps
     those within the risk limits (2% a trade, 5% a day, 10% drawdown, 40% premium)."""
     picked = [r for r in results if r.sdef.bucket == bucket]
-    trades = [t for r in picked for t in r.trades if t.modeled.get(1.0) is not None]
+    trades = [t for r in picked for t in r.trades if leg_of(t) is not None]
     if not trades:
         return {}
     day: dict[str, float] = defaultdict(float)
     for t in trades:
-        day[to_ist(t.entry_at).date().isoformat()] += t.modeled[1.0].net_1lot
+        day[to_ist(t.entry_at).date().isoformat()] += leg_of(t).net_1lot
     seq = [day[d] for d in sorted(day)]
     dd = max_drawdown(seq)
     # premium tied up at once: sweep entries/exits in time order
     events: list[tuple[dt.datetime, float]] = []
     for t in trades:
-        leg = t.modeled[1.0]
+        leg = leg_of(t)
         cost = leg.entry_premium * leg.lot_size
         events.append((t.entry_at, cost))
         events.append((t.exit_at or t.entry_at, -cost))
@@ -275,7 +285,7 @@ def combined(
         n_open += 1 if c > 0 else -1
         peak, n_peak = max(peak, open_now), max(n_peak, n_open)
     lot_risk = sorted(
-        abs(t.entry - t.stop) * 0.5 * t.modeled[1.0].lot_size for t in trades
+        abs(t.entry - t.stop) * 0.5 * leg_of(t).lot_size for t in trades
     )  # ~ATM delta 0.5
     p95 = lot_risk[int(0.95 * (len(lot_risk) - 1))]
     worst = min(seq)

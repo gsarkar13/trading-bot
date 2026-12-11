@@ -556,6 +556,9 @@ class ResearchConfig(_Strict):
         }
     )
     iv_sensitivity: tuple[float, ...] = (0.8, 1.0, 1.2)
+    # free 5-year option candles (D117): "auto" = used once `dhan_check` has found them
+    # equal to Fyers' own (trust rule), "on" = always, "off" = never
+    dhan_options: Literal["auto", "on", "off"] = "auto"
     forward_window_min: PosInt = 60  # for MFE/MAE "signal quality" window
     execution_broker: Literal["flattrade", "fyers"] = "flattrade"
     bootstrap_samples: PosInt = 2000

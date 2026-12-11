@@ -187,6 +187,17 @@ def build_views(
     return out
 
 
+def _dhan_store(cfg: PlatformConfig) -> Any:
+    from app.research import dhan_options as dh
+
+    mode = cfg.research.dhan_options
+    if mode == "off" or not dh.DB_PATH.exists():
+        return None
+    if mode == "auto" and not dh.trusted():
+        return None
+    return dh.open_store()
+
+
 class Pricer:
     def __init__(
         self,
@@ -195,9 +206,12 @@ class Pricer:
         specs: dict[str, Spec],
         cals: dict[str, ExpiryCalendar],
         charges: ChargesTable,
+        dhan: Any = None,
     ) -> None:
         self.cfg, self.ds, self.specs, self.cals, self.charges = cfg, ds, specs, cals, charges
         self.notes: Counter[str] = Counter()
+        # free 5-year NIFTY option candles (D117), when trusted: real prices for layer 3
+        self.dhan = dhan if dhan is not None else _dhan_store(cfg)
 
     def skip_expiry_day(self, u: str, d: dt.date) -> bool:
         """`contracts.nifty_expiry_day: skip` = no entries in a weekly underlying on the day
@@ -285,6 +299,10 @@ class Pricer:
         if base is not None:
             strike_s = f"{Decimal(str(base.strike)).normalize():f}"
             bars = self.ds.option_bars.get(f"{key}{strike_s}|{'CE' if call else 'PE'}")
+            if not bars and self.dhan is not None and u == "NIFTY":
+                bars = self.dhan.contract(exp, base.strike, "CE" if call else "PE")
+                if bars:
+                    self.notes["option_prices_from_dhan_history"] += 1
             if bars and t.entry_at in bars:
                 eb = bars[t.entry_at]
                 xb = bars.get(t.exit_at) or bars.get(t.exit_at - M)

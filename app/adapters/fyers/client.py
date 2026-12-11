@@ -131,6 +131,45 @@ class FyersClient:
             self._call(f"history {symbol}", self._m.history, data, background=background)
         )
 
+    # ---------------------------------------------------- expired F&O data (D117)
+    def expired_expiries(self, underlying: str, a: dt.date, b: dt.date) -> list[dt.date]:
+        """Option expiry dates of an underlying (e.g. NSE:NIFTY50-INDEX), <= 366 days."""
+        data = {
+            "symbol": underlying,
+            "range_from": a.isoformat(),
+            "range_to": b.isoformat(),
+            "date_format": "1",
+        }
+        r = self._call(f"expiry dates {underlying}", self._m.expiry_dates, data)
+        opts = ((r.get("data") or {}).get("expiry_dates") or {}).get("options") or []
+        return sorted({dt.date.fromisoformat(str(x)[:10]) for x in opts})
+
+    def expired_contracts(self, underlying: str, expiry: dt.date) -> list[str]:
+        data = {"symbol": underlying, "expiry_date": expiry.isoformat()}
+        r = self._call(
+            f"expired contracts {underlying} {expiry}", self._m.history_underlying_symbols, data
+        )
+        return list(((r.get("data") or {}).get("contracts") or {}).get("options") or [])
+
+    def expired_candles(
+        self, symbol: str, a: dt.date, b: dt.date, resolution: str = "1"
+    ) -> dict[str, Any]:
+        """Candles of one expired contract: {"columns": [...], "candles": [[...], ...]}.
+        `s: no_data` is returned as an empty candle list, not an error."""
+        data = {
+            "symbol": symbol,
+            "resolution": resolution,
+            "date_format": "1",
+            "range_from": a.isoformat(),
+            "range_to": b.isoformat(),
+            "include_oi": "1",
+        }
+        self._limiter.acquire_blocking()
+        r = self._m.fno_historical_data(data)
+        if isinstance(r, dict) and r.get("s") == "no_data":
+            return {"columns": r.get("columns") or [], "candles": []}
+        return check(r, f"expired candles {symbol}")
+
     def option_chain(
         self,
         symbol: str,
