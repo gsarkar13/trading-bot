@@ -250,6 +250,20 @@ a critical alert): send me `reports/daily_check/<date>.json`. Rerun any day:
 Edit `config/calendar/events.yaml` (date, name, optional from/to IST), then
 `sudo systemctl restart algo-engine` outside market hours. Open positions are unaffected.
 
+## 3.9 Per-second archive and server health (D115)
+
+- **Once, before the archive runs:** outside market hours, with the engine stopped:
+  `sudo algo-tool archive probe`. It opens two Flattrade connections and checks the first
+  keeps working. Only after "All good" does the 09:00 archive start.
+- **Status:** `sudo algo-tool archive status` (size, days, paused or not).
+- **Server panel:** the CPU/RAM/Disk bar at the top of both dashboards, or More -> Server.
+- **Telegram:** 🟠 at 80%, 🔴 at 90% (CPU/RAM over 5 minutes, disk, monthly transfer),
+  each with the plan to upgrade to. ⏸/▶ when the archive is paused/resumed. Upgrading is
+  your decision: snapshot -> new bigger instance -> move the static IP, on a weekend.
+- **Automatic trimming:** the oldest archive days are deleted at 90% disk, or after 3 days
+  at 80%. Trading data (database, backups, reports) is never deleted.
+- **Switch it off:** set `archive.enabled: false` in `config/host.yaml`.
+
 ## 4. Start, stop, update
 
 - Status: `systemctl status algo-engine algo-watchdog`

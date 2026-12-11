@@ -1,4 +1,5 @@
 // More (D97): controls (mode ceiling, real-money arming, pause) and the less frequent pages.
+import { ServerPanel } from "./ServerView";
 import { useState, type ReactNode } from "react";
 import { post } from "./api";
 import { Lab } from "./Lab";
@@ -55,13 +56,14 @@ export function Controls({ s, onError }: { s: Status; onError: (m: string) => vo
   );
 }
 
-type Page = "Lab" | "Ledger" | "Events" | "Review" | "Settings";
+type Page = "Lab" | "Ledger" | "Events" | "Review" | "Settings" | "Server";
 const TILES: { id: Page; label: string; sub: string; color: string }[] = [
   { id: "Lab", label: "Backtest Lab", sub: "test strategies on history", color: "#4c1d95" },
   { id: "Review", label: "Review", sub: "journal, books, gate", color: "#0c4a6e" },
   { id: "Ledger", label: "Ledger", sub: "every trade, charges", color: "#064e3b" },
   { id: "Events", label: "Events", sub: "alerts and logs", color: "#7c2d12" },
   { id: "Settings", label: "Settings", sub: "risk and config", color: "#3f3f46" },
+  { id: "Server", label: "Server", sub: "CPU, RAM, disk, archive", color: "#134e4a" },
 ];
 
 export function More({ s, onError, readOnly = false, extra }: { s: Status | null; onError: (m: string) => void; readOnly?: boolean; extra?: ReactNode }) {
@@ -80,6 +82,7 @@ export function More({ s, onError, readOnly = false, extra }: { s: Status | null
         {page === "Events" && <Events />}
         {page === "Review" && <><Journal /><Gate onError={onError} readOnly={readOnly} /><Books /></>}
         {page === "Settings" && <Settings />}
+        {page === "Server" && <ServerPanel />}
       </>
     );
   }

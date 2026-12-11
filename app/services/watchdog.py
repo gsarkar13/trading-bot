@@ -20,6 +20,7 @@ import signal
 import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
@@ -57,6 +58,7 @@ class Watchdog:
         login_link: Callable[[], str | None] = lambda: None,
         finish_login: Callable[[str], Awaitable[str]] | None = None,
         other_data_login: Callable[[], bool] | None = None,
+        monitor: Any = None,
     ) -> None:
         self.cfg, self.db, self.link, self.now = cfg, db, link, now
         # a data login that is not a Fyers link login, e.g. Flattrade's 07:00 one (D102)
@@ -81,12 +83,15 @@ class Watchdog:
         # automatic restarts are off (D82): say once a day when one is needed
         self.reboot_flag = Path("/run/reboot-required")
         self.reboot_noticed_on: dt.date | None = None
+        # server health (D115): CPU/RAM/disk/network alerts, archive pause and trimming
+        self.monitor = monitor
+        self.monitor_due = 0.0
 
     # ------------------------------------------------------------ alerts out
     def _wanted(self, e: EventLog) -> bool:
         if e.severity in ("critical", "warn"):
             return True
-        if e.category in ("SEMI", "CHECK", "JOURNAL", "AI"):  # D90, D112, AI review D114
+        if e.category in ("SEMI", "CHECK", "JOURNAL", "AI", "SERVER"):  # D90/112/114/115
             return True
         if e.category == "LOGIN" and e.message.startswith("market data from"):
             return True  # once a day: which broker serves the data (D104)
@@ -293,8 +298,18 @@ class Watchdog:
             "otherwise, after a minute:\n  sudo algo-unlock"
         )
 
+    async def server_check(self) -> None:
+        if self.monitor is None:
+            return
+        t = self.now().timestamp()
+        if t < self.monitor_due:
+            return
+        self.monitor_due = t + self.cfg.server.sample_s
+        await asyncio.to_thread(self.monitor.step)
+
     async def tick(self) -> None:
         for step in (
+            self.server_check,
             self.relay_alerts,
             self.check_heartbeat,
             self.login_reminder,
@@ -373,6 +388,7 @@ def main() -> int:  # pragma: no cover - needs Telegram
         finish_login=_finish_login_fn(cfg, sec),
         flatten_offline=_offline_everything(cfg),
         other_data_login=_flattrade_data_login_fn(cfg, sec),
+        monitor=_server_monitor(cfg, db),
     )
 
     async def both() -> None:
@@ -380,6 +396,20 @@ def main() -> int:  # pragma: no cover - needs Telegram
 
     asyncio.run(both())
     return 0
+
+
+def _server_monitor(cfg: PlatformConfig, db: Engine) -> Any:  # pragma: no cover - /proc
+    from app.engine.alerts import AlertBus
+    from app.services.sysmon import ServerMonitor
+
+    bus = AlertBus(db, "server", lambda: dt.datetime.now(dt.UTC))
+    return ServerMonitor(
+        cfg.server,
+        cfg.archive,
+        Path("data"),
+        lambda level, msg: bus.emit(level, "SERVER", msg),  # type: ignore[arg-type]
+        disk_path=Path("data"),
+    )
 
 
 def _offline_everything(cfg: PlatformConfig) -> Callable[..., Awaitable[list[FlattenReport]]]:

@@ -1,3 +1,4 @@
+import { ServerBar } from "./ServerView";
 import { useEffect, useState } from "react";
 import { ApiError, get, post } from "./api";
 import { IndexChart, OptionChart } from "./FreeChart";
@@ -58,11 +59,12 @@ function Header({ s }: { s: Status }) {
   const mode = s.armed && s.ceiling !== "PAPER" ? s.ceiling : "PAPER";
   const color = mode === "LIVE" ? "bg-red-600 text-white" : mode === "SEMI" ? "bg-amber-500 text-black" : "bg-[#1e2a4a] text-indigo-300";
   return (
-    <header className="flex items-center justify-between">
+    <header className="flex flex-wrap items-center justify-between gap-2">
       <div>
         <div className="text-xs muted">{when}</div>
         <div className="text-lg font-extrabold lg:hidden">Algo Desk</div>
       </div>
+      <div className="order-last w-full sm:order-none sm:w-auto"><ServerBar /></div>
       <div className="flex items-center gap-2">
         {s.engine.halted && <span className="pill bg-amber-500 text-black">PAUSED</span>}
         <span className={`pill px-3 py-1.5 ${color}`}>{mode}{mode !== "PAPER" ? " · REAL MONEY" : ""}</span>

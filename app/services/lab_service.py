@@ -215,6 +215,9 @@ def create_lab_app(
     from app.api.journal_routes import register_journal
 
     register_journal(app, hdb, who)  # the detailed journal (D114)
+    from app.api.system_routes import register_system
+
+    register_system(app, cfg, who)  # server health (D115)
     register_strategy_chart(app, hdb, cfg, who, now)
     register_after_hours(app, hdb, cfg, who, now)
 

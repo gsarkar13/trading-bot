@@ -1,3 +1,4 @@
+import { ServerBar } from "./ServerView";
 import { useState } from "react";
 import { ChartsView } from "./App";
 import { Lab } from "./Lab";
@@ -31,11 +32,12 @@ export function AfterHours() {
     { id: "More", label: "More", icon: ICONS.more },
   ];
   const header = (
-    <header className="flex items-center justify-between gap-2">
+    <header className="flex flex-wrap items-center justify-between gap-2">
       <div>
         <div className="text-xs muted">after hours · read-only</div>
         <div className="text-lg font-extrabold lg:hidden">Algo Desk</div>
       </div>
+      <div className="order-last w-full sm:order-none sm:w-auto"><ServerBar /></div>
       <a className="pill bg-[#1e2a4a] px-3 py-1.5 text-sky-300" href={dash}>Trading desk ›</a>
     </header>
   );
