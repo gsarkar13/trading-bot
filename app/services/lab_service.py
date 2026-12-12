@@ -36,6 +36,7 @@ from sqlalchemy import Engine
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.api.auth import Auth
+from app.api.server import NO_CACHE, add_app_files
 from app.config.loader import REPO_ROOT, load_config
 from app.config.schema import PlatformConfig
 from app.core.timeutil import IST
@@ -151,7 +152,11 @@ def reports_list() -> list[dict[str, Any]]:
 
 
 def create_lab_app(
-    cfg: PlatformConfig, auth: Auth, jobs: Jobs, db: Engine | None = None
+    cfg: PlatformConfig,
+    auth: Auth,
+    jobs: Jobs,
+    db: Engine | None = None,
+    gateway: bool = False,
 ) -> FastAPI:
     from app.api.history import register_after_hours, register_history, register_strategy_chart
     from app.db.session import make_engine
@@ -169,6 +174,18 @@ def create_lab_app(
         # e.g. algo-server.tail1234.ts.net - only the trader's devices can reach it
         "*.ts.net",
     ]
+    # one app address (D120): while the engine runs, its live API and status feed are
+    # passed through. Added before the host check so that check still runs first.
+    from app.api.gateway import EngineProbe, install
+
+    probe = EngineProbe(cfg.dashboard.port).up if gateway else (lambda: False)
+    install(
+        app,
+        cfg.dashboard.port,
+        COOKIE,
+        probe=probe,
+        valid=lambda sid: auth.valid(sid) is not None,
+    )
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
     catalog = full_catalog(cfg)
     known = {d.id for d in catalog}
@@ -203,6 +220,7 @@ def create_lab_app(
         return {
             "mode": "lab",
             "logged_in": not auth.required or auth.valid(request.cookies.get(COOKIE)) is not None,
+            "engine": probe(),  # the live dashboard is reachable through this address
         }
 
     # the after-hours view (D82): the dashboard's history pages, read-only, 24x7
@@ -294,7 +312,9 @@ def create_lab_app(
 
         @app.get("/")
         async def index() -> FileResponse:
-            return FileResponse(STATIC / "index.html")
+            return FileResponse(STATIC / "index.html", headers=NO_CACHE)
+
+        add_app_files(app, STATIC)
 
     return app
 
@@ -342,9 +362,9 @@ def main() -> int:  # pragma: no cover - a long-running service
     cfg = load_config()
     sec = Secrets()
     h = sec.dashboard_password_hash.get_secret_value() if sec.dashboard_password_hash else None
-    auth = Auth(h)
+    auth = Auth(h, key_path=Path("data") / "session.key")  # shared with the engine (D120)
     jobs = Jobs()
-    app = create_lab_app(cfg, auth, jobs)
+    app = create_lab_app(cfg, auth, jobs, gateway=True)
     d = cfg.dashboard
     hosts = [d.bind_host, *(d.extra_bind_hosts if h else ())]
 

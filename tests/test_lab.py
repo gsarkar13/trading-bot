@@ -228,7 +228,7 @@ def test_service_queues_in_market_hours_and_serves_reports(
         ).status_code
         == 200
     )
-    assert c.get("/api/me").json() == {"mode": "lab", "logged_in": True}
+    assert c.get("/api/me").json() == {"mode": "lab", "logged_in": True, "engine": False}
     ids = [x["id"] for x in c.get("/api/lab/catalog").json()]
     assert len(ids) >= 100
     r = c.post("/api/lab/run", json={"ids": [*ids[:3], "nope"]}, headers={"X-Algo": "1"}).json()

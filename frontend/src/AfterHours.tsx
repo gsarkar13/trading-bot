@@ -38,7 +38,11 @@ export function AfterHours() {
         <div className="text-lg font-extrabold lg:hidden">Algo Desk</div>
       </div>
       <div className="order-last w-full sm:order-none sm:w-auto"><ServerBar /></div>
-      <a className="pill bg-[#1e2a4a] px-3 py-1.5 text-sky-300" href={dash}>Trading desk ›</a>
+      {location.port === "8601" ? (
+        <a className="pill bg-[#1e2a4a] px-3 py-1.5 text-sky-300" href={dash}>Trading desk ›</a>
+      ) : (
+        <span className="pill bg-[#1e2a4a] px-3 py-1.5 text-[11px] text-slate-400">live from 08:50</span>
+      )}
     </header>
   );
   return (
