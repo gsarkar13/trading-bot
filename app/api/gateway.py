@@ -33,6 +33,7 @@ LOCAL = (
     "/api/lab",
     "/api/journal",
     "/api/system",
+    "/api/sync",
     "/fyers/",
 )
 HOP = {"host", "content-length", "connection", "keep-alive", "transfer-encoding", "cookie"}

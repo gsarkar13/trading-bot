@@ -293,6 +293,18 @@ One address for everything, live during market hours and history/Lab/journal at 
    address -> log in -> install icon in the address bar.
 4. Updates: nothing to do; after `update.sh` the app loads the new version when opened.
 
+## 3.12 The Windows laptop for heavy research (D121)
+
+1. Server, once: `sudo algo-tool sync_token`. It prints a key ONCE: keep it on screen for
+   step 3, never paste it into a chat or file.
+2. Laptop: install Python 3.12, Git and Tailscale (same account), clone the repository.
+3. Laptop, in the repository folder: `deploy\windows_research_setup.bat`. It asks for the
+   server's app address (`sudo bash deploy/linux_app_address.sh` prints it) and the key
+   (hidden), downloads the data (a few GB the first time) and starts the Lab.
+4. Use http://localhost:8601 on the laptop for long backtests (they start at once there).
+   Every night at 20:30 the laptop updates its code and data by itself (only what
+   changed) and sends its Lab reports to the server, where the phone app shows them.
+
 ## 4. Start, stop, update
 
 - Status: `systemctl status algo-engine algo-watchdog`
