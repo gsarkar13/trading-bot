@@ -75,7 +75,11 @@ def gaps_and_fill(do_fill: bool) -> int:  # pragma: no cover - server paths
         return 2
     db = dh.connect()
     today = dt.datetime.now(IST).date()
-    g = of.gaps(db, today, of.holidays(REPO_ROOT / "config" / "calendar"))
+    from app.db.session import make_engine
+
+    cfg = load_config()
+    eng = make_engine(cfg.database.url, cfg.database.sqlite_busy_timeout_ms)
+    g = of.gaps(db, today, of.holidays(REPO_ROOT / "config" / "calendar"), of.traded_days(eng))
     print(
         f"Trading days with no data: {len(g['missing_days'])}"
         + (
@@ -85,7 +89,8 @@ def gaps_and_fill(do_fill: bool) -> int:  # pragma: no cover - server paths
         )
     )
     print(
-        f"Weekdays with no data in years without a holiday list (most likely NSE holidays): "
+        f"Weekdays with no data that are most likely NSE holidays (no index data either, or "
+        f"no holiday list for that year): "
         f"{len(g['probably_holidays'])}"
     )
     print(f"Short days (< 370 minutes): {len(g['short_days'])}")
