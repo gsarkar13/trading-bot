@@ -50,9 +50,16 @@ def holidays(calendar_dir: Path) -> set[str]:
     return out
 
 
-def gaps(db: sqlite3.Connection, today: dt.date, hols: set[str]) -> dict[str, Any]:
+def gaps(
+    db: sqlite3.Connection,
+    today: dt.date,
+    hols: set[str],
+    traded: set[str] | None = None,
+) -> dict[str, Any]:
     """Weekdays with no data (NSE holidays left out), short days, minutes with fewer than
-    the 42 strikes, and the stretch after the data set's last day."""
+    the 42 strikes, and the stretch after the data set's last day. `traded`: days the
+    server has NIFTY index candles for; inside their range a weekday without them was a
+    holiday (the 2026 holiday file lists only the holidays still ahead)."""
     days = dict(db.execute("SELECT day, minutes FROM days").fetchall())
     if not days:
         return {
@@ -71,8 +78,11 @@ def gaps(db: sqlite3.Connection, today: dt.date, hols: set[str]) -> dict[str, An
     while d <= end:
         s = d.isoformat()
         if d.weekday() < 5 and s not in days and s not in hols:
-            # without that year's holiday list a missing weekday is most likely a holiday
-            (missing if f"YEAR:{d.year}" in hols or not hols else unknown).append(s)
+            if traded and min(traded) <= s <= max(traded):
+                (missing if s in traded else unknown).append(s)  # no index data: holiday
+            else:
+                # without that year's holiday list a missing weekday is most likely a holiday
+                (missing if f"YEAR:{d.year}" in hols or not hols else unknown).append(s)
         d += dt.timedelta(days=1)
     short = {
         d: m for d, m in days.items() if m < FULL_DAY - 5 and dt.date.fromisoformat(d).weekday() < 5
@@ -326,6 +336,24 @@ def _close_minute(
     return (strike, ot, ts, o, max(h, o, cl), min(lo, o, cl), cl, max(0, v), c["oi"], spot.get(ts))
 
 
+def traded_days(engine: Any) -> set[str]:
+    """IST days the server holds NIFTY index 1-minute session candles for (timestamps are
+    stored as naive UTC text; 09:15-15:29 IST is 03:45-09:59 UTC, the same date)."""
+    from sqlalchemy import text
+
+    with engine.connect() as c:
+        return {
+            str(r[0])
+            for r in c.execute(
+                text(
+                    "SELECT DISTINCT substr(ts, 1, 10) FROM candles "
+                    "WHERE instrument_key = 'INDEX|NIFTY' AND timeframe = '1m' "
+                    "AND substr(ts, 12, 5) BETWEEN '03:45' AND '09:59'"
+                )
+            )
+        }
+
+
 def fill(
     db: sqlite3.Connection,
     engine: Any,
@@ -339,7 +367,7 @@ def fill(
     if not dh.trust_summary(db)["trusted"]:
         return {"trusted": False}
     pend = merge_pending(db)
-    g = gaps(db, today, hols)
+    g = gaps(db, today, hols, traded_days(engine) if engine is not None else None)
     want = set(g["missing_days"]) | set(g["short_days"])
     tail = dt.date.fromisoformat(g["tail_from"]) if g["tail_from"] else today
     d = tail

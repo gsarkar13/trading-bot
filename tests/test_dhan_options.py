@@ -345,3 +345,17 @@ def test_seconds_roll_up_into_minutes() -> None:
     rows = of.minute_rows(secs, base, 17450, dh.CE, {base + 33300: 1744100})
     assert rows[0] == (17450, dh.CE, base + 33300, 100, 106, 99, 102, 0, 6, 1744100)
     assert rows[1][2] == base + 33360 and rows[1][7] == 50  # volume since the last minute
+
+
+def test_index_days_tell_holidays_from_gaps(store: Any, migrated_engine: Any) -> None:
+    from app.data.store import upsert_bars
+    from app.research import option_fill as of
+
+    for d in (dt.date(2023, 3, 6), dt.date(2023, 3, 9)):  # index data on Mon and Thu only
+        at = dt.datetime(d.year, d.month, d.day, 10, 0, tzinfo=IST).astimezone(dt.UTC)
+        upsert_bars(migrated_engine, "INDEX|NIFTY", "1m", "fyers_hist", [Bar(at, 1, 1, 1, 1)])
+    traded = of.traded_days(migrated_engine)
+    assert traded == {"2023-03-06", "2023-03-09"}
+    g = of.gaps(store, dt.date(2023, 3, 10), {"YEAR:2023"}, traded)
+    assert g["missing_days"] == ["2023-03-06", "2023-03-09"]  # traded, but no option data
+    assert g["probably_holidays"] == ["2023-03-07", "2023-03-08"]  # no index data either
