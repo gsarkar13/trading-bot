@@ -281,6 +281,18 @@ Edit `config/calendar/events.yaml` (date, name, optional from/to IST), then
    `sudo algo-tool backfill --from 2021-11-01 --to <yesterday>` (Fyers login), then
    `sudo algo-tool lab run --from 2021-11-01 ...` (after hours; it needs more memory).
 
+## 3.11 The app on your phone and laptop (D120)
+
+One address for everything, live during market hours and history/Lab/journal at any time:
+1. On the server, once: `sudo bash /home/algo/trading-bot/deploy/linux_app_address.sh`
+   (prints `https://algo-server.<your-tailnet>.ts.net`).
+2. Android: Tailscale app, logged in to the same account. Android Settings -> Network ->
+   VPN -> Tailscale (gear) -> **Always-on VPN** ON (leave "Block connections without VPN"
+   OFF). Then Chrome -> the address -> log in -> menu -> **Install app**.
+3. Windows laptop: Tailscale for Windows (starts with Windows). Chrome or Edge -> the
+   address -> log in -> install icon in the address bar.
+4. Updates: nothing to do; after `update.sh` the app loads the new version when opened.
+
 ## 4. Start, stop, update
 
 - Status: `systemctl status algo-engine algo-watchdog`

@@ -58,6 +58,28 @@ from app.research.dataset import SOURCES
 from app.strategies.registry import code_status
 
 STATIC = Path(__file__).parent / "static"
+# the page and the service worker are always fetched fresh, so an update reaches the
+# installed app the next time it is opened (D120); hashed /assets files can be cached
+NO_CACHE = {"Cache-Control": "no-cache"}
+APP_FILES = {  # installable-app files at the site root (D120)
+    "sw.js": "text/javascript",
+    "manifest.webmanifest": "application/manifest+json",
+    "icon-192.png": "image/png",
+    "icon-512.png": "image/png",
+    "icon-maskable-512.png": "image/png",
+}
+
+
+def add_app_files(app: FastAPI, static: Path) -> None:
+    for name, mime in APP_FILES.items():
+        path = static / name
+        if not path.exists():
+            continue
+
+        def serve(p: Path = path, m: str = mime) -> FileResponse:
+            return FileResponse(p, media_type=m, headers=NO_CACHE)
+
+        app.add_api_route(f"/{name}", serve, methods=["GET"], include_in_schema=False)
 
 
 @dataclass
@@ -847,7 +869,9 @@ def create_app(ctx: ApiContext) -> FastAPI:
 
         @app.get("/")
         async def index() -> FileResponse:
-            return FileResponse(STATIC / "index.html")
+            return FileResponse(STATIC / "index.html", headers=NO_CACHE)
+
+        add_app_files(app, STATIC)
     else:
 
         @app.get("/")

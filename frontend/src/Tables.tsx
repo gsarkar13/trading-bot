@@ -21,7 +21,7 @@ export function Strategies({ onError, readOnly = false }: { onError: Err; readOn
   return (
     <div className="card overflow-x-auto">
       <h2 className="mb-2 text-sm font-semibold">Strategies</h2>
-      {readOnly && <p className="mb-2 text-xs text-amber-300">Read-only after hours: switch strategies on or off in the trading dashboard (port 8600, from 08:50 on trading days).</p>}
+      {readOnly && <p className="mb-2 text-xs text-amber-300">Read-only after hours: switch strategies on or off while the engine runs (from 08:50 on trading days).</p>}
       <table className="tbl">
         <thead>
           <tr><th>#</th><th>strategy</th><th>code</th><th>on</th><th>requested</th><th>effective</th><th>gate</th><th>warm-up</th><th></th></tr>

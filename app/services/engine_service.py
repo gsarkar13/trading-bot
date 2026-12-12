@@ -339,7 +339,11 @@ class EngineService:
 
         assert self.engine is not None
         d = self.cfg.dashboard
-        auth = Auth(password_hash, Path("data") / "local_api.token")
+        auth = Auth(
+            password_hash,
+            Path("data") / "local_api.token",
+            Path("data") / "session.key",  # shared with the always-on service (D120)
+        )
         app = create_app(
             ApiContext(
                 self.cfg,

@@ -75,7 +75,7 @@ export function More({ s, onError, readOnly = false, extra }: { s: Status | null
         {page === "Lab" && (readOnly ? <Lab /> : (
           <div className="space-y-2">
             <p className="text-xs muted">The Lab runs in its own always-on service (also evenings and weekends).</p>
-            <iframe title="Backtest Lab" className="h-[80vh] w-full rounded-2xl border border-[#22305a]" src={`${location.protocol}//${location.hostname}:8601/?embed=1`} />
+            <iframe title="Backtest Lab" className="h-[80vh] w-full rounded-2xl border border-[#22305a]" src={location.port === "8600" ? `${location.protocol}//${location.hostname}:8601/?embed=1` : "/?embed=1"} />
           </div>
         ))}
         {page === "Ledger" && <Ledger />}

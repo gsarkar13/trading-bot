@@ -112,7 +112,7 @@ export function StrategiesView({ onError, readOnly = false }: { onError: (m: str
         <span className="text-xs muted">{on} on · {coded.length - on} off</span>
       </div>
       <BatchCard rows={coded.filter((r) => r.stage.toLowerCase() === "paper" && r.id !== "test_pilot")} act={act} readOnly={readOnly} />
-      {readOnly && <div className="card text-xs text-amber-300">Read-only after hours. Switch strategies in the trading dashboard (port 8600) on trading days.</div>}
+      {readOnly && <div className="card text-xs text-amber-300">Read-only after hours. Switch strategies while the engine runs (from 08:50 on trading days).</div>}
       <div className="flex gap-1.5">
         {FILTERS.map((x) => (
           <button key={x} onClick={() => setF(x)} className={`pill px-3 py-1.5 ${f === x ? "bg-[#1e2a4a] text-sky-300" : "bg-[#131a33] muted"}`}>
