@@ -25,6 +25,10 @@ class Secrets(BaseSettings):
     openai_api_key: SecretStr | None = None
     openrouter_api_key: SecretStr | None = None
     dashboard_password_hash: SecretStr | None = None
+    # laptop research node (D121): the server's app address and the sync key from
+    # `algo-tool sync_token` on the server (typed at a hidden prompt, never in chat)
+    sync_url: str | None = None
+    sync_token: SecretStr | None = None
     vault_path: str = "data/vault.json"
 
     def __repr__(self) -> str:  # never show values, even by accident

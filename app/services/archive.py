@@ -583,6 +583,10 @@ def main() -> int:  # pragma: no cover - runs after the close
             odb = dh.connect()
             log.info("option history: %s", fill_line(run_fill(odb, cfg)))
             odb.close()
+        from app.research import sync as sy
+
+        if dh.DB_PATH.exists() and sy.TOKEN_FILE.exists():  # laptop sync set up (D121)
+            sy.snapshot_options(dh.DB_PATH)
     except Exception:
         log.exception("option history fill failed")
     if ac.keep_raw_ticks:

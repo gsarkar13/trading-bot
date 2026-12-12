@@ -67,8 +67,11 @@ def market_hours(now: dt.datetime) -> bool:
 class Jobs:
     """One running backtest at a time, plus at most one queued for after the close."""
 
-    def __init__(self, now: Any = lambda: dt.datetime.now(dt.UTC)) -> None:
+    def __init__(self, now: Any = lambda: dt.datetime.now(dt.UTC), anytime: bool = False) -> None:
         self.now = now
+        # a research laptop (D121) runs backtests at once; the trading server waits for
+        # the close so a backtest never competes with the engine
+        self.anytime = anytime
         self.proc: subprocess.Popen[bytes] | None = None
         self.pending: dict[str, Any] | None = None
         self.current: dict[str, Any] | None = None
@@ -86,7 +89,7 @@ class Jobs:
             "to": b.isoformat() if b else None,
             "requested": self.now().astimezone(IST).isoformat(timespec="seconds"),
         }
-        if market_hours(self.now()):
+        if market_hours(self.now()) and not self.anytime:
             self.pending = job
             return {**job, "state": "queued", "note": "market hours: starts by itself at 15:45 IST"}
         self._start(job)
@@ -117,7 +120,7 @@ class Jobs:
 
     def tick(self) -> None:
         """Called every 30 s: start a queued job once the market has closed."""
-        if self.pending and not self.running() and not market_hours(self.now()):
+        if self.pending and not self.running() and (self.anytime or not market_hours(self.now())):
             self._start(self.pending)
 
     def status(self) -> dict[str, Any]:
@@ -236,6 +239,9 @@ def create_lab_app(
     from app.api.system_routes import register_system
 
     register_system(app, cfg, who)  # server health (D115)
+    from app.api.sync_routes import register_sync
+
+    register_sync(app, REPORTS)  # laptop research node (D121), sync key only
     register_strategy_chart(app, hdb, cfg, who, now)
     register_after_hours(app, hdb, cfg, who, now)
 
@@ -363,7 +369,7 @@ def main() -> int:  # pragma: no cover - a long-running service
     sec = Secrets()
     h = sec.dashboard_password_hash.get_secret_value() if sec.dashboard_password_hash else None
     auth = Auth(h, key_path=Path("data") / "session.key")  # shared with the engine (D120)
-    jobs = Jobs()
+    jobs = Jobs(anytime=cfg.instance.instance_role.value == "research" and os.name == "nt")
     app = create_lab_app(cfg, auth, jobs, gateway=True)
     d = cfg.dashboard
     hosts = [d.bind_host, *(d.extra_bind_hosts if h else ())]
