@@ -27,8 +27,9 @@ from app.data.resample import daily
 from app.data.store import load_bars
 from app.strategies.oi import ChainPoint
 
-# REST history first (either broker), then candles built live from ticks (D102)
-SOURCES = ("fyers_hist", "flattrade_hist", "fyers_ws", "flattrade_ws")
+# REST history first (either broker), then candles built live from ticks (D102), and
+# last the checked public NIFTY history for the years before the brokers' window (D123)
+SOURCES = ("fyers_hist", "flattrade_hist", "fyers_ws", "flattrade_ws", "github_hist")
 HIST_SOURCES = ("fyers_hist", "flattrade_hist")
 # one broker's candles only (D105): to backtest the same strategies on each broker's data
 BROKER_SOURCES = {
