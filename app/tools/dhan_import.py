@@ -49,12 +49,19 @@ def status(db_path: Path | None = None) -> int:
     print(f"NIFTY option history: {n} days, {a} .. {b}, {db_path.stat().st_size / 1e9:.2f} GB")
     print(f"  years imported: {', '.join(f[13:17] for f in files) or 'none'}")
     print(f"  expiries from: Fyers list {src.get('fyers', 0)} days, rule {src.get('rule', 0)}")
+    dh.fill_bias(db)
     t = dh.trust_summary(db)
     print(
         f"  Fyers check: {t['contracts']} contracts, {t['minutes']} minutes compared, "
         f"{100 * t['match']:.1f}% agree ({100 * t['identical']:.1f}% identical), "
         f"years {', '.join(t['years']) or '-'}"
     )
+    if t["bias_pct"] is not None:
+        years = ", ".join(f"{y} {100 * b:+.2f}%" for y, b in t["bias_by_year"].items())
+        print(
+            f"  Bias (GitHub minus Fyers): Rs {t['bias_rs']:+.2f} = {100 * t['bias_pct']:+.2f}% "
+            f"({years}); limit +-{100 * dh.TRUST_MAX_BIAS:.1f}%"
+        )
     print(
         "  -> TRUSTED: the Lab prices NIFTY options from it"
         if t["trusted"]
