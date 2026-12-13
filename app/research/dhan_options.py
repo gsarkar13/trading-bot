@@ -18,12 +18,14 @@ Fyers' own expired-contract candles (`trusted()`), unless `research.dhan_options
 
 from __future__ import annotations
 
+import bisect
 import datetime as dt
 import gzip
 import hashlib
 import io
 import json
 import sqlite3
+import statistics
 import tarfile
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
@@ -252,25 +254,41 @@ def rule_from_specs(db: sqlite3.Connection) -> Any:
     from app.research.contracts import ExpiryCalendar, load_specs
 
     spec = load_specs(REPO_ROOT / "config" / "contracts.yaml")["NIFTY"]
-    days = [dt.date.fromisoformat(r[0]) for r in db.execute("SELECT day FROM days")]
+    # a Diwali Muhurat day (an hour's session) is a holiday for expiries: NSE moved the
+    # 21 Oct 2025 expiry to 20 Oct (D125)
+    days = [
+        dt.date.fromisoformat(r[0])
+        for r in db.execute("SELECT day FROM days WHERE minutes IS NULL OR minutes >= ?", (200,))
+    ]
     return ExpiryCalendar(spec, days).next_weekly
 
 
-def expiry_day_sanity(db: sqlite3.Connection) -> dict[str, int]:
-    """On a day its own expiry, the at-the-money straddle at 15:29 is small (the option
-    expires in a minute); a week away it is far bigger. Counts days that fit / don't."""
-    out = {"fits": 0, "odd": 0}
-    for day_s, exp in db.execute("SELECT day, expiry FROM days WHERE expiry IS NOT NULL"):
-        last = ist_epoch(dt.date.fromisoformat(day_s), dt.time(15, 29))
-        rows = list(db.execute("SELECT ot, c, spot, strike FROM bars WHERE ts = ?", (last,)))
-        if not rows or rows[0][2] is None:
+def expiry_day_sanity(db: sqlite3.Connection) -> dict[str, Any]:
+    """On a day its own expiry, the at-the-money straddle late in the day is small (the
+    option is about to expire); a week away it is far bigger. The smallest of a few
+    late-session minutes is used: in the last minute alone the index can sit between two
+    strikes, which leaves a large intrinsic value. Counts days that fit / don't."""
+    out: dict[str, Any] = {"fits": 0, "odd": 0, "odd_days": []}
+    times = [dt.time(14, 30), dt.time(14, 45), dt.time(15, 0), dt.time(15, 10)]
+    times += [dt.time(15, 20), dt.time(15, 29)]
+    for day_s, exp in list(db.execute("SELECT day, expiry FROM days WHERE expiry IS NOT NULL")):
+        best: float | None = None
+        for t in times:
+            ts = ist_epoch(dt.date.fromisoformat(day_s), t)
+            rows = list(db.execute("SELECT ot, c, spot, strike FROM bars WHERE ts = ?", (ts,)))
+            if not rows or rows[0][2] is None:
+                continue
+            spot = rows[0][2] / 100
+            atm = min(rows, key=lambda r: abs(r[3] - spot))[3]
+            pct = sum(r[1] for r in rows if r[3] == atm) / 100 / spot
+            best = pct if best is None else min(best, pct)
+        if best is None:
             continue
-        spot = rows[0][2] / 100
-        atm = min(rows, key=lambda r: abs(r[3] - spot))[3]
-        straddle = sum(r[1] for r in rows if r[3] == atm) / 100
         is_exp = day_s == exp
-        small = straddle < 0.0025 * spot  # < 0.25% of the index
+        small = best < 0.0025  # < 0.25% of the index
         out["fits" if small == is_exp else "odd"] += 1
+        if small != is_exp:
+            out["odd_days"].append((day_s, exp, round(100 * best, 2)))
     return out
 
 
@@ -296,6 +314,9 @@ class DhanOptions:
         self._db: sqlite3.Connection | None = None
         self._days: dict[str, list[str]] | None = None
         self._cache: dict[tuple[str, int, int], dict[dt.datetime, Bar]] = {}
+        self._expiries: list[dt.date] | None = None
+        self._day_expiry: dict[str, str] | None = None
+        self._iv_cache: dict[int, float | None] = {}
 
     def _conn(self) -> sqlite3.Connection:
         if self._db is None:
@@ -309,6 +330,66 @@ class DhanOptions:
                 if e:
                     self._days.setdefault(e, []).append(day)
         return sorted(self._days.get(expiry, []))
+
+    def expiries(self) -> list[dt.date]:
+        """NSE's real NIFTY expiry dates (Fyers' official list plus the expiry each stored
+        day traded), so holiday-shifted and Thursday->Tuesday (Sep 2025) expiries are
+        exact rather than computed from a weekday rule (D125)."""
+        if self._expiries is None:
+            c = self._conn()
+            got = {r[0] for r in c.execute("SELECT expiry FROM expiries")}
+            got |= {r[0] for r in c.execute("SELECT DISTINCT expiry FROM days") if r[0]}
+            self._expiries = sorted(dt.date.fromisoformat(x) for x in got)
+        return self._expiries
+
+    def first_day(self) -> dt.date | None:
+        r = self._conn().execute("SELECT min(day) FROM days").fetchone()
+        return dt.date.fromisoformat(r[0]) if r and r[0] else None
+
+    def expiry_for(self, d: dt.date, next_on_expiry_day: bool) -> dt.date | None:
+        """Nearest weekly expiry on day d from the official list (None outside it). On the
+        expiry day itself `next_on_expiry_day` gives the following week's, as live does."""
+        ex = self.expiries()
+        first = self.first_day()
+        if not ex or first is None or d < first:
+            return None
+        i = bisect.bisect_left(ex, d)
+        if i >= len(ex):
+            return None
+        if ex[i] == d and next_on_expiry_day:
+            return ex[i + 1] if i + 1 < len(ex) else None
+        return ex[i]
+
+    def atm_iv(self, at: dt.datetime) -> float | None:
+        """At-the-money implied volatility (fraction, e.g. 0.14) at minute `at`, from the
+        stored option candles: the stand-in for India VIX on days without it (before Nov
+        2022). On an expiry day the expiring contract's IV is distorted, so the previous
+        day's closing IV is used instead."""
+        ts = int(at.timestamp())
+        if ts in self._iv_cache:
+            return self._iv_cache[ts]
+        c = self._conn()
+        if self._day_expiry is None:
+            self._day_expiry = {d: e for d, e in c.execute("SELECT day, expiry FROM days")}
+        day = ist_day(ts)
+        q = ts
+        if self._day_expiry.get(day) == day:
+            prev = c.execute("SELECT max(day) FROM days WHERE day < ?", (day,)).fetchone()
+            if not prev or not prev[0]:
+                return None
+            q = ist_epoch(dt.date.fromisoformat(prev[0]), dt.time(15, 25))
+        rows = c.execute(
+            "SELECT iv FROM bars WHERE ts BETWEEN ? AND ? AND iv IS NOT NULL AND iv > 0 "
+            "ORDER BY abs(ts - ?), abs(strike * 100 - spot) LIMIT 4",
+            (q - 300, q, q),
+        ).fetchall()
+        val = statistics.median(r[0] for r in rows) / 100 if rows else None
+        if val is not None and not 0.03 <= val <= 1.5:
+            val = None
+        if len(self._iv_cache) > 50_000:
+            self._iv_cache.clear()
+        self._iv_cache[ts] = val
+        return val
 
     def contract(self, expiry: dt.date, strike: float, ot: str) -> dict[dt.datetime, Bar]:
         key = (expiry.isoformat(), round(strike), CE if ot == "CE" else PE)

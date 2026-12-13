@@ -91,7 +91,8 @@ def test_import_days_and_expiry_rule(store: Any) -> None:
     assert c == {"fyers": 0, "rule": 2, "none": 0}
     exp = dict(store.execute("SELECT day, expiry FROM days").fetchall())
     assert exp == {"2023-03-02": "2023-03-02", "2023-03-03": "2023-03-09"}
-    assert dh.expiry_day_sanity(store) == {"fits": 2, "odd": 0}  # Thu small, Fri large
+    s = dh.expiry_day_sanity(store)
+    assert (s["fits"], s["odd"], s["odd_days"]) == (2, 0, [])  # Thu small, Fri large
 
 
 def test_fyers_expiry_list_wins_over_the_rule(store: Any) -> None:
@@ -215,6 +216,12 @@ def test_lab_prices_from_the_history_when_trusted(monkeypatch: pytest.MonkeyPatc
     entry, exit_ = fills.at(fills.WED, fills.ENTRY), fills.at(fills.WED, fills.ENTRY + 4)
 
     class Store:
+        def expiry_for(self, d: dt.date, next_on_expiry_day: bool) -> dt.date:
+            return dt.date(2026, 12, 1)  # the official list's date
+
+        def atm_iv(self, at: dt.datetime) -> float | None:
+            return None
+
         def contract(self, expiry: dt.date, strike: float, ot: str) -> dict[dt.datetime, Bar]:
             assert (expiry, strike, ot) == (dt.date(2026, 12, 1), 100, "CE")
             return {entry: Bar(entry, 50, 51, 49, 50), exit_: Bar(exit_, 60, 61, 59, 60)}
@@ -225,6 +232,7 @@ def test_lab_prices_from_the_history_when_trusted(monkeypatch: pytest.MonkeyPatc
     t = r.trades[0]
     assert t.real is not None and t.real.entry_premium > 50
     assert pricer.notes["option_prices_from_dhan_history"] == 1
+    assert pricer.notes["expiry_from_official_list"] >= 1
     from app.research.lab.runner import leg_of, metrics, net_1lot
 
     assert leg_of(t) is t.real and net_1lot(t) == t.real.net_1lot
@@ -435,3 +443,37 @@ def test_bias_of_old_checks_comes_from_held_fyers_candles(store: Any) -> None:
     assert dh.fill_bias(store) == 1
     b = store.execute("SELECT bias_rs FROM checks WHERE expiry = '2023-03-09'").fetchone()[0]
     assert b == -0.5  # ours Rs 0.50 below Fyers
+
+
+# ------------------------------------------------------------------ expiries (D125)
+def test_expiry_for_uses_the_stored_list(store: Any) -> None:
+    dh.assign_expiries(store, dh.rule_from_specs(store))
+    store.commit()
+    path = Path(store.execute("PRAGMA database_list").fetchone()[2])
+    o = dh.DhanOptions(path)
+    assert o.expiry_for(THU, False) == THU
+    assert o.expiry_for(FRI, False) == dt.date(2023, 3, 9)
+    assert o.expiry_for(THU, True) == dt.date(2023, 3, 9)  # live trades next week's
+    assert o.expiry_for(dt.date(2023, 3, 1), False) is None  # before the history
+    assert o.expiry_for(dt.date(2023, 3, 10), False) is None  # after its last expiry
+
+
+def test_atm_iv_from_history_and_previous_day_on_expiry(store: Any) -> None:
+    dh.assign_expiries(store, dh.rule_from_specs(store))
+    store.commit()
+    path = Path(store.execute("PRAGMA database_list").fetchone()[2])
+    o = dh.DhanOptions(path)
+    at = dt.datetime(2023, 3, 3, 10, 0, tzinfo=IST)
+    assert o.atm_iv(at) == pytest.approx(0.125)
+    assert o.atm_iv(dt.datetime(2023, 3, 2, 10, 0, tzinfo=IST)) is None  # no day before
+
+
+def test_muhurat_day_is_a_holiday_for_expiries(tmp_path: Path) -> None:
+    """21 Oct 2025 (Tue) had only the Diwali Muhurat hour, so NSE expired on Mon 20 Oct."""
+    db = dh.connect(tmp_path / "m.db")
+    for d in ("2025-10-16", "2025-10-17", "2025-10-20", "2025-10-23", "2025-10-28"):
+        db.execute("INSERT INTO days(day, minutes) VALUES (?, 375)", (d,))
+    db.execute("INSERT INTO days(day, minutes) VALUES ('2025-10-21', 60)")
+    rule = dh.rule_from_specs(db)
+    assert rule(dt.date(2025, 10, 16)) == dt.date(2025, 10, 20)
+    assert rule(dt.date(2025, 10, 21)) == dt.date(2025, 10, 28)

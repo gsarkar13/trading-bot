@@ -16,6 +16,7 @@ import argparse
 import datetime as dt
 import sys
 from pathlib import Path
+from typing import Any
 
 from app.core.timeutil import IST
 from app.research import dhan_options as dh
@@ -113,6 +114,94 @@ def gaps_and_fill(do_fill: bool) -> int:  # pragma: no cover - server paths
     return 0
 
 
+WEEKDAY = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def expiries_report() -> int:
+    """D125: the NIFTY expiry date every backtest day uses, by year, checked three ways:
+    the list itself (Fyers' official dates, else the weekday rule with holidays moved back),
+    the weekday rule recomputed from the days the market really traded, and the option
+    prices (on its own expiry day the at-the-money straddle has almost nothing left)."""
+    import collections
+
+    from app.config.loader import REPO_ROOT
+    from app.research.contracts import ExpiryCalendar, load_specs
+
+    if not dh.DB_PATH.exists():
+        print("No option history yet: run sudo algo-tool dhan_import first.")
+        return 1
+    print("Opening the option history ...", flush=True)
+    db = dh.connect()
+    dh.assign_expiries(db, dh.rule_from_specs(db))  # re-map with the current rule
+    rows = list(db.execute("SELECT day, expiry, expiry_src FROM days ORDER BY day"))
+    short = {r[0] for r in db.execute("SELECT day FROM days WHERE minutes < 200")}
+    official = {r[0] for r in db.execute("SELECT expiry FROM expiries")}
+    sanity = dh.expiry_day_sanity(db)
+    db.close()
+    try:
+        from app.config.loader import load_config
+        from app.db.session import make_engine
+        from app.research.option_fill import traded_days
+
+        traded = traded_days(make_engine(load_config().database.url))
+    except Exception:
+        traded = set()
+    days = sorted(dt.date.fromisoformat(x) for x in ({d for d, _, _ in rows} | traded) - short)
+    spec = load_specs(REPO_ROOT / "config" / "contracts.yaml")["NIFTY"]
+    rule = ExpiryCalendar(spec, days).next_weekly
+    odd_by_year: dict[str, list[tuple[str, str, float]]] = collections.defaultdict(list)
+    for x in sanity["odd_days"]:
+        odd_by_year[x[0][:4]].append(x)
+    per: dict[str, dict[str, Any]] = {}
+    for day, exp, src in rows:
+        y = per.setdefault(
+            day[:4],
+            {"days": 0, "exp": set(), "src": collections.Counter(), "rule_diff": []},
+        )
+        y["days"] += 1
+        y["src"][src or "none"] += 1
+        if exp:
+            y["exp"].add(exp)
+            r = rule(dt.date.fromisoformat(day)).isoformat()
+            if r != exp:
+                y["rule_diff"].append((day, exp, r))
+    print("NIFTY weekly expiry used for each backtest day (D125)\n")
+    total_diff = 0
+    for year in sorted(per):
+        y = per[year]
+        exps = sorted(y["exp"])
+        wd = collections.Counter(WEEKDAY[dt.date.fromisoformat(e).weekday()] for e in exps)
+        mix = ", ".join(f"{k} {v}" for k, v in sorted(wd.items(), key=lambda kv: -kv[1]))
+        n_off = sum(1 for e in exps if e in official)
+        print(
+            f"{year}: {y['days']} days, {len(exps)} expiries ({mix}); "
+            f"{n_off} from NSE's official list (Fyers), {len(exps) - n_off} from the rule"
+        )
+        main_wd = wd.most_common(1)[0][0] if wd else ""
+        moved = [e for e in exps if WEEKDAY[dt.date.fromisoformat(e).weekday()] != main_wd]
+        if moved:
+            print("   not on " + main_wd + " (holiday or the Sep 2025 switch): " + ", ".join(moved))
+        if y["rule_diff"]:
+            total_diff += len(y["rule_diff"])
+            show = ", ".join(f"{d}: {e} (rule {r})" for d, e, r in y["rule_diff"][:6])
+            print(f"   {len(y['rule_diff'])} day(s) where the rule disagrees: {show}")
+        if odd_by_year.get(year):
+            show = ", ".join(
+                f"{d} (expiry {e}, straddle {p}%)" for d, e, p in odd_by_year[year][:6]
+            )
+            print(f"   {len(odd_by_year[year])} day(s) where prices disagree: {show}")
+    print(
+        f"\nPrice check: {sanity['fits']} days fit, {sanity['odd']} disagree. "
+        f"Rule check: {total_diff} day(s) differ."
+    )
+    print(
+        "Backtests take each day's expiry from this list; on the expiry day itself they trade "
+        "the next week's contract, as the live engine does (priced by the model, as the "
+        "history holds only the nearest contract)."
+    )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="algo-tool dhan_import")
     ap.add_argument("--years", nargs="*", type=int, default=list(range(2021, 2027)))
@@ -120,9 +209,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--gaps", action="store_true", help="missing days / minutes, no changes")
     ap.add_argument("--fill", action="store_true", help="fill gaps now (only once trusted)")
     ap.add_argument("--again", action="store_true", help="re-import years already done")
+    ap.add_argument(
+        "--expiries", action="store_true", help="NIFTY expiry dates by year, checked 3 ways"
+    )
     a = ap.parse_args(argv)
     if a.status:
         return status()
+    if a.expiries:
+        return expiries_report()
     if a.gaps or a.fill:
         return gaps_and_fill(a.fill)
     now = dt.datetime.now(IST)
