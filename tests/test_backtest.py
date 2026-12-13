@@ -85,7 +85,8 @@ def test_backtest_end_to_end_pdh_trade(
     assert trades["layer3_REAL_option"]["trades_with_real_option_data"] == 0
     assert s["books"]["S1_A"]["vs_baseline"]["verdict"]  # compared with the baseline
     assert s["meta"]["data_coverage"]["NIFTY"]["futures_bar_coverage"] == 1.0
-    assert s["meta"]["pricing_notes"]["lot_size_unverified"] >= 1  # flagged, not hidden
+    # 2026 trades use the 65 lot, verified from NSE's notice (D125): nothing to flag
+    assert s["meta"]["pricing_notes"].get("lot_size_unverified", 0) == 0
 
 
 def test_out_of_sample_requires_frozen_hash(
