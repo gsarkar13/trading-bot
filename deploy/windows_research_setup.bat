@@ -8,8 +8,9 @@ call .venv\Scripts\activate.bat
 python -m app.tools.research_setup || exit /b 1
 REM nightly: update the code, then bring the data up to date (only changed blocks)
 schtasks /Create /TN AlgoResearchNightly /SC DAILY /ST 20:30 /TR "\"%CD%\deploy\windows_research_nightly.bat\"" /F
-REM the Lab and the after-hours view on this laptop: http://localhost:8601
-schtasks /Create /TN AlgoResearchLab /SC ONLOGON /TR "\"%CD%\deploy\windows_research_lab.bat\"" /F
+REM the Lab and the after-hours view on this laptop: http://localhost:8601, started at
+REM logon from your Startup folder (a logon task would need an administrator)
+echo @call "%CD%\deploy\windows_research_lab.bat" > "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\AlgoResearchLab.cmd"
 echo.
 echo First download now (a few GB the first time; later only what changed)...
 call deploy\windows_research_nightly.bat

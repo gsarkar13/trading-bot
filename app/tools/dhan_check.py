@@ -40,17 +40,24 @@ def count_request(db: Any, day: str) -> None:
 
 
 def fetch_expiries(db: Any, client: Any, today: dt.date | None = None) -> int:
-    """Fyers' NIFTY expiry list from the first stored day to today (+ a month), 366 days
-    per request."""
-    a, b = db.execute("SELECT min(day), max(day) FROM days").fetchone()
+    """Fyers' NIFTY expiry list (expired contracts only, so never past yesterday): from
+    the last expiry already known, or the first stored day, 366 days per request. A
+    request Fyers refuses is skipped, never fatal."""
+    a, _b = db.execute("SELECT min(day), max(day) FROM days").fetchone()
     if a is None:
         return 0
-    last = max(dt.date.fromisoformat(b), today or dt.date.fromisoformat(b))
-    start, end = dt.date.fromisoformat(a), last + dt.timedelta(days=31)
+    known = db.execute("SELECT max(expiry) FROM expiries").fetchone()[0]
+    end = (today or dt.datetime.now(IST).date()) - dt.timedelta(days=1)
+    start = (
+        dt.date.fromisoformat(known) + dt.timedelta(days=1) if known else dt.date.fromisoformat(a)
+    )
     got: set[dt.date] = set()
     while start <= end:
         stop = min(end, start + dt.timedelta(days=365))
-        got.update(client.expired_expiries(UNDERLYING, start, stop))
+        try:
+            got.update(client.expired_expiries(UNDERLYING, start, stop))
+        except Exception as e:
+            print(f"Fyers expiry list {start}..{stop} not available ({str(e)[:80]}); skipped.")
         start = stop + dt.timedelta(days=1)
     db.executemany("INSERT OR IGNORE INTO expiries VALUES (?)", [(e.isoformat(),) for e in got])
     db.commit()
@@ -189,7 +196,8 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - needs a Fy
     db = dh.connect()
     today = dt.datetime.now(IST).date().isoformat()
     last_known = db.execute("SELECT max(expiry) FROM expiries").fetchone()[0]
-    if last_known is None or last_known < today:
+    week_ago = (dt.date.fromisoformat(today) - dt.timedelta(days=7)).isoformat()
+    if last_known is None or last_known < week_ago:  # a newer weekly expiry has passed
         n = fetch_expiries(db, client, dt.date.fromisoformat(today))
         before = dict(db.execute("SELECT day, expiry FROM days").fetchall())
         dh.assign_expiries(db, dh.rule_from_specs(db))

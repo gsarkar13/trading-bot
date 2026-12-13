@@ -359,3 +359,21 @@ def test_index_days_tell_holidays_from_gaps(store: Any, migrated_engine: Any) ->
     g = of.gaps(store, dt.date(2023, 3, 10), {"YEAR:2023"}, traded)
     assert g["missing_days"] == ["2023-03-06", "2023-03-09"]  # traded, but no option data
     assert g["probably_holidays"] == ["2023-03-07", "2023-03-08"]  # no index data either
+
+
+def test_expiry_list_never_asks_for_the_future_and_survives_a_refusal(store: Any) -> None:
+    calls: list[tuple[dt.date, dt.date]] = []
+
+    class Fy:
+        def expired_expiries(self, u: str, a: dt.date, b: dt.date) -> list[dt.date]:
+            calls.append((a, b))
+            if len(calls) == 1:
+                raise RuntimeError("-50 Invalid input")
+            return [dt.date(2023, 3, 9)]
+
+    today = dt.date(2024, 6, 1)
+    assert dhan_check.fetch_expiries(store, Fy(), today) == 1
+    assert calls[0][0] == dt.date(2023, 3, 2) and all(b < today for _a, b in calls)
+    calls.clear()
+    dhan_check.fetch_expiries(store, Fy(), today)  # only after the last known expiry
+    assert calls[0][0] == dt.date(2023, 3, 10)
