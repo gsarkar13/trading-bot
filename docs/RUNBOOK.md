@@ -280,6 +280,9 @@ Edit `config/calendar/events.yaml` (date, name, optional from/to IST), then
 5. For 5-year backtests the index history is needed too:
    `sudo algo-tool backfill --from 2021-11-01 --to <yesterday>` (Fyers login), then
    `sudo algo-tool lab run --from 2021-11-01 ...` (after hours; it needs more memory).
+6. Expiries (D125): `sudo algo-tool dhan_import --expiries` lists each year's NIFTY expiry
+   dates, the ones moved by a holiday, and any day where the weekday rule or the option prices
+   disagree. Backtests use this list.
 
 ## 3.11 The app on your phone and laptop (D120)
 

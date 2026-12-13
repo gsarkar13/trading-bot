@@ -108,12 +108,17 @@ class ExpiryCalendar:
         return self.monthly(y, m)
 
     def next_weekly(self, d: dt.date) -> dt.date:
-        wd = self.spec.weekday(d)
-        cand = d + dt.timedelta(days=(wd - d.weekday()) % 7)
-        e = self._shift_back(cand)
-        if e < d:  # shifted before today: use the following week's
-            e = self._shift_back(cand + dt.timedelta(days=7))
-        return e
+        """First expiry on or after d. The weekday is the one in force on the EXPIRY date
+        (contracts expiring from 1 Sep 2025 are Tuesdays, so on Fri 29 Aug 2025 the next
+        expiry is Tue 2 Sep, not Thu 4 Sep); a holiday moves it to the day before."""
+        c = d
+        for _ in range(21):
+            if self.spec.weekday(c) == c.weekday():
+                e = self._shift_back(c)
+                if e >= d:
+                    return e
+            c += dt.timedelta(days=1)
+        raise ValueError(f"no weekly expiry found after {d}")
 
     def trading_expiry(self, d: dt.date, on_expiry_day: str) -> dt.date:
         """Expiry to trade on date d: NIFTY nearest weekly, BANKNIFTY current monthly.

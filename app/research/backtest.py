@@ -243,6 +243,11 @@ class Pricer:
                     e = future[1]
                 self.notes["expiry_from_recorded_master"] += 1
                 return e
+        if u == "NIFTY" and self.dhan is not None:
+            off: dt.date | None = self.dhan.expiry_for(d, policy == "next_weekly")
+            if off is not None:
+                self.notes["expiry_from_official_list"] += 1
+                return off
         self.notes["expiry_from_rule"] += 1
         return self.cals[u].trading_expiry(d, policy)
 
@@ -257,6 +262,13 @@ class Pricer:
         exp = self._expiry(u, d)
         vix = self.ds.vix_at(t.entry_at)
         cm = rc.costs[u]
+        iv_mult = cm.iv_vs_vix
+        if vix is None and self.dhan is not None and u == "NIFTY":
+            # no India VIX that day (before Nov 2022): the option history's own ATM IV (D125)
+            atm = self.dhan.atm_iv(t.entry_at)
+            if atm is not None:
+                vix, iv_mult = atm * 100, 1.0
+                self.notes["iv_from_option_history"] += 1
         extra = cm.half_spread_points + rc.slippage_ticks_per_side * rc.option_tick
         assert t.exit is not None and t.exit_at is not None
         r = rc.risk_free_rate
@@ -265,7 +277,7 @@ class Pricer:
             if vix is None:
                 self.notes["no_vix"] += 1
                 continue
-            iv = vix / 100 * cm.iv_vs_vix * scale
+            iv = vix / 100 * iv_mult * scale
             k = pick_strike(
                 t.entry,
                 spec.strike_interval,
