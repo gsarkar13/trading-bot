@@ -39,3 +39,20 @@ def test_check_against_option_history() -> None:
 def test_public_history_is_the_last_choice() -> None:
     assert SOURCES[-1] == ni.SOURCE and SOURCES[0] == "fyers_hist"
     assert ni.url(2023).endswith(f"{ni.COMMIT}/1min/2023/NIFTY50_1min_2023.csv")
+
+
+def test_days_are_checked_one_by_one() -> None:
+    from app.data.bars import Bar
+
+    def day_bars(day: int, n: int = 320) -> list[Bar]:
+        t0 = dt.datetime(2025, 12, day, 9, 15, tzinfo=IST)
+        return [Bar(t0 + dt.timedelta(minutes=i), 100, 101, 99, 100.0) for i in range(n)]
+
+    bars = day_bars(1) + day_bars(2) + day_bars(3)
+    spot = {int(b.ts.timestamp()): 10000 for b in bars if b.ts.day != 3}  # day 3 not covered
+    for b in bars:
+        if b.ts.day == 2 and b.ts.minute % 2:
+            spot[int(b.ts.timestamp())] = 10200  # day 2: half the minutes differ
+    keep, rep = ni.select_days(bars, spot)
+    assert rep["ok"] == 1 and [d.day for d, _m in rep["bad"]] == [2] and rep["unchecked"] == 1
+    assert {b.ts.day for b in keep} == {1}  # day 3 not kept: only 50% of checked days passed
