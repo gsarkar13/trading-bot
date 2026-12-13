@@ -5,12 +5,13 @@
 
 Source: github.com/technovusin/nifty50-historical-data (MIT), pinned to the commit that
 was checked on 2026-12-13. One CSV per year (Epoch, Timestamp, Open, High, Low, Close).
-Each year is checked before it is stored: its closes must equal the NIFTY price recorded
-minute by minute in the trusted option history (D117) on at least 99% of the shared
-minutes (2023 here: 99.97%). Years the option history doesn't cover are stored only with
---unchecked. Stored as source "github_hist", the LAST choice: Fyers / Flattrade minutes
-always win where both exist. No futures volume and no VIX minutes in this set.
-Refuses to run 09:00-15:45 IST on weekdays.
+Each DAY is checked before it is stored: its closes must equal the NIFTY price recorded
+minute by minute in the trusted option history (D117) on at least 99% of its minutes
+(2023 here: 99.97%); failing days are left out (Dec 2025 in this set). Days before the
+option history are kept when 95%+ of the year's checked days passed; years it doesn't
+cover at all only with --unchecked. Stored as source "github_hist", the LAST choice:
+Fyers / Flattrade minutes always win where both exist. No futures volume and no VIX
+minutes in this set. Refuses to run 09:00-15:45 IST on weekdays.
 """
 
 from __future__ import annotations
@@ -68,6 +69,33 @@ def check_against_options(bars: list[Bar], spot: dict[int, int]) -> dict[str, An
     }
 
 
+def select_days(bars: list[Bar], spot: dict[int, int]) -> tuple[list[Bar], dict[str, Any]]:
+    """Checked day by day: a day the option history covers (300+ shared minutes) is kept
+    only if 99%+ of its closes match; days it doesn't cover are kept only if 95%+ of the
+    year's checkable days passed."""
+    by_day: dict[dt.date, list[Bar]] = {}
+    for b in bars:
+        by_day.setdefault(b.ts.astimezone(IST).date(), []).append(b)
+    ok_days, bad_days, unchecked = [], [], []
+    for d, bs in sorted(by_day.items()):
+        c = check_against_options(bs, spot)
+        if c["shared"] < 300:
+            unchecked.append(d)
+        elif (c["match"] or 0) >= MIN_MATCH:
+            ok_days.append(d)
+        else:
+            bad_days.append((d, c["match"]))
+    checked = len(ok_days) + len(bad_days)
+    trust_rest = checked > 0 and len(ok_days) / checked >= 0.95
+    keep = set(ok_days) | (set(unchecked) if trust_rest else set())
+    return [b for b in bars if b.ts.astimezone(IST).date() in keep], {
+        "ok": len(ok_days),
+        "bad": bad_days,
+        "unchecked": len(unchecked),
+        "unchecked_kept": trust_rest,
+    }
+
+
 def option_spot(year: int) -> dict[int, int]:
     from app.research import dhan_options as dh
 
@@ -117,29 +145,32 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - network + 
             print(f"{y}: download failed ({type(e).__name__}); try again later")
             return 1
         bars = parse(r.text)
-        chk = check_against_options(bars, option_spot(y))
-        days = len({b.ts.astimezone(IST).date() for b in bars})
-        if chk["shared"] < 1000:
-            if not a.unchecked:
-                print(
-                    f"{y}: {days} days, but the option history can't check it; skipped "
-                    "(add --unchecked to store it anyway)"
-                )
-                continue
-            verdict = "stored UNCHECKED"
-        elif (chk["match"] or 0) < MIN_MATCH:
+        spot = option_spot(y)
+        chk = check_against_options(bars, spot)
+        if chk["shared"] < 1000 and not a.unchecked:
+            days = len({b.ts.astimezone(IST).date() for b in bars})
             print(
-                f"{y}: only {100 * (chk['match'] or 0):.2f}% of {chk['shared']:,} minutes "
-                "match the option history: NOT stored"
+                f"{y}: {days} days, but the option history can't check it; skipped "
+                "(add --unchecked to store it anyway)"
             )
             continue
-        else:
-            verdict = (
-                f"{100 * chk['match']:.2f}% of {chk['shared']:,} minutes match, "
-                f"bias {chk['bias']:+.2f} pt"
+        keep, rep = (bars, None) if chk["shared"] < 1000 else select_days(bars, spot)
+        if keep:
+            upsert_bars(eng, "INDEX|NIFTY", "1m", SOURCE, keep)
+        days = len({b.ts.astimezone(IST).date() for b in keep})
+        if rep is None:
+            print(f"{y}: {days} days stored UNCHECKED", flush=True)
+            continue
+        line = f"{y}: {days} days stored ({rep['ok']} checked 99%+"
+        if rep["unchecked"]:
+            line += f", {rep['unchecked']} outside the option history " + (
+                "kept" if rep["unchecked_kept"] else "skipped"
             )
-        upsert_bars(eng, "INDEX|NIFTY", "1m", SOURCE, bars)
-        print(f"{y}: {days} days, {len(bars):,} minutes; {verdict}", flush=True)
+        line += ")"
+        if rep["bad"]:
+            worst = ", ".join(f"{d:%d %b} {100 * (m or 0):.0f}%" for d, m in rep["bad"][:12])
+            line += f"; {len(rep['bad'])} days NOT stored (match below 99%: {worst})"
+        print(line + f"; overall bias {chk['bias']:+.2f} pt", flush=True)
     print("\nDone. Backtests now use these minutes where Fyers/Flattrade have none.")
     return 0
 
