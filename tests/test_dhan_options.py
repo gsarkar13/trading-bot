@@ -144,7 +144,9 @@ def test_fyers_symbol_weekly_and_monthly() -> None:
 def test_trust_needs_enough_contracts_years_and_agreement(store: Any) -> None:
     def add(e: str, k: int, both: int, ok: int) -> None:
         store.execute(
-            "INSERT OR REPLACE INTO checks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR REPLACE INTO checks(expiry, strike, ot, symbol, checked_at, ours, theirs, "
+            "both_, same_close, close_ok, max_diff, vol_ratio, note) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (e, k, 0, "S", "now", both, both, both, ok, ok, 0.1, None, ""),
         )
 
@@ -246,7 +248,9 @@ def test_store_is_off_unless_trusted(tmp_path: Path, monkeypatch: pytest.MonkeyP
 def trust(db: Any) -> None:
     for i in range(20):
         db.execute(
-            "INSERT OR REPLACE INTO checks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR REPLACE INTO checks(expiry, strike, ot, symbol, checked_at, ours, theirs, "
+            "both_, same_close, close_ok, max_diff, vol_ratio, note) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 f"{2025 + i % 2}-02-{1 + i:02d}",
                 100 + i,
@@ -377,3 +381,57 @@ def test_expiry_list_never_asks_for_the_future_and_survives_a_refusal(store: Any
     calls.clear()
     dhan_check.fetch_expiries(store, Fy(), today)  # only after the last known expiry
     assert calls[0][0] == dt.date(2023, 3, 10)
+
+
+def test_bias_is_measured_and_a_lean_blocks_trust(store: Any) -> None:
+    near = dh.compare({0: 10000, 60: 10000}, {0: 10010, 60: 10010})  # ours Rs 0.10 lower
+    assert near["bias_rs"] == -0.1 and near["bias_pct"] == pytest.approx(-0.001, abs=1e-5)
+    dh.migrate(store)
+    for i in range(20):
+        store.execute(
+            "INSERT INTO checks(expiry, strike, ot, symbol, checked_at, ours, theirs, both_, "
+            "same_close, close_ok, max_diff, vol_ratio, note, bias_rs, bias_pct) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                f"{2025 + i % 2}-03-{1 + i:02d}",
+                100 + i,
+                0,
+                "S",
+                "now",
+                300,
+                300,
+                300,
+                300,
+                300,
+                0.1,
+                None,
+                "",
+                0.5,
+                0.005,
+            ),
+        )
+    t = dh.trust_summary(store)
+    assert not t["unbiased"] and not t["trusted"] and t["bias_by_year"]["2025"] == 0.005
+    store.execute("UPDATE checks SET bias_pct = 0.0005, bias_rs = 0.05")
+    t = dh.trust_summary(store)
+    assert t["unbiased"] and t["trusted"]
+
+
+def test_bias_of_old_checks_comes_from_held_fyers_candles(store: Any) -> None:
+    from app.research import option_fill as of
+
+    dh.assign_expiries(store, dh.rule_from_specs(store))
+    ours = dh.our_closes(store, "2023-03-09", 17450, dh.CE)
+    resp = {
+        "columns": ["timestamp", "open", "high", "low", "close", "volume"],
+        "candles": [[t, 0, 0, 0, (c + 50) / 100, 0] for t, c in ours.items()],
+    }
+    of.keep_pending(store, "2023-03-09", 17450, dh.CE, resp)
+    store.execute(
+        "INSERT INTO checks(expiry, strike, ot, symbol, checked_at, ours, theirs, both_, "
+        "same_close, close_ok, max_diff, vol_ratio, note) VALUES "
+        "('2023-03-09', 17450, 0, 'S', 'now', 375, 375, 375, 0, 375, 0.5, NULL, '')"
+    )
+    assert dh.fill_bias(store) == 1
+    b = store.execute("SELECT bias_rs FROM checks WHERE expiry = '2023-03-09'").fetchone()[0]
+    assert b == -0.5  # ours Rs 0.50 below Fyers

@@ -109,7 +109,9 @@ def check_one(
 
 def _save(db: Any, e: str, k: int, ot: int, sym: str, r: dict[str, Any], note: str) -> None:
     db.execute(
-        "INSERT OR REPLACE INTO checks VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT OR REPLACE INTO checks(expiry, strike, ot, symbol, checked_at, ours, theirs, "
+        "both_, same_close, close_ok, max_diff, vol_ratio, note, bias_rs, bias_pct) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
             e,
             k,
@@ -124,6 +126,8 @@ def _save(db: Any, e: str, k: int, ot: int, sym: str, r: dict[str, Any], note: s
             r.get("max_diff"),
             None,
             note,
+            r.get("bias_rs"),
+            r.get("bias_pct"),
         ),
     )
     db.commit()
@@ -139,6 +143,11 @@ def line(r: dict[str, Any]) -> str:
     return (
         f"  {head}: {both} minutes, {100 * r['close_ok'] / both:.1f}% agree "
         f"({100 * r['same_close'] / both:.1f}% identical), worst diff Rs {r['max_diff']}"
+        + (
+            f", bias {r['bias_rs']:+.2f} Rs ({100 * r['bias_pct']:+.2f}%)"
+            if r.get("bias_pct") is not None
+            else ""
+        )
     )
 
 
@@ -224,16 +233,25 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - needs a Fy
             }
         results.append(r)
         print(line(r), flush=True)
+    dh.fill_bias(db)  # earlier checks, from the Fyers candles already held
     t = dh.trust_summary(db)
     print(
         f"\nSo far: {t['contracts']} contracts over {len(t['years'])} year(s), "
         f"{t['minutes']} minutes compared, {100 * t['match']:.1f}% agree, "
         f"{100 * t['identical']:.1f}% identical."
     )
+    if t["bias_pct"] is not None:
+        years = ", ".join(f"{y} {100 * b:+.2f}%" for y, b in t["bias_by_year"].items())
+        print(
+            f"Bias (GitHub minus Fyers, average): Rs {t['bias_rs']:+.2f} = "
+            f"{100 * t['bias_pct']:+.2f}% of the price ({years}); "
+            + ("no lean either way." if t["unbiased"] else "LEANS ONE WAY: not trusted.")
+        )
     print(
         "TRUSTED: the Lab now prices NIFTY options from this history."
         if t["trusted"]
-        else f"Not trusted yet: {t['need']} more contract(s) needed (or too many differ). "
+        else f"Not trusted yet: {t['need']} more contract(s) needed (or too many differ, or "
+        "a bias). "
         "Run again tomorrow with a Fyers login."
     )
     filled: dict[str, Any] = {}

@@ -112,6 +112,10 @@ def migrate(db: sqlite3.Connection) -> None:
     cols = {r[1] for r in db.execute("PRAGMA table_info(bars)")}
     if "src" not in cols:
         db.execute("ALTER TABLE bars ADD COLUMN src INTEGER DEFAULT 0")
+    ccols = {r[1] for r in db.execute("PRAGMA table_info(checks)")}
+    for c in ("bias_rs", "bias_pct"):
+        if c not in ccols:
+            db.execute(f"ALTER TABLE checks ADD COLUMN {c} REAL")
     db.execute(
         "CREATE TABLE IF NOT EXISTS pending(strike INTEGER, ot INTEGER, ts INTEGER, o INTEGER,"
         " h INTEGER, l INTEGER, c INTEGER, v INTEGER, oi INTEGER, expiry TEXT,"
@@ -347,12 +351,15 @@ def compare(ours: dict[int, int], theirs: dict[int, int]) -> dict[str, Any]:
         both = sorted(set(ours) & set(moved))
         same = ok = 0
         worst = 0.0
+        signed = pct = 0.0
         for t in both:
             a, b = ours[t], moved[t]
             diff = abs(a - b)
             same += diff == 0
             ok += diff <= max(10, 0.005 * b)
             worst = max(worst, diff / 100)
+            signed += (a - b) / 100
+            pct += (a - b) / b if b else 0.0
         r = {
             "ours": len(ours),
             "theirs": len(theirs),
@@ -361,15 +368,52 @@ def compare(ours: dict[int, int], theirs: dict[int, int]) -> dict[str, Any]:
             "close_ok": ok,
             "max_diff": round(worst, 2),
             "shift": shift,
+            # bias: ours minus Fyers, on average (Rs and fraction of the price)
+            "bias_rs": round(signed / len(both), 3) if both else None,
+            "bias_pct": round(pct / len(both), 5) if both else None,
         }
         if not best or ok > best["close_ok"]:
             best = r
     return best
 
 
-def trust_summary(db: sqlite3.Connection) -> dict[str, Any]:
+TRUST_MAX_BIAS = 0.003  # average difference must stay within 0.3% of the price
+
+
+def fill_bias(db: sqlite3.Connection) -> int:
+    """Bias of checks made before it was recorded, from the Fyers candles still held in
+    `pending` (no new Fyers requests)."""
+    n = 0
     rows = list(
-        db.execute("SELECT expiry, both_, close_ok, same_close FROM checks WHERE both_ > 0")
+        db.execute("SELECT expiry, strike, ot FROM checks WHERE both_ > 0 AND bias_pct IS NULL")
+    )
+    for e, k, ot in rows:
+        theirs = {
+            ts: c
+            for ts, c in db.execute(
+                "SELECT ts, c FROM pending WHERE expiry = ? AND strike = ? AND ot = ?", (e, k, ot)
+            )
+        }
+        if not theirs:
+            continue
+        r = compare(our_closes(db, e, k, ot), theirs)
+        db.execute(
+            "UPDATE checks SET bias_rs = ?, bias_pct = ? "
+            "WHERE expiry = ? AND strike = ? AND ot = ?",
+            (r["bias_rs"], r["bias_pct"], e, k, ot),
+        )
+        n += 1
+    db.commit()
+    return n
+
+
+def trust_summary(db: sqlite3.Connection) -> dict[str, Any]:
+    migrate(db)
+    rows = list(
+        db.execute(
+            "SELECT expiry, both_, close_ok, same_close, bias_rs, bias_pct FROM checks "
+            "WHERE both_ > 0"
+        )
     )
     years = {r[0][:4] for r in rows}
     both = sum(r[1] for r in rows)
@@ -377,11 +421,23 @@ def trust_summary(db: sqlite3.Connection) -> dict[str, Any]:
     same = sum(r[3] for r in rows)
     good = sum(1 for r in rows if r[1] and r[2] / r[1] >= 0.9)
     match = ok / both if both else 0.0
+    with_bias = [r for r in rows if r[5] is not None]
+    wb = sum(r[1] for r in with_bias)
+    bias_pct = sum(r[5] * r[1] for r in with_bias) / wb if wb else None
+    bias_rs = sum(r[4] * r[1] for r in with_bias) / wb if wb else None
+    by_year: dict[str, float] = {}
+    for y in sorted(years):
+        yr = [r for r in with_bias if r[0][:4] == y]
+        n = sum(r[1] for r in yr)
+        if n:
+            by_year[y] = round(sum(r[5] * r[1] for r in yr) / n, 5)
+    unbiased = bias_pct is None or abs(bias_pct) <= TRUST_MAX_BIAS
     trusted = (
         len(rows) >= TRUST_MIN_CONTRACTS
         and len(years) >= TRUST_MIN_YEARS
         and match >= TRUST_MIN_MATCH
         and good >= 0.9 * len(rows)
+        and unbiased
     )
     return {
         "contracts": len(rows),
@@ -390,6 +446,10 @@ def trust_summary(db: sqlite3.Connection) -> dict[str, Any]:
         "match": round(match, 4),
         "identical": round(same / both, 4) if both else 0.0,
         "contracts_90pct": good,
+        "bias_rs": None if bias_rs is None else round(bias_rs, 3),
+        "bias_pct": None if bias_pct is None else round(bias_pct, 5),
+        "bias_by_year": by_year,
+        "unbiased": unbiased,
         "trusted": trusted,
         "need": max(0, TRUST_MIN_CONTRACTS - len(rows)),
     }
