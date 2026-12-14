@@ -226,3 +226,30 @@ def test_idle_years_count_against_four_of_five() -> None:
     out = ev.evaluate(data, results, disc_end=dt.date(2024, 6, 30), val_end=dt.date(2025, 3, 31))
     assert out["confirmed_in_validation"] > 0
     assert out["level_a_or_b"] == 0
+
+
+def test_luck_check_and_combined_view() -> None:
+    days = [dt.date(2022, 1, 3) + dt.timedelta(days=j) for j in range(1900)]
+    days = [d for d in days if d.weekday() < 5]
+    n = len(days)
+    data = md.MinerData(
+        md.Minute(), days, [0] * n, [0] * n, [1] * n, [None] * n, [None] * n, [None] * n
+    )
+    results = []
+    for di in range(n):
+        good = Event(len(results), 15, "hammer", 1, di, 0, 1, 100.0, 90.0, 10.0, ("pdl",), (), 1)
+        results.append(
+            ev.Result(
+                good, [(300.0 if di % 2 else -100.0, 1.0)] * len(VARIANTS), [5] * len(VARIANTS)
+            )
+        )
+        bad = Event(len(results), 15, "hammer", 1, di, 0, 1, 100.0, 90.0, 10.0, ("pdh",), (), 1)
+        results.append(ev.Result(bad, [(-150.0, -1.0)] * len(VARIANTS), [5] * len(VARIANTS)))
+    real = ev.evaluate(data, results)
+    assert real["level_a_or_b"] > 0
+    # shuffled: the 'pdl' label no longer picks the winning trades
+    assert ev.luck_check(data, results, 2) == [0, 0]
+    one = [s for s in real["survivors"] if s.lots == 1]
+    pf = ev.portfolio(one, results, data)
+    assert pf["trades"] == sum(s.all.n for s in one) and pf["max_open_at_once"] >= 1
+    assert pf["net"] == round(sum(s.all.net for s in one))

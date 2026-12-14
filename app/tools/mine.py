@@ -42,6 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--tfs", default="5,15,30,60", help="candle sizes in minutes")
     ap.add_argument("--max", type=int, default=50, help="survivors kept per lot size")
     ap.add_argument("--on-server", action="store_true", help="allow it on the trading server")
+    ap.add_argument("--luck", type=int, default=3, help="luck-check runs on shuffled outcomes")
     a = ap.parse_args(argv)
     now = dt.datetime.now(IST)
     from app.config.loader import REPO_ROOT, load_config
@@ -86,18 +87,27 @@ def main(argv: list[str] | None = None) -> int:
     for n, e in enumerate(sorted(found.events, key=lambda x: x.entry_idx)):
         pts = found.trail[e.tf].get(e.day, [])
         bars = pricer.bars(e)
-        row = []
+        row, exits = [], []
         for v in VARIANTS:
             o = simulate(e, data, pts, v)
             row.append((pricer.rupees(e, o, bars), o.r))
+            exits.append(o.legs[-1].idx)
         priced += row[0][0] is not None
-        results.append(ev_mod.Result(e, row))
+        results.append(ev_mod.Result(e, row, exits))
         if n and n % 20000 == 0:
             print(f"  exits simulated for {n:,} events", flush=True)
     print(f"  priced with real option candles: {priced:,} of {len(results):,}", flush=True)
     print("Scoring every setup x exit (discovery -> validation -> test) ...", flush=True)
     ev = ev_mod.evaluate(data, results, max_out=a.max)
     surv = ev["survivors"]
+    luck: list[int] = []
+    if a.luck > 0:
+        print(f"Luck check: the same search on shuffled outcomes, {a.luck} times ...", flush=True)
+        luck = ev_mod.luck_check(data, results, a.luck)
+    combined = {
+        "1_lot": ev_mod.portfolio([s for s in surv if s.lots == 1], results, data),
+        "2_lots": ev_mod.portfolio([s for s in surv if s.lots == 2], results, data),
+    }
     summary = {
         "from": str(a.a),
         "period": f"{data.days[0]} .. {data.days[-1]}",
@@ -116,6 +126,8 @@ def main(argv: list[str] | None = None) -> int:
         "kept_1_lot": sum(1 for s in surv if s.lots == 1),
         "kept_2_lots": sum(1 for s in surv if s.lots == 2),
         "level_b": sum(1 for s in surv if s.level == "B"),
+        "luck_check_level_a_or_b": luck,
+        "combined": combined,
         "elapsed_s": round(time.monotonic() - t0),
     }
     stamp = now.strftime("%Y%m%d_%H%M")
@@ -126,6 +138,17 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps({"summary": summary, "survivors": report.specs(ev)}, indent=1), encoding="utf-8"
     )
     print(json.dumps(summary, indent=1))
+    if luck:
+        avg = sum(luck) / len(luck)
+        print(
+            f"\nLuck check: {ev['level_a_or_b']} Level A/B setups found; on shuffled outcomes "
+            f"{luck} (average {avg:.0f}). "
+            + (
+                "Clearly more than luck."
+                if ev["level_a_or_b"] >= 3 * max(avg, 1)
+                else "NOT clearly more than luck: treat the list with suspicion."
+            )
+        )
     print("\nTop setups (1 lot, full trailing run):")
     for s in [x for x in surv if x.lots == 1][:10]:
         r = s.row()

@@ -112,6 +112,7 @@ class Result:
 
     event: Event
     by_variant: list[tuple[float | None, float]]
+    exit_idx: list[int] = field(default_factory=list)  # last exit minute per variant
 
 
 @dataclass
@@ -161,8 +162,10 @@ def evaluate(
     disc_end: dt.date = DISCOVERY_END,
     val_end: dt.date = VALIDATION_END,
     max_out: int = 50,
+    light: bool = False,
 ) -> dict[str, Any]:
-    """Score every key x exit; return survivors, exit comparison and the search size."""
+    """Score every key x exit; return survivors, exit comparison and the search size
+    (`light`: only the counts, for the luck check)."""
     members: dict[str, list[int]] = defaultdict(list)  # key -> result indices
     seen: set[tuple[str, int]] = set()
     for ri, res in enumerate(results):
@@ -193,6 +196,12 @@ def evaluate(
                 continue
             cands.append(_survivor(key, vi, idxs, results, data, periods))
     passed = [c for c in cands if c.level in ("A", "B")]
+    if light:
+        return {
+            "tested": tested,
+            "confirmed_in_validation": len(cands),
+            "level_a_or_b": len(passed),
+        }
     passed.sort(key=lambda s: -s.score)
     kept: list[Survivor] = []
     for lots in (1, 2):
@@ -336,3 +345,95 @@ def pattern_table(results: list[Result], data: MinerData) -> list[dict[str, Any]
                 }
             )
     return out
+
+
+def shuffled(
+    results: list[Result], data: MinerData, seed: int, disc_end: dt.date, val_end: dt.date
+) -> list[Result]:
+    """The luck check's input: each event keeps its setup labels but gets the outcome of a
+    random other event of the same timeframe, direction and period. Whatever passes on
+    this passed by chance, so the real run must find clearly more."""
+    import random
+
+    rng = random.Random(seed)  # noqa: S311 - research shuffle, not security
+    groups: dict[tuple[int, int, int], list[int]] = defaultdict(list)
+    for i, r in enumerate(results):
+        e = r.event
+        groups[(e.tf, e.direction, split_of(data.days[e.day], disc_end, val_end))].append(i)
+    out: list[Result] = list(results)
+    for idxs in groups.values():
+        perm = idxs[:]
+        rng.shuffle(perm)
+        for a, b in zip(idxs, perm, strict=True):
+            out[a] = Result(results[a].event, results[b].by_variant, results[b].exit_idx)
+    return out
+
+
+def luck_check(
+    data: MinerData,
+    results: list[Result],
+    runs: int,
+    disc_end: dt.date = DISCOVERY_END,
+    val_end: dt.date = VALIDATION_END,
+) -> list[int]:
+    """Level A/B counts on shuffled outcomes, one per run."""
+    return [
+        evaluate(
+            data,
+            shuffled(results, data, seed, disc_end, val_end),
+            disc_end=disc_end,
+            val_end=val_end,
+            light=True,
+        )["level_a_or_b"]
+        for seed in range(runs)
+    ]
+
+
+def portfolio(survivors: list[Survivor], results: list[Result], data: MinerData) -> dict[str, Any]:
+    """All the given setups traded together (each its own trades, 1 position per setup):
+    rupees per day, drawdown, and how many positions were open at once."""
+    if not survivors:
+        return {}
+    by_day: dict[int, float] = defaultdict(float)
+    spans: list[tuple[int, int]] = []
+    n = 0
+    for s in survivors:
+        vi = VARIANTS.index(s.variant)
+        mult = s.lots  # rupees are per lot: a 2-lot setup trades 2 lots
+        for ri in s.event_ids:
+            rs = results[ri].by_variant[vi][0]
+            if rs is None:
+                continue
+            e = results[ri].event
+            by_day[e.day] += rs * mult
+            n += 1
+            ex = results[ri].exit_idx[vi] if results[ri].exit_idx else e.entry_idx
+            spans.append((e.entry_idx, ex))
+    eq = peak = dd = 0.0
+    yearly: dict[str, float] = defaultdict(float)
+    for di in sorted(by_day):
+        eq += by_day[di]
+        peak = max(peak, eq)
+        dd = max(dd, peak - eq)
+        yearly[year_bucket(data.days[di])] += by_day[di]
+    pts = sorted(
+        [(a, 1) for a, _ in spans] + [(b, -1) for _, b in spans], key=lambda x: (x[0], x[1])
+    )
+    cur = most = 0
+    for _, k in pts:
+        cur += k
+        most = max(most, cur)
+    vals = list(by_day.values())
+    return {
+        "setups": len(survivors),
+        "trades": n,
+        "days_traded": len(vals),
+        "winning_days": sum(1 for v in vals if v > 0),
+        "losing_days": sum(1 for v in vals if v <= 0),
+        "net": round(sum(vals)),
+        "per_year": {k: round(v) for k, v in sorted(yearly.items())},
+        "best_day": round(max(vals)),
+        "worst_day": round(min(vals)),
+        "max_drawdown": round(dd),
+        "max_open_at_once": most,
+    }
