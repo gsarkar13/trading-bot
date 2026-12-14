@@ -250,7 +250,10 @@ def _survivor(
         ids.append(ri)
     variant = VARIANTS[vi]
     lots = 2 if "+half" in variant else 1
-    n_years = max(1, len(years))
+    # the years the history spans, not only those the setup traded in: a setup idle for
+    # whole years must not pass "4 of 5 years" with 3 of 3
+    span = {year_bucket(d) for d in days}
+    n_years = max(1, len(span))
     yearly_avg = total.net / n_years
     good_years = sum(1 for s in years.values() if s.n >= 5 and s.net > 0)
     level = "-"
@@ -259,7 +262,7 @@ def _survivor(
         and total.pf >= PF_ALL
         and all(p.exp > 0 for p in periods)
         and periods[2].n >= MIN_TEST
-        and good_years >= min(4, len(years))
+        and good_years >= min(4, len(span))
         and dd <= max(yearly_avg, 0.0)
     ):
         level = "B" if total.win >= WIN_B else "A"

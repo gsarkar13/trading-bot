@@ -20,6 +20,21 @@ from pathlib import Path
 from app.core.timeutil import IST
 
 
+def refused(role: str, on_server: bool, now: dt.datetime) -> str | None:
+    """On the trading server: only with --on-server, and never 08:30-15:45 on a weekday
+    (it needs a few GB of memory; the engine comes first)."""
+    if role != "execution":
+        return None
+    if not on_server:
+        return (
+            "This needs a few GB of memory: run it on the laptop (research node). "
+            "On the trading server only with --on-server, after 15:45."
+        )
+    if now.weekday() < 5 and dt.time(8, 30) <= now.time() <= dt.time(15, 45):
+        return "Not on the trading server between 08:30 and 15:45 on a weekday: run it after 15:45."
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="algo-tool mine", description=__doc__)
     ap.add_argument("--from", dest="a", type=dt.date.fromisoformat, default=dt.date(2021, 11, 17))
@@ -32,11 +47,9 @@ def main(argv: list[str] | None = None) -> int:
     from app.config.loader import REPO_ROOT, load_config
 
     cfg = load_config()
-    if cfg.instance.instance_role.value == "execution" and not a.on_server:
-        print(
-            "This needs a few GB of memory: run it on the laptop (research node). "
-            "On the trading server only with --on-server, after 15:45."
-        )
+    why = refused(cfg.instance.instance_role.value, a.on_server, now)
+    if why:
+        print(why)
         return 2
     b = a.b or now.date() - dt.timedelta(days=1)
     t0 = time.monotonic()

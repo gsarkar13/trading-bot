@@ -196,3 +196,33 @@ def test_scoring_one_trade_per_setup_per_day_and_periods() -> None:
     assert best.all.n == 900  # one per day
     assert best.level == "A" and best.all.win == pytest.approx(0.5)
     assert {s.lots for s in out["survivors"]} == {1, 2}
+
+
+def test_mine_refuses_the_trading_server_in_market_hours() -> None:
+    from app.tools.mine import refused
+
+    mon_noon = dt.datetime(2026, 12, 14, 12, 0, tzinfo=IST)
+    mon_eve = dt.datetime(2026, 12, 14, 16, 0, tzinfo=IST)
+    assert refused("research", False, mon_noon) is None  # laptop: any time
+    assert refused("execution", False, mon_eve)  # server needs --on-server
+    assert refused("execution", True, mon_noon)  # and never in market hours
+    assert refused("execution", True, mon_eve) is None
+
+
+def test_idle_years_count_against_four_of_five() -> None:
+    """A setup that trades (profitably) in only 3 of the history's 5 years is not Level A."""
+    days = [dt.date(2022, 1, 3) + dt.timedelta(days=j) for j in range(1900)]
+    days = [d for d in days if d.weekday() < 5]
+    n = len(days)
+    data = md.MinerData(
+        md.Minute(), days, [0] * n, [0] * n, [1] * n, [None] * n, [None] * n, [None] * n
+    )
+    results = []
+    for di, d in enumerate(days):
+        if d.year not in (2023, 2024, 2025):
+            continue
+        e = Event(len(results), 15, "hammer", 1, di, 0, 1, 100.0, 90.0, 10.0, (), (), 1)
+        results.append(ev.Result(e, [(300.0 if di % 2 else -100.0, 1.0)] * len(VARIANTS)))
+    out = ev.evaluate(data, results, disc_end=dt.date(2024, 6, 30), val_end=dt.date(2025, 3, 31))
+    assert out["confirmed_in_validation"] > 0
+    assert out["level_a_or_b"] == 0
