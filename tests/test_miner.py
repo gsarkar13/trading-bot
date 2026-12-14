@@ -248,8 +248,30 @@ def test_luck_check_and_combined_view() -> None:
     real = ev.evaluate(data, results)
     assert real["level_a_or_b"] > 0
     # shuffled: the 'pdl' label no longer picks the winning trades
-    assert ev.luck_check(data, results, 2) == [0, 0]
+    luck = ev.luck_check(data, results, 2)
+    assert luck == [[], []]
+    rows, bar = ev.strictness(real["t_values"], luck)
+    assert bar is not None and rows[0]["real"] == real["level_a_or_b"]
+    rows, bar = ev.strictness([2.1, 2.2], [[2.0, 2.5, 3.1], [2.4]])
+    assert bar is None  # real never clearly beats luck
     one = [s for s in real["survivors"] if s.lots == 1]
     pf = ev.portfolio(one, results, data)
     assert pf["trades"] == sum(s.all.n for s in one) and pf["max_open_at_once"] >= 1
     assert pf["net"] == round(sum(s.all.net for s in one))
+
+
+def test_same_minute_trades_count_as_open() -> None:
+    days = [dt.date(2024, 1, 1)]
+    data = md.MinerData(md.Minute(), days, [0], [0], [1], [None], [None], [None])
+    results = [
+        ev.Result(
+            Event(0, 5, "hammer", 1, 0, 0, 10, 100.0, 90.0, 10.0, (), (), 1), [(50.0, 1.0)], [10]
+        ),
+        ev.Result(
+            Event(1, 5, "hammer", 1, 0, 0, 10, 100.0, 90.0, 10.0, (), (), 1), [(50.0, 1.0)], [12]
+        ),
+    ]
+    s = ev.Survivor(
+        "5m|hammer|*|*", ev.VARIANTS[0], 1, "A", 0.0, ev.Stats(), [], {}, {}, 0.0, 0.0, 0.0, [0, 1]
+    )
+    assert ev.portfolio([s], results, data)["max_open_at_once"] == 2
