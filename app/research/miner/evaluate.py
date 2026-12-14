@@ -465,8 +465,10 @@ def portfolio(survivors: list[Survivor], results: list[Result], data: MinerData)
         peak = max(peak, eq)
         dd = max(dd, peak - eq)
         yearly[year_bucket(data.days[di])] += by_day[di]
+    # entries before exits in the same minute: a trade in and out within one minute, or one
+    # leaving as another arrives, was still open in that minute
     pts = sorted(
-        [(a, 1) for a, _ in spans] + [(b, -1) for _, b in spans], key=lambda x: (x[0], x[1])
+        [(a, 1) for a, _ in spans] + [(b, -1) for _, b in spans], key=lambda x: (x[0], -x[1])
     )
     cur = most = 0
     for _, k in pts:

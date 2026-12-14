@@ -258,3 +258,20 @@ def test_luck_check_and_combined_view() -> None:
     pf = ev.portfolio(one, results, data)
     assert pf["trades"] == sum(s.all.n for s in one) and pf["max_open_at_once"] >= 1
     assert pf["net"] == round(sum(s.all.net for s in one))
+
+
+def test_same_minute_trades_count_as_open() -> None:
+    days = [dt.date(2024, 1, 1)]
+    data = md.MinerData(md.Minute(), days, [0], [0], [1], [None], [None], [None])
+    results = [
+        ev.Result(
+            Event(0, 5, "hammer", 1, 0, 0, 10, 100.0, 90.0, 10.0, (), (), 1), [(50.0, 1.0)], [10]
+        ),
+        ev.Result(
+            Event(1, 5, "hammer", 1, 0, 0, 10, 100.0, 90.0, 10.0, (), (), 1), [(50.0, 1.0)], [12]
+        ),
+    ]
+    s = ev.Survivor(
+        "5m|hammer|*|*", ev.VARIANTS[0], 1, "A", 0.0, ev.Stats(), [], {}, {}, 0.0, 0.0, 0.0, [0, 1]
+    )
+    assert ev.portfolio([s], results, data)["max_open_at_once"] == 2
