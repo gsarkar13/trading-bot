@@ -283,6 +283,10 @@ Edit `config/calendar/events.yaml` (date, name, optional from/to IST), then
 6. Expiries (D125): `sudo algo-tool dhan_import --expiries` lists each year's NIFTY expiry
    dates, the ones moved by a holiday, and any day where the weekday rule or the option prices
    disagree. Backtests use this list.
+7. Setup miner (D126), on the laptop only: `.venv\Scripts\python -m app.tools.mine` (a few
+   minutes; the first run also reads the option volume, which takes longer). Writes
+   `reports\miner\miner_<dates>_<stamp>.xlsx` (Summary, 1 lot, 2 lots, Day types, Years,
+   Exits overall, Formations, Read me) and a `.json` of the surviving setups.
 
 ## 3.11 The app on your phone and laptop (D120)
 

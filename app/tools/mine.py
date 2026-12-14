@@ -1,0 +1,137 @@
+# ruff: noqa: E501
+"""Setup miner (D126): find chart setups that held up over the whole NIFTY history.
+
+    algo-tool mine                          # whole history, all timeframes
+    algo-tool mine --from 2021-11-17 --tfs 15,30
+
+Heavy: run it on the laptop (research node), not on the trading server during market
+hours. Writes reports/miner/miner_<from>_<to>_<stamp>.xlsx and a .json of the survivors.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import sys
+import time
+from pathlib import Path
+
+from app.core.timeutil import IST
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="algo-tool mine", description=__doc__)
+    ap.add_argument("--from", dest="a", type=dt.date.fromisoformat, default=dt.date(2021, 11, 17))
+    ap.add_argument("--to", dest="b", type=dt.date.fromisoformat, default=None)
+    ap.add_argument("--tfs", default="5,15,30,60", help="candle sizes in minutes")
+    ap.add_argument("--max", type=int, default=50, help="survivors kept per lot size")
+    ap.add_argument("--on-server", action="store_true", help="allow it on the trading server")
+    a = ap.parse_args(argv)
+    now = dt.datetime.now(IST)
+    from app.config.loader import REPO_ROOT, load_config
+
+    cfg = load_config()
+    if cfg.instance.instance_role.value == "execution" and not a.on_server:
+        print(
+            "This needs a few GB of memory: run it on the laptop (research node). "
+            "On the trading server only with --on-server, after 15:45."
+        )
+        return 2
+    b = a.b or now.date() - dt.timedelta(days=1)
+    t0 = time.monotonic()
+    from app.db.session import make_engine
+    from app.research import dhan_options as dh
+    from app.research.costs import ChargesTable
+    from app.research.miner import data as md
+    from app.research.miner import evaluate as ev_mod
+    from app.research.miner import report
+    from app.research.miner.events import find_events
+    from app.research.miner.exits import VARIANTS, simulate
+    from app.research.miner.pricing import Pricer
+
+    eng = make_engine(cfg.database.url, cfg.database.sqlite_busy_timeout_ms)
+    print(
+        f"Loading NIFTY {a.a} .. {b} and the option volume (first run: a few minutes) ...",
+        flush=True,
+    )
+    data = md.load(eng, a.a, b)
+    print(f"  {len(data.days)} days, {len(data.m):,} minutes", flush=True)
+    tfs = tuple(int(x) for x in a.tfs.split(","))
+    found = find_events(data, tfs)
+    print(f"Formations and level breaks found: {len(found.events):,}", flush=True)
+    store = dh.open_store() if dh.trusted() else None
+    if store is None:
+        print("  option history not trusted / missing: rupees cannot be computed")
+    rc = cfg.research
+    extra = rc.costs["NIFTY"].half_spread_points + rc.slippage_ticks_per_side * rc.option_tick
+    pricer = Pricer(
+        data, store, ChargesTable(REPO_ROOT / "config" / "charges.yaml"), extra, rc.execution_broker
+    )
+    results: list[ev_mod.Result] = []
+    priced = 0
+    for n, e in enumerate(sorted(found.events, key=lambda x: x.entry_idx)):
+        pts = found.trail[e.tf].get(e.day, [])
+        bars = pricer.bars(e)
+        row = []
+        for v in VARIANTS:
+            o = simulate(e, data, pts, v)
+            row.append((pricer.rupees(e, o, bars), o.r))
+        priced += row[0][0] is not None
+        results.append(ev_mod.Result(e, row))
+        if n and n % 20000 == 0:
+            print(f"  exits simulated for {n:,} events", flush=True)
+    print(f"  priced with real option candles: {priced:,} of {len(results):,}", flush=True)
+    print("Scoring every setup x exit (discovery -> validation -> test) ...", flush=True)
+    ev = ev_mod.evaluate(data, results, max_out=a.max)
+    surv = ev["survivors"]
+    summary = {
+        "from": str(a.a),
+        "period": f"{data.days[0]} .. {data.days[-1]}",
+        "trading_days": len(data.days),
+        "timeframes": list(tfs),
+        "events": len(results),
+        "priced_with_real_options": priced,
+        "periods": {
+            "discovery": f"{data.days[0]} .. {ev_mod.DISCOVERY_END}",
+            "validation": f"{ev_mod.DISCOVERY_END + dt.timedelta(days=1)} .. {ev_mod.VALIDATION_END}",
+            "test": f"{ev_mod.VALIDATION_END + dt.timedelta(days=1)} .. {data.days[-1]}",
+        },
+        "tested": ev["tested"],
+        "confirmed_in_validation": ev["confirmed_in_validation"],
+        "level_a_or_b": ev["level_a_or_b"],
+        "kept_1_lot": sum(1 for s in surv if s.lots == 1),
+        "kept_2_lots": sum(1 for s in surv if s.lots == 2),
+        "level_b": sum(1 for s in surv if s.level == "B"),
+        "elapsed_s": round(time.monotonic() - t0),
+    }
+    stamp = now.strftime("%Y%m%d_%H%M")
+    out = Path("reports") / "miner"
+    xlsx = report.write(out / f"miner_{data.days[0]}_{data.days[-1]}_{stamp}.xlsx", summary, ev)
+    js = out / f"miner_{data.days[0]}_{data.days[-1]}_{stamp}.json"
+    js.write_text(
+        json.dumps({"summary": summary, "survivors": report.specs(ev)}, indent=1), encoding="utf-8"
+    )
+    print(json.dumps(summary, indent=1))
+    print("\nTop setups (1 lot, full trailing run):")
+    for s in [x for x in surv if x.lots == 1][:10]:
+        r = s.row()
+        print(
+            f"  {s.level} {s.key} / {s.variant}: {r['all_trades']} trades, "
+            f"Rs {r['all_per_trade']}/trade, win {r['all_win_rate']:.0%}, PF {r['all_profit_factor']}, "
+            f"test Rs {r['test_per_trade']}, days: {r['good_day_types']}"
+        )
+    print("\nTop setups (2 lots, half booked, rest trailed):")
+    for s in [x for x in surv if x.lots == 2][:10]:
+        r = s.row()
+        print(
+            f"  {s.level} {s.key} / {s.variant}: {r['all_trades']} trades, "
+            f"Rs {r['all_per_trade']}/lot/trade, win {r['all_win_rate']:.0%}, PF {r['all_profit_factor']}, "
+            f"test Rs {r['test_per_trade']}, days: {r['good_day_types']}"
+        )
+    print(f"\nSpreadsheet: {xlsx}\nSurvivors:   {js}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
