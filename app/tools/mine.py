@@ -98,12 +98,17 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  exits simulated for {n:,} events", flush=True)
     print(f"  priced with real option candles: {priced:,} of {len(results):,}", flush=True)
     print("Scoring every setup x exit (discovery -> validation -> test) ...", flush=True)
-    ev = ev_mod.evaluate(data, results, max_out=a.max)
-    surv = ev["survivors"]
-    luck: list[int] = []
+    real_t = ev_mod.evaluate(data, results, light=True)["t_values"]
+    rows: list[dict[str, object]] = []
+    min_t: float | None = 0.0
     if a.luck > 0:
-        print(f"Luck check: the same search on shuffled outcomes, {a.luck} times ...", flush=True)
-        luck = ev_mod.luck_check(data, results, a.luck)
+        print(
+            f"Luck check: the same search on day-shuffled outcomes, {a.luck} times ...", flush=True
+        )
+        rows, min_t = ev_mod.strictness(real_t, ev_mod.luck_check(data, results, a.luck))
+    # only setups above the bar where the real search clearly beats chance (none if no bar does)
+    ev = ev_mod.evaluate(data, results, max_out=a.max, min_t=min_t if min_t is not None else 1e9)
+    surv = ev["survivors"]
     combined = {
         "1_lot": ev_mod.portfolio([s for s in surv if s.lots == 1], results, data),
         "2_lots": ev_mod.portfolio([s for s in surv if s.lots == 2], results, data),
@@ -126,7 +131,8 @@ def main(argv: list[str] | None = None) -> int:
         "kept_1_lot": sum(1 for s in surv if s.lots == 1),
         "kept_2_lots": sum(1 for s in surv if s.lots == 2),
         "level_b": sum(1 for s in surv if s.level == "B"),
-        "luck_check_level_a_or_b": luck,
+        "luck_check": rows,
+        "min_t_used": min_t,
         "combined": combined,
         "elapsed_s": round(time.monotonic() - t0),
     }
@@ -138,16 +144,17 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps({"summary": summary, "survivors": report.specs(ev)}, indent=1), encoding="utf-8"
     )
     print(json.dumps(summary, indent=1))
-    if luck:
-        avg = sum(luck) / len(luck)
-        print(
-            f"\nLuck check: {ev['level_a_or_b']} Level A/B setups found; on shuffled outcomes "
-            f"{luck} (average {avg:.0f}). "
-            + (
-                "Clearly more than luck."
-                if ev["level_a_or_b"] >= 3 * max(avg, 1)
-                else "NOT clearly more than luck: treat the list with suspicion."
+    if rows:
+        print("\nLuck check (Level A/B setups at each t-statistic bar; real vs day-shuffled):")
+        for r in rows:
+            print(
+                f"  t >= {r['min_t']:<4}  real {r['real']:>4}   luck {r['luck']} "
+                f"(avg {r['luck_avg']})  {'<- beats luck' if r['beats_luck'] else ''}"
             )
+        print(
+            f"Kept: setups with t >= {min_t}."
+            if min_t is not None
+            else "No bar beats luck: nothing is kept. The candle/level setups found are chance."
         )
     print("\nTop setups (1 lot, full trailing run):")
     for s in [x for x in surv if x.lots == 1][:10]:

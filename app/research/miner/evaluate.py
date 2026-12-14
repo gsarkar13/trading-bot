@@ -62,10 +62,12 @@ class Stats:
     wins: int = 0
     gross_win: float = 0.0
     gross_loss: float = 0.0
+    ss: float = 0.0  # sum of squares, for the t-statistic
 
     def add(self, x: float) -> None:
         self.n += 1
         self.net += x
+        self.ss += x * x
         if x > 0:
             self.wins += 1
             self.gross_win += x
@@ -75,6 +77,15 @@ class Stats:
     @property
     def exp(self) -> float:
         return self.net / self.n if self.n else 0.0
+
+    @property
+    def t(self) -> float:
+        """How many standard errors the average trade is above zero (about 2 = could be
+        luck once in 40 tries; with hundreds of thousands of tries, far more is needed)."""
+        if self.n < 2:
+            return 0.0
+        var = (self.ss - self.net * self.net / self.n) / (self.n - 1)
+        return self.exp / (var / self.n) ** 0.5 if var > 0 else 0.0
 
     @property
     def pf(self) -> float:
@@ -103,6 +114,7 @@ class Stats:
             "win_rate": round(self.win, 3),
             "profit_factor": round(self.pf, 2),
             "avg_win_to_loss": round(self.payoff, 2),
+            "t_stat": round(self.t, 2),
         }
 
 
@@ -163,6 +175,7 @@ def evaluate(
     val_end: dt.date = VALIDATION_END,
     max_out: int = 50,
     light: bool = False,
+    min_t: float = 0.0,
 ) -> dict[str, Any]:
     """Score every key x exit; return survivors, exit comparison and the search size
     (`light`: only the counts, for the luck check)."""
@@ -196,12 +209,15 @@ def evaluate(
                 continue
             cands.append(_survivor(key, vi, idxs, results, data, periods))
     passed = [c for c in cands if c.level in ("A", "B")]
+    t_values = [c.all.t for c in passed]
     if light:
         return {
             "tested": tested,
             "confirmed_in_validation": len(cands),
             "level_a_or_b": len(passed),
+            "t_values": t_values,
         }
+    passed = [c for c in passed if c.all.t >= min_t]
     passed.sort(key=lambda s: -s.score)
     kept: list[Survivor] = []
     for lots in (1, 2):
@@ -222,7 +238,8 @@ def evaluate(
     return {
         "tested": tested,
         "confirmed_in_validation": len(cands),
-        "level_a_or_b": len(passed),
+        "level_a_or_b": len(t_values),
+        "t_values": t_values,
         "survivors": kept,
         "exits": exit_comparison(results, data, disc_end, val_end),
         "patterns": pattern_table(results, data),
@@ -350,22 +367,31 @@ def pattern_table(results: list[Result], data: MinerData) -> list[dict[str, Any]
 def shuffled(
     results: list[Result], data: MinerData, seed: int, disc_end: dt.date, val_end: dt.date
 ) -> list[Result]:
-    """The luck check's input: each event keeps its setup labels but gets the outcome of a
-    random other event of the same timeframe, direction and period. Whatever passes on
-    this passed by chance, so the real run must find clearly more."""
+    """The luck check's input. Whole days are swapped: every event of a day takes the
+    outcomes of the events of another random day (same timeframe, direction and period),
+    so trend days stay trend days and same-day trades stay alike, but a setup's labels no
+    longer point at its own trades. Whatever passes on this passed by chance."""
     import random
 
     rng = random.Random(seed)  # noqa: S311 - research shuffle, not security
-    groups: dict[tuple[int, int, int], list[int]] = defaultdict(list)
+    groups: dict[tuple[int, int, int], dict[int, list[int]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
     for i, r in enumerate(results):
         e = r.event
-        groups[(e.tf, e.direction, split_of(data.days[e.day], disc_end, val_end))].append(i)
+        g = (e.tf, e.direction, split_of(data.days[e.day], disc_end, val_end))
+        groups[g][e.day].append(i)
     out: list[Result] = list(results)
-    for idxs in groups.values():
-        perm = idxs[:]
-        rng.shuffle(perm)
-        for a, b in zip(idxs, perm, strict=True):
-            out[a] = Result(results[a].event, results[b].by_variant, results[b].exit_idx)
+    for by_day in groups.values():
+        days = list(by_day)
+        donors = days[:]
+        rng.shuffle(donors)
+        for d, dd in zip(days, donors, strict=True):
+            src = by_day[dd][:]
+            rng.shuffle(src)  # which of the donor day's trades: random too
+            for j, a in enumerate(by_day[d]):
+                b = src[j % len(src)]
+                out[a] = Result(results[a].event, results[b].by_variant, results[b].exit_idx)
     return out
 
 
@@ -375,8 +401,8 @@ def luck_check(
     runs: int,
     disc_end: dt.date = DISCOVERY_END,
     val_end: dt.date = VALIDATION_END,
-) -> list[int]:
-    """Level A/B counts on shuffled outcomes, one per run."""
+) -> list[list[float]]:
+    """t-statistics of the Level A/B setups found on shuffled outcomes, one list per run."""
     return [
         evaluate(
             data,
@@ -384,9 +410,32 @@ def luck_check(
             disc_end=disc_end,
             val_end=val_end,
             light=True,
-        )["level_a_or_b"]
+        )["t_values"]
         for seed in range(runs)
     ]
+
+
+THRESHOLDS = (0.0, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0)
+
+
+def strictness(
+    real: list[float], luck: list[list[float]]
+) -> tuple[list[dict[str, Any]], float | None]:
+    """Real vs luck counts at rising t-statistic bars, and the lowest bar at which the real
+    search clearly beats chance (>= 5 setups, >= 3x the luck average and above every luck
+    run), or None when no bar does."""
+    rows, chosen = [], None
+    for th in THRESHOLDS:
+        r = sum(1 for t in real if t >= th)
+        lk = [sum(1 for t in run if t >= th) for run in luck]
+        avg = sum(lk) / len(lk) if lk else 0.0
+        ok = r >= 5 and r >= 3 * avg and (not lk or r > max(lk))
+        rows.append(
+            {"min_t": th, "real": r, "luck": lk, "luck_avg": round(avg, 1), "beats_luck": ok}
+        )
+        if ok and chosen is None:
+            chosen = th
+    return rows, chosen
 
 
 def portfolio(survivors: list[Survivor], results: list[Result], data: MinerData) -> dict[str, Any]:
