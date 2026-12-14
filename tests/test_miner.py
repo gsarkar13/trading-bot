@@ -1,0 +1,198 @@
+"""Setup miner (D126): patterns, day types, exits, option rupees, scoring."""
+
+from __future__ import annotations
+
+import datetime as dt
+from collections import deque
+from typing import Any
+
+import pytest
+
+from app.core.timeutil import IST
+from app.data.bars import Bar
+from app.research.miner import data as md
+from app.research.miner import evaluate as ev
+from app.research.miner.events import Candle, Event, TfPoint, find_events, patterns
+from app.research.miner.exits import VARIANTS, simulate
+from app.research.miner.pricing import LOT, Pricer
+
+D = dt.date(2025, 3, 3)  # a Monday
+
+
+def k(o: float, h: float, lo: float, c: float) -> Candle:
+    return Candle(o, h, lo, c, 0.0, 0)
+
+
+def names(last: list[Candle], atr: float = 10.0) -> set[str]:
+    return {n for n, _, _ in patterns(deque(last, maxlen=5), atr)}
+
+
+def test_hammer_engulfing_and_stars() -> None:
+    assert "hammer" in names([k(100, 101, 90, 100.8)])
+    assert "shooting_star" in names([k(100, 110, 99, 99.2)])
+    assert "engulfing_bull" in names([k(105, 106, 99, 100), k(99.5, 108, 99, 106)])
+    assert "engulfing_bear" in names([k(100, 106, 99, 105), k(105.5, 106, 97, 99)])
+    star = [k(110, 111, 100, 101), k(100.5, 101.5, 99, 100.8), k(101, 109, 100.5, 108)]
+    assert "morning_star" in names(star)
+    assert "inside_break_up" in names(
+        [k(100, 110, 95, 104), k(103, 108, 97, 105), k(105, 112, 104, 111)]
+    )
+
+
+def minutes(day: dt.date, closes: list[float], start: int = 555) -> list[Bar]:
+    out = []
+    for j, c in enumerate(closes):
+        t = dt.datetime.combine(day, dt.time((start + j) // 60, (start + j) % 60), IST)
+        out.append(Bar(t.astimezone(dt.UTC), c, c + 0.5, c - 0.5, c))
+    return out
+
+
+def test_day_types_count_trading_days_to_expiry() -> None:
+    days = [dt.date(2025, 3, d) for d in (3, 4, 5, 6, 7, 10, 11)]  # Mon..Fri, Mon, Tue
+    bars = [b for d in days for b in minutes(d, [100.0] * 375)]
+    data = md.build(bars, [dt.date(2025, 3, 6), dt.date(2025, 3, 11)], {}, {})
+    assert data.dte == [3, 2, 1, 0, 2, 1, 0]  # Fri 7 is two trading days before Tue 11
+    assert [md.day_type(x) for x in data.dte] == [
+        "Day2",
+        "Day3",
+        "Day4",
+        "Expiry",
+        "Day3",
+        "Day4",
+        "Expiry",
+    ]
+
+
+def one_day(closes: list[float]) -> md.MinerData:
+    return md.build(minutes(D, closes), [D], {}, {})
+
+
+def event(data: md.MinerData, entry_idx: int, stop: float, direction: int = 1) -> Event:
+    return Event(
+        0,
+        5,
+        "hammer",
+        direction,
+        0,
+        entry_idx - 1,
+        entry_idx,
+        data.m.o[entry_idx],
+        stop,
+        10.0,
+        (),
+        (),
+        0,
+    )
+
+
+def test_fixed_target_and_stop() -> None:
+    closes = [100.0] * 21 + [100 + j for j in range(1, 40)] + [139.0] * 315
+    data = one_day(closes)
+    e = event(data, 20, 90.0)  # entry 100 (minute 20 opens at 100), risk 10
+    o = simulate(e, data, [], "fixed2R")
+    assert o.legs[0].why == "target" and o.legs[0].price == 120.0 and o.r == pytest.approx(2.0)
+    down = one_day([100.0] * 21 + [100 - j for j in range(1, 40)] + [61.0] * 315)
+    o = simulate(event(down, 20, 90.0), down, [], "atr")
+    assert o.legs[0].why == "stop" and o.r == pytest.approx(-1.0)
+
+
+def test_trailing_rides_the_move_and_half_books_early() -> None:
+    closes = [100.0] * 21 + [100 + j for j in range(1, 200)] + [299.0] * 155
+    data = one_day(closes)
+    pts = [
+        TfPoint(
+            i, data.m.lo[i] - 4, data.m.h[i], data.m.c[i], data.m.c[i] - 20, data.m.c[i] - 30, 10.0
+        )
+        for i in range(24, 375, 5)
+    ]
+    e = event(data, 20, 90.0)
+    full = simulate(e, data, pts, "swing")
+    assert full.legs[0].why == "15:10" and full.r > 15  # rode the whole trend
+    half = simulate(e, data, pts, "swing+half1R")
+    assert [leg.why for leg in half.legs] == ["book half", "15:10"]
+    assert half.legs[0].price == 110.0 and half.r == pytest.approx((1 + full.r) / 2)
+
+
+def test_every_variant_runs() -> None:
+    data = one_day([100.0 + (j % 7) for j in range(375)])
+    e = event(data, 30, 95.0)
+    assert len({simulate(e, data, [], v).variant for v in VARIANTS}) == len(VARIANTS)
+
+
+class FakeStore:
+    def __init__(self, data: md.MinerData) -> None:
+        self.bars = {
+            ts: Bar(ts, 50.0 + i * 0.1, 60.0 + i * 0.1, 49.0, 50.0 + i * 0.1)
+            for i, ts in enumerate(data.m.ts)
+        }
+        self.asked: list[tuple[dt.date, float, str]] = []
+
+    def contract(self, expiry: dt.date, strike: float, ot: str) -> dict[dt.datetime, Bar]:
+        self.asked.append((expiry, strike, ot))
+        return self.bars
+
+
+class FakeCharges:
+    def option_round_trip(self, d: dt.date, broker: str, buy: Any, sell: Any) -> dict[str, Any]:
+        return {"total": 20}
+
+
+def test_rupees_use_the_expiring_contract_on_expiry_day() -> None:
+    closes = [100.0] * 21 + [100 + j for j in range(1, 40)] + [139.0] * 315
+    data = one_day(closes)
+    store = FakeStore(data)
+    pr = Pricer(data, store, FakeCharges(), 0.5, "flattrade")
+    e = event(data, 20, 90.0)
+    o = simulate(e, data, [], "fixed2R")
+    rs = pr.rupees(e, o, pr.bars(e))
+    assert store.asked == [(D, 100, "CE")]  # D is its own expiry: the expiring weekly
+    exit_idx = o.legs[0].idx
+    buy, sell = 50.0 + 20 * 0.1 + 0.5, 50.0 + exit_idx * 0.1 - 0.5
+    assert rs == pytest.approx((sell - buy) * LOT - 20)
+
+
+def test_find_events_has_no_look_ahead() -> None:
+    days = [D + dt.timedelta(days=j) for j in range(40) if (D + dt.timedelta(days=j)).weekday() < 5]
+    bars = []
+    for n, d in enumerate(days):
+        bars += minutes(d, [100 + ((j + n * 7) % 23) * 1.5 for j in range(375)])
+    data = md.build(bars, [days[-1]], {}, {})
+    found = find_events(data, (5, 15))
+    assert found.events
+    for e in found.events:
+        assert e.entry_idx == e.signal + 1  # enters on the minute after the candle completed
+        assert data.m.day[e.entry_idx] == e.day
+        assert 570 <= data.m.mod[e.entry_idx] <= 885
+
+
+def test_scoring_one_trade_per_setup_per_day_and_periods() -> None:
+    days = [dt.date(2023, 1, 2) + dt.timedelta(days=j) for j in range(1400)]
+    days = [d for d in days if d.weekday() < 5][:900]
+    data = md.MinerData(
+        md.Minute(), days, [0] * 900, [0] * 900, [1] * 900, [None] * 900, [None] * 900, [None] * 900
+    )
+    results = []
+    for di in range(900):
+        for _ in range(2):  # two events a day: only the first counts
+            e = Event(
+                len(results),
+                15,
+                "hammer",
+                1,
+                di,
+                0,
+                1,
+                100.0,
+                90.0,
+                10.0,
+                ("pdl",),
+                ("with_trend",),
+                1,
+            )
+            win = di % 2 == 0
+            results.append(ev.Result(e, [(300.0 if win else -100.0, 1.0)] * len(VARIANTS)))
+    out = ev.evaluate(data, results, disc_end=days[500], val_end=days[700], max_out=5)
+    best = out["survivors"][0]
+    assert best.all.n == 900  # one per day
+    assert best.level == "A" and best.all.win == pytest.approx(0.5)
+    assert {s.lots for s in out["survivors"]} == {1, 2}
