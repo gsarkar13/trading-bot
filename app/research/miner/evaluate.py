@@ -383,15 +383,19 @@ def shuffled(
         groups[g][e.day].append(i)
     out: list[Result] = list(results)
     for by_day in groups.values():
-        days = list(by_day)
-        donors = days[:]
+        # days in random order, each day's trades kept together (in random order), laid
+        # end to end and handed out to the events in their own order: every outcome is
+        # used exactly once, and most events get outcomes from one donor day
+        donors = list(by_day)
         rng.shuffle(donors)
-        for d, dd in zip(days, donors, strict=True):
+        stream: list[int] = []
+        for dd in donors:
             src = by_day[dd][:]
-            rng.shuffle(src)  # which of the donor day's trades: random too
-            for j, a in enumerate(by_day[d]):
-                b = src[j % len(src)]
-                out[a] = Result(results[a].event, results[b].by_variant, results[b].exit_idx)
+            rng.shuffle(src)
+            stream += src
+        targets = [a for d in by_day for a in by_day[d]]
+        for a, b in zip(targets, stream, strict=True):
+            out[a] = Result(results[a].event, results[b].by_variant, results[b].exit_idx)
     return out
 
 

@@ -275,3 +275,21 @@ def test_same_minute_trades_count_as_open() -> None:
         "5m|hammer|*|*", ev.VARIANTS[0], 1, "A", 0.0, ev.Stats(), [], {}, {}, 0.0, 0.0, 0.0, [0, 1]
     )
     assert ev.portfolio([s], results, data)["max_open_at_once"] == 2
+
+
+def test_luck_shuffle_is_a_permutation_of_outcomes() -> None:
+    days = [dt.date(2023, 1, 2) + dt.timedelta(days=j) for j in range(10)]
+    data = md.MinerData(
+        md.Minute(), days, [0] * 10, [0] * 10, [1] * 10, [None] * 10, [None] * 10, [None] * 10
+    )
+    results = []
+    for di in range(10):
+        for _ in range(di % 3 + 1):  # days with 1, 2 or 3 trades
+            e = Event(len(results), 15, "hammer", 1, di, 0, 1, 100.0, 90.0, 10.0, (), (), 1)
+            results.append(ev.Result(e, [(float(len(results)), 0.0)], [0]))
+    for seed in range(5):
+        got = ev.shuffled(results, data, seed, days[-1], days[-1])
+        assert sorted(r.by_variant[0][0] for r in got) == sorted(
+            r.by_variant[0][0] for r in results
+        )
+        assert [r.event.id for r in got] == [r.event.id for r in results]
