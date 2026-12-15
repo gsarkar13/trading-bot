@@ -50,6 +50,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--itm", type=int, default=0, help="strikes in the money (0 = ATM, negative = out)"
     )
+    ap.add_argument(
+        "--no-costs", action="store_true", help="diagnostic: no spread, slippage or charges"
+    )
+    ap.add_argument(
+        "--index", action="store_true", help="diagnostic: score the NIFTY move itself, no option"
+    )
     a = ap.parse_args(argv)
     now = dt.datetime.now(IST)
     from app.config.loader import REPO_ROOT, load_config
@@ -146,7 +152,19 @@ def main(argv: list[str] | None = None) -> int:
         rc.execution_broker,
         day0,
         a.itm,
+        "index" if a.index else "nocost" if a.no_costs else "option",
     )
+    if a.index or a.no_costs:
+        print(
+            "  DIAGNOSTIC: "
+            + (
+                "NIFTY points x 65, no option, no costs"
+                if a.index
+                else "real option prices, no spread/slippage/charges"
+            )
+            + " - not a tradable result",
+            flush=True,
+        )
     if a.itm:
         print(f"  strikes: {a.itm} in the money (negative = out of the money)", flush=True)
     results: list[ev_mod.Result] = []
@@ -244,6 +262,7 @@ def main(argv: list[str] | None = None) -> int:
     summary = {
         "study": study,
         "strikes_in_the_money": a.itm,
+        "pricing": "index" if a.index else "nocost" if a.no_costs else "option",
         "from": str(a.a),
         "period": f"{data.days[0]} .. {data.days[-1]}",
         "trading_days": len(data.days),
@@ -273,7 +292,8 @@ def main(argv: list[str] | None = None) -> int:
     }
     stamp = now.strftime("%Y%m%d_%H%M")
     out = Path("reports") / "miner"
-    name = f"{kind}{f'_itm{a.itm}' if a.itm else ''}_{data.days[0]}_{data.days[-1]}_{stamp}"
+    diag = "_index" if a.index else "_nocost" if a.no_costs else ""
+    name = f"{kind}{f'_itm{a.itm}' if a.itm else ''}{diag}_{data.days[0]}_{data.days[-1]}_{stamp}"
     xlsx = report.write(out / f"{name}.xlsx", summary, ev)
     js = out / f"{name}.json"
     js.write_text(

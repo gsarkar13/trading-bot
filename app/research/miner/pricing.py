@@ -36,10 +36,16 @@ class Pricer:
         broker: str,
         day0: Any = None,
         itm: int = 0,
+        mode: str = "option",
     ):
         self.data, self.store, self.charges = data, store, charges
         self.extra, self.broker, self.day0 = extra, broker, day0
         self.itm = itm  # strikes in the money (D136): 0 = at the money, negative = out
+        # D141 diagnostics: "option" (real), "nocost" (no spread, slippage or charges),
+        # "index" (the NIFTY move itself in points x lot: does the signal know direction?)
+        self.mode = mode
+        if mode == "nocost":
+            self.extra = 0.0
         self._fee: dict[tuple[dt.date, int, int], float] = {}
 
     def strike(self, e: Event) -> int:
@@ -76,6 +82,8 @@ class Pricer:
         return None
 
     def fees(self, d: dt.date, buy: float, sell: float) -> float:
+        if self.mode != "option":
+            return 0.0
         # charges barely move with price: cached by day and rounded premiums
         key = (d, int(buy), int(sell))
         if key not in self._fee:
@@ -120,6 +128,8 @@ class Pricer:
     def rupees(self, e: Event, o: Outcome, bars: dict[dt.datetime, Any] | None) -> float | None:
         """Net rupees per lot (averaged over the lots of a 2-lot exit), or None when the
         option candles are missing at entry or exit (so also on a Day0 without data)."""
+        if self.mode == "index":
+            return sum(e.direction * (leg.price - e.entry) for leg in o.legs) * LOT / len(o.legs)
         if bars is None:
             return None
         p_in = self._px(bars, e.entry_idx, "open")
