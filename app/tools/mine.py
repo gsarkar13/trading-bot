@@ -54,6 +54,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--itm", type=int, default=0, help="strikes in the money (0 = ATM, negative = out)"
     )
+    ap.add_argument(
+        "--half-spread",
+        type=float,
+        default=None,
+        help="option half-spread in points per side (default from config; measure it with "
+        "algo-tool spread_check on the server)",
+    )
     pricing = ap.add_mutually_exclusive_group()
     pricing.add_argument(
         "--no-costs", action="store_true", help="diagnostic: no spread, slippage or charges"
@@ -62,6 +69,8 @@ def main(argv: list[str] | None = None) -> int:
         "--index", action="store_true", help="diagnostic: score the NIFTY move itself, no option"
     )
     a = ap.parse_args(argv)
+    if a.half_spread is not None and a.half_spread < 0:
+        ap.error("--half-spread must be 0 or more")
     now = dt.datetime.now(IST)
     from app.config.loader import REPO_ROOT, load_config
 
@@ -156,7 +165,8 @@ def main(argv: list[str] | None = None) -> int:
         flush=True,
     )
     rc = cfg.research
-    extra = rc.costs["NIFTY"].half_spread_points + rc.slippage_ticks_per_side * rc.option_tick
+    half = rc.costs["NIFTY"].half_spread_points if a.half_spread is None else a.half_spread
+    extra = half + rc.slippage_ticks_per_side * rc.option_tick
     pricer = Pricer(
         data,
         store,
@@ -279,6 +289,8 @@ def main(argv: list[str] | None = None) -> int:
         "study": study,
         "strikes_in_the_money": a.itm,
         "pricing": "index" if a.index else "nocost" if a.no_costs else "option",
+        "half_spread": half,
+        "slippage_per_side": rc.slippage_ticks_per_side * rc.option_tick,
         "from": str(a.a),
         "period": f"{data.days[0]} .. {data.days[-1]}",
         "trading_days": len(data.days),
@@ -310,7 +322,10 @@ def main(argv: list[str] | None = None) -> int:
     stamp = now.strftime("%Y%m%d_%H%M")
     out = Path("reports") / "miner"
     diag = "_index" if a.index else "_nocost" if a.no_costs else ""
-    name = f"{kind}{f'_itm{a.itm}' if a.itm else ''}{diag}_{data.days[0]}_{data.days[-1]}_{stamp}"
+    hs = "" if a.half_spread is None else f"_hs{a.half_spread:g}"
+    name = (
+        f"{kind}{f'_itm{a.itm}' if a.itm else ''}{diag}{hs}_{data.days[0]}_{data.days[-1]}_{stamp}"
+    )
     xlsx = report.write(out / f"{name}.xlsx", summary, ev)
     js = out / f"{name}.json"
     js.write_text(

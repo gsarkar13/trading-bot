@@ -313,6 +313,11 @@ Edit `config/calendar/events.yaml` (date, name, optional from/to IST), then
 14. Combined chain score (D142), laptop: `.venv\Scripts\python -m app.tools.mine --score --luck 20`
    (also with `--index` or `--itm N`). Fits one score from all chain signals on 2021 - Jun 2024
    and trades only the top 5/10/20% of slots; files `score_...`.
+15. Real option spread (D143), server, any time: `sudo algo-tool spread_check` (or `--days 5`).
+   Reads the per-second archive: the at-the-money call and put of the traded weekly every
+   minute 09:30-15:00; prints the half-spread by day and time of day and the value to use.
+   Then on the laptop: `.venv\Scripts\python -m app.tools.mine --score --half-spread <value>
+   --luck 20` (files get `_hs<value>`). The default (config) is 0.5 points per side.
 
 ## 3.11 The app on your phone and laptop (D120)
 
