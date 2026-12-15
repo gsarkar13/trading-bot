@@ -10,6 +10,15 @@
     python -m app.tools.lab run --ids priceaction  (the candle + volume strategies, D108)
     python -m app.tools.lab run --ids all --source flattrade   (only Flattrade's candles, D105;
                                                        `fyers` likewise; default: both brokers)
+    python -m app.tools.lab run --ids chain        (the option-chain strategies, D145)
+    python -m app.tools.lab run --ids all --from 2021-11-17 --half-spread 0.28
+                                                      (5 years on the laptop at the measured
+                                                       spread, D143/D145)
+
+With the trusted 5-year option history (server, laptop) the chain and OI come from it, the
+options' volume stands in before futures candles exist (Dec 2025), and with the Day0 store
+(laptop) expiry days trade next week's real prices or not at all (D145); the "Data" sheet
+says what the run had.
 
 Writes reports/lab/lab_<from>_<to>_<stamp>.xlsx (+ a .json summary) and keeps progress in
 data/lab/status.json, which the Backtest tab reads. Read-only on the trading database.
@@ -73,7 +82,12 @@ def _row(i: int, r: StratResult) -> dict[str, Any]:
 
 
 def run(
-    ids: list[str], a: dt.date, b: dt.date, job: str = "", source: str = "all"
+    ids: list[str],
+    a: dt.date,
+    b: dt.date,
+    job: str = "",
+    source: str = "all",
+    half_spread: float | None = None,
 ) -> dict[str, Any]:
     from app.db.session import make_engine
     from app.research.dataset import BROKER_SOURCES
@@ -85,7 +99,9 @@ def run(
     pa_ids = {d.id for d in price_action_defs()}
     groups = {
         "all": cat,
-        **{b: [d for d in cat if d.bucket == b] for b in ("paper", "research", "sideways")},
+        **{
+            b: [d for d in cat if d.bucket == b] for b in ("paper", "research", "sideways", "chain")
+        },
         "priceaction": [d for d in cat if d.id in pa_ids],  # candle + volume ideas (D108)
     }
     want = {d.id for g in ids if g in groups for d in groups[g]} | set(ids)
@@ -111,10 +127,12 @@ def run(
         state="running", job=job, done=0, total=len(defs), current="loading data", started=started
     )
     engine = make_engine(cfg.database.url, cfg.database.sqlite_busy_timeout_ms)
-    results, meta = run_lab(engine, cfg, defs, a, b, progress, BROKER_SOURCES[source])
+    results, meta = run_lab(engine, cfg, defs, a, b, progress, BROKER_SOURCES[source], half_spread)
     meta["source"] = source
     stamp = dt.datetime.now(IST).strftime("%Y%m%d_%H%M")
     tag = "" if source == "all" else f"_{source}"
+    if half_spread is not None:
+        tag += f"_hs{half_spread:g}"
     xlsx = OUT / f"lab_{meta['from']}_{meta['to']}{tag}_{stamp}.xlsx"
     write_report(xlsx, results, meta)
     summ = {
@@ -135,6 +153,10 @@ def run(
                 + [r for r in results if r.sdef.id == "pdh_pdl_breakout"],
                 start=1,
             )
+        ],
+        "chain": [
+            _row(i, r)
+            for i, r in enumerate([r for r in ranked(results) if r.sdef.bucket == "chain"], 1)
         ],
         "rows": [_row(i, r) for i, r in enumerate(ranked(results), start=1)],
         "finished": dt.datetime.now(IST).isoformat(timespec="seconds"),
@@ -164,13 +186,23 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument(
         "--ids",
         default="all",
-        help="'all', 'paper', 'research', 'sideways', 'priceaction' or comma-separated ids",
+        help="'all', 'paper', 'chain', 'research', 'sideways', 'priceaction' or "
+        "comma-separated ids",
+    )
+    r.add_argument(
+        "--half-spread",
+        type=float,
+        default=None,
+        help="option half-spread in points per side (default: config; measured: "
+        "algo-tool spread_check)",
     )
     r.add_argument("--from", dest="a", type=dt.date.fromisoformat, default=None)
     r.add_argument("--to", dest="b", type=dt.date.fromisoformat, default=None)
     r.add_argument("--job", default="")
     r.add_argument("--source", choices=("all", "fyers", "flattrade"), default="all")
     a = ap.parse_args(argv)
+    if a.cmd == "run" and a.half_spread is not None and a.half_spread < 0:
+        ap.error("--half-spread must be 0 or more")
     if a.cmd == "list":
         for d in full_catalog(load_config()):
             print(f"{d.id:32} {d.bucket:9} {d.family:34} {d.name}")
@@ -179,13 +211,28 @@ def main(argv: list[str] | None = None) -> int:
     b = a.b or today - dt.timedelta(days=1)
     start = a.a or b - dt.timedelta(days=400)
     try:
-        s = run([x.strip() for x in a.ids.split(",") if x.strip()], start, b, a.job, a.source)
+        s = run(
+            [x.strip() for x in a.ids.split(",") if x.strip()],
+            start,
+            b,
+            a.job,
+            a.source,
+            a.half_spread,
+        )
     except Exception as e:
         write_status(state="failed", job=a.job, error=f"{type(e).__name__}: {e}")
         raise
     print(
-        json.dumps({k: v for k, v in s.items() if k not in ("top", "rows")}, default=str, indent=1)
+        json.dumps(
+            {k: v for k, v in s.items() if k not in ("top", "rows", "chain")}, default=str, indent=1
+        )
     )
+    for row in s.get("chain", []):
+        print(
+            f"  chain {row['verdict']:<18} {row['name']}  "
+            f"(unseen ₹{row['oos_expectancy']}/trade, {row['oos_trades']} trades; "
+            f"all {row['all_trades']} trades, ₹{row['all_net']})"
+        )
     for row in s["top"][:10]:
         print(
             f"{row['rank']:>3}. {row['verdict']:<18} {row['name']}  "

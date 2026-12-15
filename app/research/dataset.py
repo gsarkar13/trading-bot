@@ -29,7 +29,7 @@ from app.strategies.oi import ChainPoint
 
 # REST history first (either broker), then candles built live from ticks (D102), and
 # last the checked public NIFTY history for the years before the brokers' window (D123)
-SOURCES = ("fyers_hist", "flattrade_hist", "fyers_ws", "flattrade_ws", "github_hist")
+SOURCES = ("fyers_hist", "flattrade_hist", "fyers_ws", "flattrade_ws", "github_hist", "public_hist")
 HIST_SOURCES = ("fyers_hist", "flattrade_hist")
 # one broker's candles only (D105): to backtest the same strategies on each broker's data
 BROKER_SOURCES = {

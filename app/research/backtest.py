@@ -149,6 +149,8 @@ def build_views(
     max_chain_age_s: float,
     roll_days: int = 3,
     vix_prior: Callable[[dt.date], float | None] | None = None,
+    history_chain: Any = None,
+    option_volume: dict[int, float] | None = None,
 ) -> list[tuple[MarketView, bool]]:
     """(view, gap_before) per 1-minute bar, identical for every book.
 
@@ -156,13 +158,23 @@ def build_views(
     change: the day the live system rolls to the next future (`roll_days` trading days
     before a monthly expiry, section 7.3) and the day after the expiry, when Fyers'
     continuous series switches contract (DECISIONS.md D41).
+
+    D145 (5-year backtests): `history_chain` (`app.research.history_chain.HistoryChains`)
+    serves the chain and the OI pulse from the option history instead of the recorded
+    snapshots, as the studies read it; `option_volume` (epoch second -> traded volume of
+    the near-the-money options) stands in where no futures candle exists (before Dec
+    2025), with the volume lookback restarted where the source changes.
     """
     tracker = OIPulseTracker(oi_window_min, oi_k, max_chain_age_s)
     for p in u.chain_points:
         tracker.add(p)
     # D134: the chain strategies read the traded contract's chain (next week's on an expiry
     # day), as live and as the study does
-    chain = ChainSeries(list(u.chain_points)) if u.chain_points else None
+    chain: Any = ChainSeries(list(u.chain_points)) if u.chain_points else None
+    if history_chain is not None:
+        chain = history_chain
+    day_tracker: OIPulseTracker | None = None
+    vol_src: str | None = None
     reset_days = roll_reset_days(u.trading_days, cal, roll_days)
     out: list[tuple[MarketView, bool]] = []
     prev: Bar | None = None
@@ -174,17 +186,35 @@ def build_views(
         if new_session and vix_prior is not None:
             vix = vix_prior(d)  # D144: yesterday's India VIX close, as live
         reset = new_session and d in reset_days
+        fut = u.futures.get(b.ts)
+        if new_session and history_chain is not None:
+            day_tracker = OIPulseTracker(oi_window_min, oi_k, max_chain_age_s)
+            for p in history_chain.points(d):
+                day_tracker.add(p)
+        if new_session and option_volume is not None:
+            src = "futures" if fut is not None else "options"
+            reset = reset or (vol_src is not None and src != vol_src)
+            vol_src = src
         gap = not new_session and prev is not None and b.ts - prev.ts != M
         now = b.ts + M
+        if day_tracker is not None:
+            pulse = day_tracker.pulse_at(now)
+        else:
+            pulse = tracker.pulse_at(now) if u.chain_points else None
         out.append(
             (
                 MarketView(
                     underlying=u.underlying,
                     now=now,
                     bar=b,
-                    futures_bar=u.futures.get(b.ts),
+                    futures_bar=fut,
+                    option_volume=(
+                        None
+                        if option_volume is None
+                        else int(option_volume.get(int(b.ts.timestamp()), 0))
+                    ),
                     prior_day=u.prior_day(d),
-                    oi_pulse=tracker.pulse_at(now) if u.chain_points else None,
+                    oi_pulse=pulse,
                     volume_series_reset=reset,
                     new_session=new_session,
                     chain=chain,
@@ -217,11 +247,33 @@ class Pricer:
         cals: dict[str, ExpiryCalendar],
         charges: ChargesTable,
         dhan: Any = None,
+        day0: Any = None,
+        half_spread: float | None = None,
     ) -> None:
         self.cfg, self.ds, self.specs, self.cals, self.charges = cfg, ds, specs, cals, charges
         self.notes: Counter[str] = Counter()
         # free 5-year NIFTY option candles (D117), when trusted: real prices for layer 3
         self.dhan = dhan if dhan is not None else _dhan_store(cfg)
+        # D145: next week's real candles on expiry days (`options_day0.db`); with it, an
+        # expiry day it does not hold is not traded (as in the studies, D134)
+        self.day0 = day0
+        self.day0_days: set[dt.date] = set()
+        if day0 is not None:
+            from app.research.day0_options import stored_days
+
+            self.day0_days = {dt.date.fromisoformat(x) for x in stored_days(day0.path)}
+        self.half_spread = half_spread  # D143: the measured spread instead of the config
+
+    def day0_blocked(self, u: str, d: dt.date) -> bool:
+        """With the Day0 store: an expiry day without next week's real candles."""
+        if self.day0 is None or self.dhan is None or u != "NIFTY":
+            return False
+        if self.cfg.contracts.nifty_expiry_day != "next_weekly":
+            return False
+        first = self.dhan.first_day()
+        if first is None or d < first or d not in set(self.dhan.expiries()):
+            return False
+        return d not in self.day0_days
 
     def skip_expiry_day(self, u: str, d: dt.date) -> bool:
         """`contracts.nifty_expiry_day: skip` = no entries in a weekly underlying on the day
@@ -279,7 +331,8 @@ class Pricer:
             if atm is not None:
                 vix, iv_mult = atm * 100, 1.0
                 self.notes["iv_from_option_history"] += 1
-        extra = cm.half_spread_points + rc.slippage_ticks_per_side * rc.option_tick
+        half = cm.half_spread_points if self.half_spread is None else self.half_spread
+        extra = half + rc.slippage_ticks_per_side * rc.option_tick
         assert t.exit is not None and t.exit_at is not None
         r = rc.risk_free_rate
         te, tx = years_to_expiry(t.entry_at, exp), years_to_expiry(t.exit_at, exp)
@@ -323,8 +376,13 @@ class Pricer:
             bars = self.ds.option_bars.get(f"{key}{strike_s}|{'CE' if call else 'PE'}")
             if not bars and self.dhan is not None and u == "NIFTY":
                 bars = self.dhan.contract(exp, base.strike, "CE" if call else "PE")
-                if bars:
+                if bars and t.entry_at in bars:
                     self.notes["option_prices_from_dhan_history"] += 1
+            if (not bars or t.entry_at not in bars) and self.day0 is not None and u == "NIFTY":
+                b0 = self.day0.contract(exp, base.strike, "CE" if call else "PE")
+                if b0 and t.entry_at in b0:
+                    bars = b0
+                    self.notes["option_prices_from_day0_store"] += 1
             if bars and t.entry_at in bars:
                 eb = bars[t.entry_at]
                 xb = bars.get(t.exit_at) or bars.get(t.exit_at - M)
@@ -464,6 +522,8 @@ def simulate(
                 reason = _entry_block(sig, view, t, d, open_, trades_today, last_exit, cfg)
                 if reason is None and pricer.skip_expiry_day(u, d):
                     reason = "EXPIRY_DAY_SKIP"
+                if reason is None and pricer.day0_blocked(u, d):
+                    reason = "DAY0_NO_NEXT_WEEK_PRICES"
                 if reason:
                     reject(spec.name, sig.at, reason, rejected)
                 else:
@@ -487,6 +547,8 @@ def simulate(
                             dict(sig.checklist),
                             sig.config_hash,
                         )
+                        if view.futures_bar is None and view.option_volume is not None:
+                            tr.checklist["volume_source"] = "options (stand-in, D145)"
                         _forward(tr, views[u], i, cfg.research.forward_window_min, tg.square_off)
                         open_[u] = tr
                         trades_today[d] += 1
@@ -519,7 +581,11 @@ def simulate(
                 if gap:
                     reject(spec.name, s.at, "DATA_GAP", rejected)
                     continue
-                if view.futures_bar is None and s.strategy_id == "ema200_hammer_rvol_oi":
+                if (
+                    view.futures_bar is None
+                    and view.option_volume is None
+                    and s.strategy_id == "ema200_hammer_rvol_oi"
+                ):
                     reject(spec.name, s.at, "NO_FUTURES_CANDLE", rejected)
                     continue
                 if u in pending:

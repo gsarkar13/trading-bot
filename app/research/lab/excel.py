@@ -209,6 +209,20 @@ def _rest(wb: Any, rank: list[StratResult], meta: dict[str, Any]) -> None:
     for k, v in notes:
         rm.append([k, v])
     rm.column_dimensions["A"].width, rm.column_dimensions["B"].width = 28, 120
+    # --- Data (D145): what the run's data held
+    cov = meta.get("data_coverage") or {}
+    if cov or meta.get("pricing_notes"):
+        ds_ = wb.create_sheet("Data")
+        ds_.append(["Item", "Value"])
+        for c in ds_[1]:
+            c.font, c.fill = HEAD, HEAD_FILL
+        if meta.get("half_spread") is not None:
+            ds_.append(["option half-spread (points per side)", meta["half_spread"]])
+        for k, v in cov.items():
+            ds_.append([k.replace("_", " "), v])
+        for k, v in (meta.get("pricing_notes") or {}).items():
+            ds_.append([f"pricing: {k.replace('_', ' ')}", v])
+        ds_.column_dimensions["A"].width, ds_.column_dimensions["B"].width = 48, 16
     for row in rm.iter_rows(min_row=2):
         row[1].alignment = Alignment(wrap_text=True, vertical="top")
         row[0].font = Font(bold=True)

@@ -37,7 +37,8 @@ def test_check_against_option_history() -> None:
 
 
 def test_public_history_is_the_last_choice() -> None:
-    assert SOURCES[-1] == ni.SOURCE and SOURCES[0] == "fyers_hist"
+    # the public sets (NIFTY minutes here, India VIX days D145) come after every broker's
+    assert SOURCES[-2:] == (ni.SOURCE, "public_hist") and SOURCES[0] == "fyers_hist"
     assert ni.url(2023).endswith(f"{ni.COMMIT}/1min/2023/NIFTY50_1min_2023.csv")
 
 

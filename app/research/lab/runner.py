@@ -170,6 +170,7 @@ def run_lab(
     b: dt.date,
     progress: Callable[[int, int, str], None] = lambda i, n, s: None,
     sources: tuple[str, ...] | None = None,
+    half_spread: float | None = None,
 ) -> tuple[list[StratResult], dict[str, Any]]:
     from app.research.dataset import SOURCES
 
@@ -190,6 +191,10 @@ def run_lab(
     cals = {"NIFTY": ExpiryCalendar(specs["NIFTY"], d.trading_days)}
     s1 = cfg.strategy_params("ema200_hammer_rvol_oi")
     assert isinstance(s1, Ema200HammerParams)
+    # D145: with the trusted 5-year option history, the chain/OI and (before futures
+    # candles) the volume come from it, and expiry days from the Day0 store
+    hist = history_inputs(cfg)
+    progress(0, len(defs), "building the minute views")
     views = {
         "NIFTY": build_views(
             d,
@@ -199,9 +204,20 @@ def run_lab(
             cfg.freshness.max_chain_age_s,
             s1.futures_roll_days_before_expiry,
             vix_prior=ds.vix_prior_close,
+            history_chain=hist.chain,
+            option_volume=hist.volume,
         )
     }
-    pricer = Pricer(cfg, ds, specs, cals, ChargesTable(REPO_ROOT / "config" / "charges.yaml"))
+    pricer = Pricer(
+        cfg,
+        ds,
+        specs,
+        cals,
+        ChargesTable(REPO_ROOT / "config" / "charges.yaml"),
+        hist.dhan,
+        hist.day0,
+        half_spread,
+    )
     days = [x for x in d.trading_days if a <= x <= b]
     # the unseen period starts at the configured date (fixed in advance, D39); without
     # one, the last third of the days
@@ -238,9 +254,90 @@ def run_lab(
         "risk": cfg.risk.model_dump(mode="json"),
         "time_guards": cfg.time_guards.model_dump(mode="json"),
         "pricing_notes": dict(pricer.notes),
+        "half_spread": cm_half(cfg) if half_spread is None else half_spread,
+        "data_coverage": coverage(views["NIFTY"], days, pricer, hist),
     }
     meta["paper_combined"] = combined(out, float(cfg.risk.capital_inr))
+    if hist.chain is not None:
+        hist.chain.close()
     return out, meta
+
+
+def cm_half(cfg: PlatformConfig) -> float:
+    return float(cfg.research.costs["NIFTY"].half_spread_points)
+
+
+@dataclass
+class HistoryInputs:
+    dhan: Any = None  # the trusted option history (DhanOptions), else None
+    day0: Any = None  # the Day0 store (next week's candles on expiry days), else None
+    chain: Any = None  # HistoryChains over both
+    volume: dict[int, float] | None = None  # near-the-money option volume per minute
+
+
+def history_inputs(cfg: PlatformConfig) -> HistoryInputs:
+    """The 5-year inputs (D145), present only where the option history is trusted (the
+    server and the laptop after the nightly sync; the Day0 store on the laptop)."""
+    from app.research import day0_options as d0
+    from app.research import dhan_options as dh
+    from app.research.backtest import _dhan_store
+    from app.research.history_chain import HistoryChains
+    from app.research.miner.data import option_volume
+
+    dhan = _dhan_store(cfg)
+    if dhan is None:
+        return HistoryInputs()
+    day0 = d0.open_day0()
+    chain = HistoryChains(dh.DB_PATH, d0.DB_PATH if day0 is not None else None, dhan.expiries())
+    vol = option_volume(dh.DB_PATH, REPO_ROOT / "data" / "miner" / "option_volume.json.gz")
+    return HistoryInputs(dhan, day0, chain, vol or None)
+
+
+def coverage(
+    views: Sequence[tuple[Any, bool]], days: Sequence[dt.date], pricer: Any, hist: HistoryInputs
+) -> dict[str, Any]:
+    """What the run's data held, for the report (D145): futures volume vs the options'
+    stand-in, previous-day VIX, chain history and next week's prices on expiry days."""
+    in_run = set(days)
+    fut = opt = none = 0
+    vix_days: set[dt.date] = set()
+    seen: set[dt.date] = set()
+    for v, _ in views:
+        d = to_ist(v.bar.ts).date()
+        if d not in in_run:
+            continue
+        if v.futures_bar is not None:
+            fut += 1
+        elif v.option_volume:
+            opt += 1
+        else:
+            none += 1
+        if d not in seen:
+            seen.add(d)
+            if v.vix_prior_close is not None:
+                vix_days.add(d)
+    out: dict[str, Any] = {
+        "minutes_with_futures_volume": fut,
+        "minutes_with_option_volume_stand_in": opt,
+        "minutes_without_volume": none,
+        "days_with_previous_day_vix": len(vix_days),
+        "days_without_previous_day_vix": len(in_run) - len(vix_days),
+    }
+    if hist.chain is not None:
+        exp = set(hist.dhan.expiries())
+        expiry_days = [d for d in days if d in exp]
+        out["chain_from_option_history"] = True
+        out["expiry_days"] = len(expiry_days)
+        out["expiry_days_with_next_week_prices"] = sum(
+            1 for d in expiry_days if d in pricer.day0_days
+        )
+        out["expiry_days_not_traded"] = sum(
+            1 for d in expiry_days if pricer.day0_blocked("NIFTY", d)
+        )
+        out["days_with_chain"] = sum(1 for d in days if hist.chain.contract(d) is not None)
+    else:
+        out["chain_from_option_history"] = False
+    return out
 
 
 def ranked(results: Sequence[StratResult]) -> list[StratResult]:

@@ -153,7 +153,10 @@ class LabStrategy(StrategyPlugin):
             self.bars_today = []
         day = self.day
         day.high, day.low = max(day.high, b.high), min(day.low, b.low)
-        vol = view.futures_bar.volume if view.futures_bar is not None else 0
+        # futures volume; before futures candles exist, the near-the-money options' volume
+        # where the backtest supplies it (D145)
+        fut = view.futures_bar
+        vol = fut.volume if fut is not None else view.option_volume or 0
         tp = (b.high + b.low + b.close) / 3
         w = float(vol) if vol else 1.0  # no futures volume this minute: equal weight
         day.pv += tp * w
@@ -163,7 +166,7 @@ class LabStrategy(StrategyPlugin):
             if day.minutes <= m:
                 lo, hi = day.ranges.get(m, (b.low, b.high))
                 day.ranges[m] = (min(lo, b.low), max(hi, b.high))
-        # the strategy's candles carry the futures volume (an index has none)
+        # the strategy's candles carry that volume (an index has none)
         fb = replace(b, volume=int(vol))
         tb = fb if self.agg is None else self.agg.add(fb)
         if day.minutes == 5:
