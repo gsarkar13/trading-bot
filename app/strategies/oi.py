@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import bisect
 import datetime as dt
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.strategies.base import OIPulse
 
@@ -21,6 +21,10 @@ class ChainPoint:
     spot: float
     put_oi: dict[float, int]  # strike -> OI
     call_oi: dict[float, int]
+    # D129: the chain strategies also need the expiry and each strike's last price
+    expiry: dt.date | None = None
+    put_px: dict[float, float] = field(default_factory=dict)
+    call_px: dict[float, float] = field(default_factory=dict)
 
     @property
     def pcr(self) -> float:

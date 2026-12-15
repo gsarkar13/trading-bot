@@ -371,6 +371,53 @@ class VolEngulf5Params(VolEngulfParams):
     tf: Literal[5, 15] = 5
 
 
+# D129/D130: the option-chain study's cut points (tertiles over 2021-11..2024-06, the ATM
+# +/- 5 band, IV solved from prices); the live strategies reuse them unchanged.
+CHAIN_CUTS: dict[str, tuple[float, float]] = {
+    "pcr": (0.802866, 0.934339),
+    "dpcr": (-0.031039, 0.034864),
+    "cwrite": (0.004138, 0.027138),
+    "pwrite": (0.006639, 0.028646),
+    "res": (0.326936, 0.692259),
+    "sup": (0.309042, 0.578326),
+    "iv": (13.876982, 19.764129),
+    "div": (-0.235259, 0.062794),
+    "skew": (0.913225, 2.568494),
+    "used": (0.166047, 0.396965),
+    "ret": (-0.163754, 0.162693),
+}
+
+
+class ChainSignalParams(_Strict):
+    """Option-chain setup from the study (D130): at a 15-minute slot, buy the ATM option
+    when the chain shows both tags (low/mid/high by `cuts`)."""
+
+    underlyings: tuple[str, ...] = ("NIFTY",)
+    side: Literal["CE", "PE"] = "CE"
+    when: tuple[str, ...] = ("skew_hi",)  # every tag must hold, e.g. ("res_hi", "skew_hi")
+    exit: str = "swing"  # fixedXR | swing | vwap | atr | timeN (as in the study)
+    days: tuple[str, ...] = ("Day1", "Day2", "Day3", "Day4")
+    first: dt.time = dt.time(9, 45)
+    last: dt.time = dt.time(14, 30)
+    every_min: PosInt = 15
+    min_risk_points: Annotated[float, Field(gt=0)] = 10.0
+    atr_mult: Annotated[float, Field(gt=0)] = 1.0
+    max_chain_age_s: PosInt = 120
+    cuts: dict[str, tuple[float, float]] = Field(default_factory=lambda: dict(CHAIN_CUTS))
+
+
+class ChainSkewResCeParams(ChainSignalParams):
+    when: tuple[str, ...] = ("res_hi", "skew_hi")
+    exit: str = "fixed3R"
+    days: tuple[str, ...] = ("Day2", "Day3", "Day4")
+
+
+class ChainSkewCwriteCeParams(ChainSignalParams):
+    when: tuple[str, ...] = ("cwrite_lo", "skew_hi")
+    exit: str = "swing"
+    days: tuple[str, ...] = ("Day1", "Day2", "Day3", "Day4")
+
+
 # Params model for each implemented strategy id. Placeholders have none.
 class PilotParams(_Strict):
     """Test pilot (D89): paper-only exerciser, not a strategy."""
@@ -398,6 +445,8 @@ STRATEGY_PARAMS: dict[str, type[BaseModel]] = {
     "test_pilot": PilotParams,
     "vol_engulf_15m": VolEngulfParams,
     "vol_engulf_5m": VolEngulf5Params,
+    "chain_skew_res_ce": ChainSkewResCeParams,
+    "chain_skew_cwrite_ce": ChainSkewCwriteCeParams,
 }
 
 

@@ -114,6 +114,18 @@ strategies:
     requested_mode: PAPER
     allow_semi: false
     params: {}          # defaults from VolEngulf5Params
+  # Option chain (D130): the setups that beat the luck check in the 5-year chain study,
+  # on paper for a forward test. Calls when put skew is high (fear priced in), plus:
+  - id: chain_skew_res_ce   # ... the biggest call-OI wall far above; target 3R
+    active: false
+    requested_mode: PAPER
+    allow_semi: false
+    params: {}          # defaults from ChainSkewResCeParams
+  - id: chain_skew_cwrite_ce  # ... little call writing near the money; swing trail
+    active: false
+    requested_mode: PAPER
+    allow_semi: false
+    params: {}          # defaults from ChainSkewCwriteCeParams
   # Not a strategy (D89): signals every 30 minutes so the live paths get exercised every
   # day. TEST book only: never real money, no gate, no limits, not in P&L or Telegram.
   # Switch it on in the Strategies tab like the others.

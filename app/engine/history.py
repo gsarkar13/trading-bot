@@ -19,6 +19,7 @@ from app.research.backtest import build_views, roll_reset_days
 from app.research.contracts import ExpiryCalendar, load_specs
 from app.research.dataset import Dataset, load_chain_points, load_dataset
 from app.strategies.base import MarketView, OIPulse
+from app.strategies.chain_features import ChainSeries
 from app.strategies.oi import OIPulseTracker
 
 
@@ -89,6 +90,8 @@ class DbHistory:
         self.s1 = s1
         self._trackers: dict[str, OIPulseTracker] = {}
         self._seen: dict[str, set[str]] = {}
+        self._chains: dict[str, tuple[dt.date, ChainSeries]] = {}
+        self._chain_loaded: dict[str, dt.datetime] = {}
         self._reset: dict[str, set[dt.date]] = {}
         if ds is not None and today is not None:
             specs = load_specs(REPO_ROOT / "config" / "contracts.yaml")
@@ -131,6 +134,20 @@ class DbHistory:
                 self._seen[underlying].add(sid)
                 t.add(p)
         return t.pulse_at(now)
+
+    def chain_series(self, underlying: str, now: dt.datetime) -> ChainSeries:
+        """Today's snapshots of the nearest expiry (D130), read again at most once a minute."""
+        d = to_ist(now).date()
+        cur = self._chains.get(underlying)
+        if cur is None or cur[0] != d:
+            cur = self._chains[underlying] = (d, ChainSeries())
+            self._chain_loaded.pop(underlying, None)
+        last = self._chain_loaded.get(underlying)
+        if last is None or now - last >= dt.timedelta(seconds=50):
+            self._chain_loaded[underlying] = now
+            for p in load_chain_points(self.engine, underlying, d, d, "nearest"):
+                cur[1].add(p)
+        return cur[1]
 
     def chain_at(self, underlying: str) -> dt.datetime | None:
         with self.engine.connect() as c:

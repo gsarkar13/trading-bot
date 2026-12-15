@@ -1,0 +1,137 @@
+"""Option-chain paper strategies (D130): signals from recorded chain snapshots, and exits."""
+
+from __future__ import annotations
+
+import datetime as dt
+
+import pytest
+
+from app.config.schema import ChainSignalParams, ChainSkewResCeParams
+from app.core.timeutil import IST
+from app.data.bars import Bar
+from app.research.options import RISK_FREE, bs_price, years_to_expiry
+from app.strategies.base import MarketView, OpenPosition
+from app.strategies.chain_features import ChainSeries, day_type
+from app.strategies.chain_signal import ChainSignal, ChainSkewResCe
+from app.strategies.oi import ChainPoint
+
+DAY = dt.date(2026, 12, 9)  # Wednesday; expiry Tue 15 Dec -> 4 trading days -> Day1
+SPOT = 20000.0
+
+
+def utc(d: dt.date, h: int, m: int) -> dt.datetime:
+    return dt.datetime.combine(d, dt.time(h, m), IST).astimezone(dt.UTC)
+
+
+def point(at: dt.datetime, expiry: dt.date, put_vol: float, wall: int = 20250) -> ChainPoint:
+    strikes = [int(SPOT) + 50 * k for k in range(-5, 6)]
+    t = years_to_expiry(at, expiry)
+    call_oi = {float(k): 1000 for k in strikes} | {float(wall): 9000}
+    put_oi = {float(k): 1000 for k in strikes}
+    call_px = {float(k): bs_price(SPOT, k, t, 0.14, RISK_FREE, True) for k in strikes}
+    put_px = {float(k): bs_price(SPOT, k, t, put_vol, RISK_FREE, False) for k in strikes}
+    return ChainPoint(at, SPOT, put_oi, call_oi, expiry, put_px, call_px)
+
+
+def series(d: dt.date, expiry: dt.date, put_vol: float, wall: int = 20250) -> ChainSeries:
+    return ChainSeries(
+        [point(utc(d, 9, 16) + dt.timedelta(minutes=k), expiry, put_vol, wall) for k in range(360)]
+    )
+
+
+def views(days: list[dt.date], chain: ChainSeries | None, drift: float = 0.0) -> list[MarketView]:
+    out = []
+    for d in days:
+        for j in range(375):
+            ts = utc(d, 9, 15) + dt.timedelta(minutes=j)
+            c = SPOT + drift * j + (5 if j % 2 else -5)
+            b = Bar(ts, c, c + 6, c - 6, c)
+            out.append(MarketView("NIFTY", ts + dt.timedelta(minutes=1), b, chain=chain))
+    return out
+
+
+WARM = [dt.date(2026, 12, 4), dt.date(2026, 12, 7), dt.date(2026, 12, 8)]
+
+
+def run(plugin: ChainSignal, vs: list[MarketView]) -> list[tuple[dt.datetime, object]]:
+    sigs = []
+    for v in vs:
+        for s in plugin.on_candle("1m", v):
+            sigs.append((v.now, s))
+            plugin.on_trade_opened(s)
+    return sigs
+
+
+def test_day_types_from_expiry() -> None:
+    exp = dt.date(2026, 12, 15)
+    names = [day_type(d, exp) for d in (DAY, DAY + dt.timedelta(1), dt.date(2026, 12, 11))]
+    assert names == ["Day1", "Day2", "Day3"]
+    assert day_type(dt.date(2026, 12, 14), exp) == "Day4" and day_type(exp, exp) == "Expiry"
+
+
+def test_signal_when_tags_hold_once_a_day() -> None:
+    p = ChainSkewResCe(ChainSkewResCeParams(days=("Day1",)), "h")
+    ch = series(DAY, dt.date(2026, 12, 15), put_vol=0.19)  # put skew ~5 points: skew_hi
+    sigs = run(p, views(WARM, None) + views([DAY], ch))
+    assert len(sigs) == 1
+    at, s = sigs[0]
+    assert at == utc(DAY, 9, 45)  # the first slot
+    assert s.direction == "LONG_CE" and s.checklist["day_type"] == "Day1"  # type: ignore[attr-defined]
+    assert {"res_hi", "skew_hi"} <= set(s.checklist["chain_tags"])  # type: ignore[attr-defined]
+    risk = float(s.reference_price - s.stop_underlying)  # type: ignore[attr-defined]
+    assert risk >= 10 and float(s.target_underlying) == pytest.approx(  # type: ignore[attr-defined]
+        float(s.reference_price) + 3 * risk,
+        abs=0.02,  # type: ignore[attr-defined]
+    )
+
+
+def test_no_signal_low_skew_wrong_day_or_expiry_day_or_no_chain() -> None:
+    exp = dt.date(2026, 12, 15)
+    flat = series(DAY, exp, put_vol=0.14)
+    assert (
+        run(
+            ChainSkewResCe(ChainSkewResCeParams(days=("Day1",)), "h"),
+            views(WARM, None) + views([DAY], flat),
+        )
+        == []
+    )
+    rich = series(DAY, exp, put_vol=0.19)
+    assert (
+        run(ChainSkewResCe(ChainSkewResCeParams(), "h"), views(WARM, None) + views([DAY], rich))
+        == []
+    )  # Day1 not in Day2..Day4
+    on_expiry = series(exp, exp, put_vol=0.19)
+    p = ChainSkewResCe(ChainSkewResCeParams(days=("Expiry", "Day1")), "h")
+    assert run(p, views(WARM, None) + views([exp], on_expiry)) == []  # never on expiry day
+    assert (
+        run(ChainSkewResCe(ChainSkewResCeParams(days=("Day1",)), "h"), views([*WARM, DAY], None))
+        == []
+    )
+
+
+def _pos(entry: float, stop: float, opened: dt.datetime) -> OpenPosition:
+    return OpenPosition("LONG_CE", entry, stop, None, entry - stop, opened)
+
+
+def test_time_exit_and_swing_trail() -> None:
+    timed = ChainSignal(ChainSignalParams(exit="time60"), "h")
+    vs = views(WARM, None) + views([DAY], None, drift=1.0)
+    for v in vs[: 3 * 375 + 40]:
+        timed.on_candle("1m", v)
+    opened = vs[3 * 375 + 30].now
+    pos = _pos(vs[3 * 375 + 30].bar.close, vs[3 * 375 + 30].bar.close - 20, opened)
+    acts = [timed.exit_logic(pos, v).action for v in vs[3 * 375 + 31 : 3 * 375 + 95]]
+    assert acts.index("EXIT_STOP") == 59  # 60 minutes after entry
+
+    sw = ChainSignal(ChainSignalParams(exit="swing"), "h")
+    for v in vs[: 3 * 375 + 30]:
+        sw.on_candle("1m", v)
+    pos = _pos(vs[3 * 375 + 30].bar.close, vs[3 * 375 + 30].bar.close - 20, opened)
+    trails = []
+    for v in vs[3 * 375 + 31 : 3 * 375 + 200]:
+        d = sw.exit_logic(pos, v)
+        if d.action == "TRAIL":
+            trails.append(float(d.new_stop_underlying))  # type: ignore[arg-type]
+            pos = _pos(pos.entry_underlying, trails[-1], opened)
+    assert trails and trails == sorted(trails)  # only ever raised, on a rising market
+    assert trails[0] > vs[3 * 375 + 30].bar.close - 20

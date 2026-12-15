@@ -12,7 +12,7 @@ import abc
 import datetime as dt
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import ClassVar, Literal
+from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict
 
@@ -70,6 +70,9 @@ class MarketView:
     oi_pulse: OIPulse | None = None  # None = UNKNOWN (stale or never recorded)
     volume_series_reset: bool = False  # a futures roll happened: restart RVOL lookback
     new_session: bool = False  # first candle of the trading day
+    # D130: recorded option-chain snapshots of the nearest expiry so far
+    # (`app.strategies.chain_features.ChainSeries`), for the chain strategies; None = none
+    chain: Any = None
 
 
 class Signal(BaseModel):
