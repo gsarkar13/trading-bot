@@ -228,6 +228,7 @@ def test_volatility_study_events_and_realised_vol() -> None:
     for e in evs:
         assert e.entry_idx == e.signal + 1  # enters after the chain minute, no look-ahead
     st = next(e for e in evs if e.pattern == vol.STRADDLE)
+    assert st.direction == 0  # shuffled only with straddles in the luck check (Codex on PR #81)
     ce, pe = vol.straddle_legs(st)
     assert (ce.direction, pe.direction) == (1, -1)
     assert ce.stop < st.entry - 1e5 and pe.stop > st.entry + 1e5

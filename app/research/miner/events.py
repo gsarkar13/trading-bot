@@ -539,7 +539,7 @@ def describe(e: Event, data: MinerData) -> dict[str, object]:
         "time": dt.time(data.m.mod[e.entry_idx] // 60, data.m.mod[e.entry_idx] % 60).isoformat(),
         "tf": e.tf,
         "pattern": e.pattern,
-        "direction": "CE" if e.direction > 0 else "PE",
+        "direction": "CE" if e.direction > 0 else "PE" if e.direction < 0 else "CE+PE",
         "entry": e.entry,
         "stop": round(e.stop, 2),
         "locations": list(e.locations),
