@@ -318,6 +318,13 @@ Edit `config/calendar/events.yaml` (date, name, optional from/to IST), then
    minute 09:30-15:00; prints the half-spread by day and time of day and the value to use.
    Then on the laptop: `.venv\Scripts\python -m app.tools.mine --score --half-spread <value>
    --luck 20` (files get `_hs<value>`). The default (config) is 0.5 points per side.
+16. Chain score paper strategies (D144): `chain_score_ce` (1 lot) and the pair
+   `chain_score_2lot_book` + `chain_score_2lot_trail` (switch both on for 2 lots) need the
+   study's model. Any `mine --score` run on the laptop writes `reports\miner\score_model.json`
+   (fitted on 2021 - Jun 2024 only, so every run writes the same model); attach it in the
+   chat, it is committed as `config/models/chain_score.json`, then run `update.sh`. Without
+   it these strategies stay silent (the engine log says so once). Each trade records the
+   score, the cut-off, its tags and the model's hash.
 
 ## 3.11 The app on your phone and laptop (D120)
 

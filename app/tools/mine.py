@@ -102,6 +102,7 @@ def main(argv: list[str] | None = None) -> int:
     tfs = tuple(int(x) for x in a.tfs.split(","))
     straddle = ""
     score_info: dict[str, object] = {}
+    score_model: object = None
     if a.chain or a.vol or a.score:
         from app.research.miner import chain
 
@@ -122,8 +123,9 @@ def main(argv: list[str] | None = None) -> int:
 
             print("Fitting the combined score on the discovery period ...", flush=True)
             events, score_info = score.build_events(
-                events, data, found.trail[15], ev_mod.DISCOVERY_END
+                events, data, found.trail[15], ev_mod.DISCOVERY_END, cuts
             )
+            score_model = score_info.pop("model")
         print(f"Chain entries (ATM call and put every 15 minutes): {len(events):,}", flush=True)
     elif a.breadth:
         from app.research import stocks as st
@@ -361,6 +363,11 @@ def main(argv: list[str] | None = None) -> int:
             f"test Rs {r['test_per_trade']}, days: {r['good_day_types']}"
         )
     print(f"\nSpreadsheet: {xlsx}\nSurvivors:   {js}")
+    if score_model is not None:
+        # the live chain-score strategies' model (D144); the same for every --score run
+        mp = out / "score_model.json"
+        mp.write_text(json.dumps(score_model, indent=1), encoding="utf-8")
+        print(f"Score model: {mp}  (for the paper strategies: attach it in the chat)")
     return 0
 
 

@@ -441,6 +441,31 @@ class ChainCwrite2LotTrailParams(ChainSignalParams):
     days: tuple[str, ...] = ("Day1", "Day2", "Day3", "Day4")
 
 
+class ChainScoreParams(ChainSignalParams):
+    """Combined chain score (D144): buy the ATM call at a 15-minute slot when the sum of the
+    study's tag weights (chain features, time of day, VIX, day type) reaches the discovery
+    period's top `top`%. Weights, score cut-offs and the chain features' cuts come from the
+    study's model file (`mine --score` writes reports/miner/score_model.json)."""
+
+    when: tuple[str, ...] = ()
+    exit: str = "vwap"
+    days: tuple[str, ...] = ("Day0", "Day1", "Day2", "Day3", "Day4")
+    model_file: str = "config/models/chain_score.json"
+    top: Literal[5, 10, 20] = 10
+
+
+class ChainScore2LotBookParams(ChainScoreParams):
+    """2-lot form, lot 1 (the study's vwap+half1.5R): also books at 1.5R."""
+
+    target_r: Annotated[float, Field(gt=0)] | None = 1.5
+
+
+class ChainScore2LotTrailParams(ChainScoreParams):
+    """2-lot form, lot 2: at 1.5R its stop moves to the entry price and it rides."""
+
+    breakeven_at_r: Annotated[float, Field(gt=0)] | None = 1.5
+
+
 # Params model for each implemented strategy id. Placeholders have none.
 class PilotParams(_Strict):
     """Test pilot (D89): paper-only exerciser, not a strategy."""
@@ -472,6 +497,9 @@ STRATEGY_PARAMS: dict[str, type[BaseModel]] = {
     "chain_skew_cwrite_ce": ChainSkewCwriteCeParams,
     "chain_cwrite_2lot_book": ChainCwrite2LotBookParams,
     "chain_cwrite_2lot_trail": ChainCwrite2LotTrailParams,
+    "chain_score_ce": ChainScoreParams,
+    "chain_score_2lot_book": ChainScore2LotBookParams,
+    "chain_score_2lot_trail": ChainScore2LotTrailParams,
 }
 
 

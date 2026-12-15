@@ -435,6 +435,9 @@ async def _run_engine(c: _Ctx, views: list[tuple[MarketView, bool]]) -> tuple[An
         def roll_reset(self, underlying: str, d: dt.date) -> bool:
             return d in self.reset
 
+        def vix_prior_close(self, d: dt.date) -> float | None:
+            return c.ds.vix_prior_close(d)
+
     first = c.ds.trading_days[0] if c.ds.trading_days else c.a
     eng = TwinEngine(
         c.cfg,
@@ -781,6 +784,7 @@ def run_twin(
         getattr(s1, "oi_strikes_each_side", 5),
         cfg.freshness.max_chain_age_s,
         getattr(s1, "futures_roll_days_before_expiry", 3),
+        vix_prior=ds.vix_prior_close,
     )
     # ---- backtester
     progress("backtester")

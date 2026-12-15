@@ -32,7 +32,7 @@ from pathlib import Path
 
 from app.research.miner.data import MinerData
 from app.research.miner.events import Event, TfPoint
-from app.strategies.chain_features import Chain, features, tag
+from app.strategies.chain_features import Chain, features, slot_tag, tag, vix_tag
 
 SLOTS = tuple(range(585, 871, 15))  # 09:45 .. 14:30
 LOOKBACK = 30
@@ -135,11 +135,8 @@ def build_events(
         atr = pts[-1].atr
         locs = tuple(tag(n, f[n], cuts[n]) for n in A_FEATURES if n in f and n in cuts)
         ctx = [tag(n, f[n], cuts[n]) for n in B_FEATURES if n in f and n in cuts]
-        ctx.append("t_0945_1100" if s < 660 else "t_1100_1300" if s < 780 else "t_1300_1430")
-        v = data.vix_prev[di]
-        ctx.append(
-            "vix_na" if v is None else "vix_low" if v < 13 else "vix_mid" if v <= 18 else "vix_high"
-        )
+        ctx.append(slot_tag(s))  # shared with the live strategies (D144)
+        ctx.append(vix_tag(data.vix_prev[di]))
         entry = m.o[i]
         risk = max(10.0, atr)
         for direction in (1, -1):

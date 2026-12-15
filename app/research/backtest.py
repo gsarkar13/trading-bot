@@ -148,6 +148,7 @@ def build_views(
     oi_k: int,
     max_chain_age_s: float,
     roll_days: int = 3,
+    vix_prior: Callable[[dt.date], float | None] | None = None,
 ) -> list[tuple[MarketView, bool]]:
     """(view, gap_before) per 1-minute bar, identical for every book.
 
@@ -166,9 +167,12 @@ def build_views(
     out: list[tuple[MarketView, bool]] = []
     prev: Bar | None = None
     prev_day: dt.date | None = None
+    vix: float | None = None
     for b in u.bars:
         d = to_ist(b.ts).date()
         new_session = d != prev_day
+        if new_session and vix_prior is not None:
+            vix = vix_prior(d)  # D144: yesterday's India VIX close, as live
         reset = new_session and d in reset_days
         gap = not new_session and prev is not None and b.ts - prev.ts != M
         now = b.ts + M
@@ -184,6 +188,7 @@ def build_views(
                     volume_series_reset=reset,
                     new_session=new_session,
                     chain=chain,
+                    vix_prior_close=vix,
                 ),
                 gap,
             )

@@ -30,6 +30,33 @@ from app.research.miner.exits import simulate
 TOPS = (5, 10, 20)
 TARGET = "time60"
 SHRINK = 300.0
+MODEL_VERSION = 1
+
+
+def side(direction: int) -> str:
+    return "CE" if direction > 0 else "PE"
+
+
+def model_doc(
+    weights: dict[tuple[int, str], float],
+    cuts: dict[int, dict[int, float]],
+    chain_cuts: dict[str, tuple[float, float]],
+    discovery_end: dt.date,
+) -> dict[str, Any]:
+    """Everything the live strategies need to compute the same score (D144): every tag's
+    weight per side, the score cut-offs and the chain features' tertile cuts. Fitted on the
+    discovery period only, so any `mine --score` run writes the same model."""
+    return {
+        "kind": "chain_score",
+        "version": MODEL_VERSION,
+        "target": f"NIFTY points over {TARGET}",
+        "discovery_end": discovery_end.isoformat(),
+        "chain_cuts": {k: [v[0], v[1]] for k, v in sorted(chain_cuts.items())},
+        "weights": {
+            s: {t: w for (d, t), w in sorted(weights.items()) if side(d) == s} for s in ("CE", "PE")
+        },
+        "cuts": {side(d): {str(q): x for q, x in sorted(v.items())} for d, v in cuts.items()},
+    }
 
 
 def tags_of(e: Event) -> tuple[str, ...]:
@@ -72,7 +99,8 @@ def fit(
 
 
 def score(e: Event, weights: dict[tuple[int, str], float]) -> float:
-    return sum(weights.get((e.direction, t), 0.0) for t in tags_of(e))
+    # sorted tag order, exactly as `chain_features.score_of` adds them live (D144)
+    return sum(weights.get((e.direction, t), 0.0) for t in sorted(tags_of(e)))
 
 
 def build_events(
@@ -80,8 +108,10 @@ def build_events(
     data: MinerData,
     trail15: dict[int, list[TfPoint]],
     discovery_end: dt.date,
+    chain_cuts: dict[str, tuple[float, float]] | None = None,
 ) -> tuple[list[Event], dict[str, Any]]:
-    """The chain entries re-tagged by their combined score (s_topQ), plus what was fitted."""
+    """The chain entries re-tagged by their combined score (s_topQ), plus what was fitted
+    (info["model"]: the full model for the live strategies, see `model_doc`)."""
     ys = [target(e, data, trail15) for e in events]
     weights, cuts = fit(events, ys, data, discovery_end)
     out: list[Event] = []
@@ -109,9 +139,10 @@ def build_events(
     top = sorted(weights.items(), key=lambda kv: -abs(kv[1]))[:20]
     info = {
         "target": f"NIFTY points over {TARGET}",
-        "cuts": {("CE" if d > 0 else "PE"): v for d, v in cuts.items()},
+        "cuts": {side(d): v for d, v in cuts.items()},
         "strongest_weights": [
-            {"side": "CE" if d > 0 else "PE", "tag": t, "points": round(w, 2)} for (d, t), w in top
+            {"side": side(d), "tag": t, "points": round(w, 2)} for (d, t), w in top
         ],
+        "model": model_doc(weights, cuts, chain_cuts or {}, discovery_end),
     }
     return out, info

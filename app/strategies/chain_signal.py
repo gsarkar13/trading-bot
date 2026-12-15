@@ -20,7 +20,9 @@ that contract's chain, as in the study (D131/D134); a strategy trades that day o
 from __future__ import annotations
 
 import datetime as dt
+import logging
 from decimal import Decimal
+from pathlib import Path
 from typing import ClassVar
 
 from pydantic import BaseModel
@@ -28,6 +30,9 @@ from pydantic import BaseModel
 from app.config.schema import (
     ChainCwrite2LotBookParams,
     ChainCwrite2LotTrailParams,
+    ChainScore2LotBookParams,
+    ChainScore2LotTrailParams,
+    ChainScoreParams,
     ChainSignalParams,
     ChainSkewCwriteCeParams,
     ChainSkewResCeParams,
@@ -45,6 +50,8 @@ from app.strategies.base import (
     WarmupRequirement,
 )
 from app.strategies.registry import register
+
+log = logging.getLogger(__name__)
 
 OPEN_MOD = 555
 TF = 15
@@ -166,8 +173,10 @@ class ChainSignal(StrategyPlugin):
         if dtype not in self.p.days:  # Day0 (expiry day) only where the study allows it
             return []
         f = cf.features(now, series.at(view.now - LOOKBACK, age), series.opening(today))
-        tags = {cf.tag(n, x, self.p.cuts[n]) for n, x in f.items() if n in self.p.cuts}
-        if not all(w in tags for w in self.p.when):
+        cuts = self._cuts()
+        tags = {cf.tag(n, x, cuts[n]) for n, x in f.items() if n in cuts}
+        extra = self._accept(tags, dtype, view)
+        if extra is None:
             return []
         long = self.p.side == "CE"
         px = view.bar.close
@@ -188,7 +197,7 @@ class ChainSignal(StrategyPlugin):
                 target_underlying=None if target is None else Decimal(str(round(target, 2))),
                 checklist={
                     "chain_tags": sorted(tags),
-                    "when": list(self.p.when),
+                    **extra,
                     "day_type": dtype,
                     "exit": self.p.exit,
                     **{k: round(v, 4) for k, v in f.items()},
@@ -196,6 +205,16 @@ class ChainSignal(StrategyPlugin):
                 config_hash=self.config_hash,
             )
         ]
+
+    def _cuts(self) -> dict[str, tuple[float, float]]:
+        return self.p.cuts
+
+    def _accept(self, tags: set[str], dtype: str, view: MarketView) -> dict[str, object] | None:
+        """The setup's entry condition on the slot's chain tags: extra checklist items when
+        it holds, None when it does not."""
+        if not all(w in tags for w in self.p.when):
+            return None
+        return {"when": list(self.p.when)}
 
     def on_trade_opened(self, signal: Signal) -> None:
         self.traded_today = True
@@ -282,3 +301,85 @@ class ChainSkewCwriteCe(ChainSignal):
 
     id: ClassVar[str] = "chain_skew_cwrite_ce"
     params_model: ClassVar[type[BaseModel]] = ChainSkewCwriteCeParams
+
+
+class ChainScore(ChainSignal):
+    """Combined chain score (D144): calls when the study's summed tag weights reach the
+    discovery period's top `top`% (the only setup beating luck after real costs, D143).
+
+    The model (weights, score cut-offs, chain-feature cuts) is the study's file, committed
+    as `model_file`. Without a valid model the strategy never signals; the engine log says
+    why once."""
+
+    params_model: ClassVar[type[BaseModel]] = ChainScoreParams
+
+    def __init__(self, params: BaseModel, config_hash: str) -> None:
+        super().__init__(params, config_hash)
+        self.sp: ChainScoreParams = params  # type: ignore[assignment]
+        self._model: cf.ScoreModel | None = None
+        self._model_tried = False
+
+    def model(self) -> cf.ScoreModel | None:
+        if not self._model_tried:
+            self._model_tried = True
+            from app.config.loader import REPO_ROOT
+
+            path = Path(self.sp.model_file)
+            if not path.is_absolute():
+                path = REPO_ROOT / path
+            try:
+                self._model = cf.load_score_model(path)
+            except (OSError, ValueError) as e:
+                log.warning("%s: no chain score model, no signals (%s)", self.id, e)
+        return self._model
+
+    def _cuts(self) -> dict[str, tuple[float, float]]:
+        m = self.model()
+        return m.chain_cuts if m is not None else {}
+
+    def _accept(self, tags: set[str], dtype: str, view: MarketView) -> dict[str, object] | None:
+        m = self.model()
+        if m is None:
+            return None
+        t = to_ist(view.now)
+        every = {*tags, cf.slot_tag(t.hour * 60 + t.minute), cf.vix_tag(view.vix_prior_close)}
+        every.add(dtype)
+        side = self.sp.side
+        cut = m.cuts.get(side, {}).get(self.sp.top)
+        if cut is None:
+            return None
+        sc = cf.score_of(m.weights[side], every)
+        if sc < cut:
+            return None
+        return {
+            "score": round(sc, 3),
+            "score_cut": round(cut, 3),
+            "score_top_pct": self.sp.top,
+            "score_tags": sorted(every),
+            "vix_prior_close": view.vix_prior_close,
+            "model_sha": m.sha,
+        }
+
+
+@register
+class ChainScoreCe(ChainScore):
+    """1 lot, rides the average-price exit (the study's best 1-lot form)."""
+
+    id: ClassVar[str] = "chain_score_ce"
+    params_model: ClassVar[type[BaseModel]] = ChainScoreParams
+
+
+@register
+class ChainScore2LotBook(ChainScore):
+    """2-lot form, lot 1: books at 1.5R (with chain_score_2lot_trail = vwap+half1.5R)."""
+
+    id: ClassVar[str] = "chain_score_2lot_book"
+    params_model: ClassVar[type[BaseModel]] = ChainScore2LotBookParams
+
+
+@register
+class ChainScore2LotTrail(ChainScore):
+    """2-lot form, lot 2: stop to entry at 1.5R, then rides the average-price exit."""
+
+    id: ClassVar[str] = "chain_score_2lot_trail"
+    params_model: ClassVar[type[BaseModel]] = ChainScore2LotTrailParams
