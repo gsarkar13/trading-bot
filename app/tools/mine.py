@@ -44,6 +44,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--on-server", action="store_true", help="allow it on the trading server")
     ap.add_argument("--luck", type=int, default=3, help="luck-check runs on shuffled outcomes")
     ap.add_argument("--chain", action="store_true", help="option-chain study (D128), not candles")
+    ap.add_argument("--vol", action="store_true", help="volatility-timing study (D135)")
     a = ap.parse_args(argv)
     now = dt.datetime.now(IST)
     from app.config.loader import REPO_ROOT, load_config
@@ -74,7 +75,8 @@ def main(argv: list[str] | None = None) -> int:
     data = md.load(eng, a.a, b)
     print(f"  {len(data.days)} days, {len(data.m):,} minutes", flush=True)
     tfs = tuple(int(x) for x in a.tfs.split(","))
-    if a.chain:
+    straddle = ""
+    if a.chain or a.vol:
         from app.research.miner import chain
 
         tfs = (15,)
@@ -82,7 +84,13 @@ def main(argv: list[str] | None = None) -> int:
         print("Reading the option chain (OI, IV, prices) at every slot ...", flush=True)
         # Day0: next week's chain from the Day0 store; expiry days without it are skipped
         snaps = chain.load_snaps(dh.DB_PATH, data, d0.DB_PATH)
-        events, cuts = chain.build_events(data, snaps, found.trail[15], ev_mod.DISCOVERY_END)
+        if a.vol:
+            from app.research.miner import vol
+
+            straddle = vol.STRADDLE
+            events, cuts = vol.build_events(data, snaps, found.trail[15], ev_mod.DISCOVERY_END)
+        else:
+            events, cuts = chain.build_events(data, snaps, found.trail[15], ev_mod.DISCOVERY_END)
         print(f"Chain entries (ATM call and put every 15 minutes): {len(events):,}", flush=True)
     else:
         cuts = {}
@@ -118,8 +126,26 @@ def main(argv: list[str] | None = None) -> int:
     priced = day0_priced = 0
     for n, e in enumerate(sorted(events, key=lambda x: x.entry_idx)):
         pts = found.trail[e.tf].get(e.day, [])
+        row: list[tuple[float | None, float]] = []
+        exits: list[int] = []
+        if e.pattern == straddle:  # call + put, time exits only: per straddle (1 lot each)
+            legs = [(x, pricer.bars(x)) for x in vol.straddle_legs(e)]
+            for v in VARIANTS:
+                if not v.startswith("time"):
+                    row.append((None, 0.0))
+                    exits.append(e.entry_idx)
+                    continue
+                outs = [(x, simulate(x, data, pts, v), b) for x, b in legs]
+                got = [pricer.rupees(x, o, b) for x, o, b in outs]
+                ok = all(g is not None for g in got)
+                row.append((float(sum(g for g in got if g is not None)) if ok else None, 0.0))
+                exits.append(max(o.legs[-1].idx for _, o, _ in outs))
+            has = any(r is not None for r, _ in row)
+            priced += has
+            day0_priced += has and pricer.is_day0(e)
+            results.append(ev_mod.Result(e, row, exits))
+            continue
         bars = pricer.bars(e)
-        row, exits = [], []
         for v in VARIANTS:
             o = simulate(e, data, pts, v)
             rs = pricer.rupees(e, o, bars)
@@ -170,7 +196,11 @@ def main(argv: list[str] | None = None) -> int:
         "2_lots": ev_mod.portfolio([s for s in surv if s.lots == 2], results, data),
     }
     summary = {
-        "study": "option chain" if a.chain else "candles at levels",
+        "study": "volatility timing"
+        if a.vol
+        else "option chain"
+        if a.chain
+        else "candles at levels",
         "from": str(a.a),
         "period": f"{data.days[0]} .. {data.days[-1]}",
         "trading_days": len(data.days),
@@ -200,7 +230,7 @@ def main(argv: list[str] | None = None) -> int:
     }
     stamp = now.strftime("%Y%m%d_%H%M")
     out = Path("reports") / "miner"
-    name = f"{'chain' if a.chain else 'miner'}_{data.days[0]}_{data.days[-1]}_{stamp}"
+    name = f"{'vol' if a.vol else 'chain' if a.chain else 'miner'}_{data.days[0]}_{data.days[-1]}_{stamp}"
     xlsx = report.write(out / f"{name}.xlsx", summary, ev)
     js = out / f"{name}.json"
     js.write_text(
@@ -217,7 +247,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"Kept: setups with t >= {min_t}."
             if min_t is not None
-            else "No bar beats luck: nothing is kept. The candle/level setups found are chance."
+            else "No bar beats luck: nothing is kept. The setups found are chance."
         )
     print("\nTop setups (1 lot, full trailing run):")
     for s in [x for x in surv if x.lots == 1][:10]:

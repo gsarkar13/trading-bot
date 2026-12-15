@@ -165,3 +165,69 @@ def test_load_snaps_reads_next_weeks_chain_on_expiry_day(tmp_path) -> None:  # t
     assert ch.expiry == nxt and ch.calls[21000][0] == 999  # next week's, not the expiring one
     assert chain.load_snaps(main, data, tmp_path / "missing.db") == {}
     assert chain.load_snaps(main, data) == {}
+
+
+def test_volatility_study_events_and_realised_vol() -> None:
+    """D135: realised volatility from past days only; call, put and straddle at each slot,
+    tagged by IV against realised volatility; straddle legs carry no effective stop."""
+    import math
+
+    from app.research.miner import vol
+
+    days = [dt.date(2024, 1, 1) + dt.timedelta(days=j) for j in range(40)]
+    days = [d for d in days if d.weekday() < 5][:25]
+    bars = []
+    for n, d in enumerate(days):
+        for j in range(375):
+            px = 21000 + (j % 2) * (5 + n)  # wider swings on later days
+            bars.append(
+                Bar(
+                    dt.datetime.combine(d, dt.time(9, 15), IST) + dt.timedelta(minutes=j),
+                    px,
+                    px,
+                    px,
+                    px,
+                )
+            )
+    data = md.build(bars, [days[-1]], {}, {})
+    sq = vol.day_sumsq(data)
+    assert vol.realised(sq, 3, 5) is None  # not enough past days
+    r5 = vol.realised(sq, 10, 5)
+    s = sum(x for x, _ in sq[5:10]) / sum(k for _, k in sq[5:10])
+    assert r5 == pytest.approx(math.sqrt(s * vol.YEAR_MIN) * 100)
+    snaps = {}
+    for di, d in enumerate(data.days):
+        for mm in {
+            chain.OPEN_MOD,
+            *(x - 1 for x in chain.SLOTS),
+            *(x - 1 - chain.LOOKBACK for x in chain.SLOTS),
+        }:
+            at = dt.datetime.combine(d, dt.time(mm // 60, mm % 60), IST)
+            exp = days[-1]
+            yrs = max(
+                (dt.datetime.combine(exp, dt.time(15, 30), IST) - at).total_seconds() / 31536000,
+                1e-4,
+            )
+            px = {k: bs_price(21000, k, yrs, 0.14, RISK_FREE, True) for k in (20950, 21000, 21050)}
+            pp = {k: bs_price(21000, k, yrs, 0.14, RISK_FREE, False) for k in (20950, 21000, 21050)}
+            snaps[(di, mm)] = Chain(
+                at,
+                exp,
+                21000.0,
+                {k: (1.0, v) for k, v in px.items()},
+                {k: (1.0, v) for k, v in pp.items()},
+            )
+    trail = {
+        di: [TfPoint(data.day_start[di] + 30, 20990, 21010, 21000, 21000, 21000, 12.0)]
+        for di in range(len(data.days))
+    }
+    evs, cuts = vol.build_events(data, snaps, trail, data.days[-1])
+    assert {"vrp5", "vrp20", "vrpt"} <= set(cuts)
+    kinds = {e.pattern for e in evs}
+    assert kinds == {"vol_CE", "vol_PE", vol.STRADDLE}
+    for e in evs:
+        assert e.entry_idx == e.signal + 1  # enters after the chain minute, no look-ahead
+    st = next(e for e in evs if e.pattern == vol.STRADDLE)
+    ce, pe = vol.straddle_legs(st)
+    assert (ce.direction, pe.direction) == (1, -1)
+    assert ce.stop < st.entry - 1e5 and pe.stop > st.entry + 1e5
