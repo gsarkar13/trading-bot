@@ -148,7 +148,7 @@ def main(argv: list[str] | None = None) -> int:
         "luck_check": rows,
         "min_t_used": min_t,
         "combined": combined,
-        "chain_cuts": {k: [round(v[0], 6), round(v[1], 6)] for k, v in cuts.items()},
+        "chain_cuts": {k: [v[0], v[1]] for k, v in cuts.items()},  # full precision
         "elapsed_s": round(time.monotonic() - t0),
     }
     stamp = now.strftime("%Y%m%d_%H%M")
