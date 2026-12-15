@@ -179,3 +179,19 @@ def test_backtest_views_carry_yesterdays_vix() -> None:
 
     vs = build_views(u, ExpiryCalendar(spec, [DAY]), 15, 2, 120, vix_prior=prior)
     assert {v.vix_prior_close for v, _ in vs} == {21.0} and seen == [DAY]
+
+
+def test_committed_model_covers_every_tag_the_strategy_can_see() -> None:
+    """config/models/chain_score.json (the study's own file) loads, and has a weight for
+    every tag live trading can produce, so no tag silently counts as zero."""
+    from app.config.loader import REPO_ROOT
+
+    m = cf.load_score_model(REPO_ROOT / ChainScoreParams().model_file)
+    feats = ("pcr", "dpcr", "cwrite", "pwrite", "res", "sup", "iv", "div", "skew", "used", "ret")
+    assert set(m.chain_cuts) == set(feats)
+    tags = {f"{n}_{b}" for n in feats for b in ("lo", "mid", "hi")}
+    tags |= {"t_0945_1100", "t_1100_1300", "t_1300_1430"}
+    tags |= {"vix_na", "vix_low", "vix_mid", "vix_high"}
+    tags |= {f"Day{i}" for i in range(5)}
+    assert set(m.weights["CE"]) == tags and set(m.weights["PE"]) == tags
+    assert m.discovery_end == "2024-06-30" and set(m.cuts["CE"]) == {5, 10, 20}
