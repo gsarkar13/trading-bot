@@ -106,8 +106,14 @@ def load_chain_points(
     On an expiry day the recorder snaps two expiries a moment apart (D24). Mixing them
     would make OI 'change' by the difference between two different contracts, so only
     the traded expiry is kept: the nearest, or the next one on its expiry day when
-    `on_expiry_day` is "next_weekly".
+    `on_expiry_day` is "next_weekly". That policy is NIFTY's (weekly) only: other
+    underlyings trade their expiring monthly contract (as `choose_contract` does).
+    `expiry_day` marks every point of a day on which a contract of this underlying
+    expires, known from all recorded snapshots (the contract was snapped as expiring that
+    day on earlier days too), not only from the snapshots that arrived that day (D134).
     """
+    if underlying != "NIFTY":
+        on_expiry_day = "nearest"
     q = text(
         "SELECT snapshot_id, taken_at, expiry, spot, strike, option_type, oi, ltp "
         "FROM option_chain_snapshots WHERE underlying = :u AND taken_at >= :a "
@@ -152,6 +158,22 @@ def load_chain_points(
     expiry_day = {
         d: min((e for e in exps if e >= d), default=None) == d for d, exps in by_day.items()
     }
+    seen = text(
+        "SELECT 1 FROM option_chain_snapshots WHERE underlying = :u AND expiry = :e "
+        "AND taken_at >= :a AND taken_at < :b LIMIT 1"
+    )
+    with engine.connect() as c:
+        for d in [d for d, flag in expiry_day.items() if not flag]:
+            got = c.execute(
+                seen,
+                {
+                    "u": underlying,
+                    "e": d.isoformat(),
+                    "a": (d - dt.timedelta(days=10)).isoformat(),
+                    "b": (d + dt.timedelta(days=1)).isoformat(),
+                },
+            ).first()
+            expiry_day[d] = got is not None
     out = []
     for s in sorted(snaps.values(), key=lambda x: x["ts"]):
         d = to_ist(s["ts"]).date()
