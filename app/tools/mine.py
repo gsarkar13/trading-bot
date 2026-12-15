@@ -80,9 +80,10 @@ def main(argv: list[str] | None = None) -> int:
         found = find_events(data, tfs)  # for the 15-minute ATR and trailing points only
         print("Reading the option chain (OI, IV, prices) at every slot ...", flush=True)
         snaps = chain.load_snaps(dh.DB_PATH, data)
-        events = chain.build_events(data, snaps, found.trail[15], ev_mod.DISCOVERY_END)
+        events, cuts = chain.build_events(data, snaps, found.trail[15], ev_mod.DISCOVERY_END)
         print(f"Chain entries (ATM call and put every 15 minutes): {len(events):,}", flush=True)
     else:
+        cuts = {}
         found = find_events(data, tfs)
         events = found.events
         print(f"Formations and level breaks found: {len(events):,}", flush=True)
@@ -147,6 +148,7 @@ def main(argv: list[str] | None = None) -> int:
         "luck_check": rows,
         "min_t_used": min_t,
         "combined": combined,
+        "chain_cuts": {k: [round(v[0], 6), round(v[1], 6)] for k, v in cuts.items()},
         "elapsed_s": round(time.monotonic() - t0),
     }
     stamp = now.strftime("%Y%m%d_%H%M")
