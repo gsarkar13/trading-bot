@@ -1,6 +1,8 @@
 """Rupees per lot for an exit, from the real 1-minute option candles (D126).
 
-The contract is the at-the-money strike of the weekly expiry the day belongs to. On the
+The contract is the at-the-money strike of the weekly expiry the day belongs to, or with
+`itm` that many strikes in the money (D136: deeper options lose less to time decay per
+point of movement). On the
 expiry day itself (Day0, D131) the expiring contract is never traded: like the live
 engine, the trade is in NEXT week's contract, priced from its real candles where the
 Day0 store holds them (D134: about half of all expiry days, checked against the trusted
@@ -33,10 +35,18 @@ class Pricer:
         extra: float,
         broker: str,
         day0: Any = None,
+        itm: int = 0,
     ):
         self.data, self.store, self.charges = data, store, charges
         self.extra, self.broker, self.day0 = extra, broker, day0
+        self.itm = itm  # strikes in the money (D136): 0 = at the money, negative = out
         self._fee: dict[tuple[dt.date, int, int], float] = {}
+
+    def strike(self, e: Event) -> int:
+        """The traded strike: at the money, moved `itm` strikes into the money (a call's
+        lower strike, a put's higher one)."""
+        atm = round(e.entry / STRIKE_STEP) * STRIKE_STEP
+        return int(atm - e.direction * self.itm * STRIKE_STEP)
 
     def is_day0(self, e: Event) -> bool:
         return self.data.expiry[e.day] == self.data.days[e.day]
@@ -45,7 +55,7 @@ class Pricer:
         exp = self.data.expiry[e.day]
         if exp is None or self.store is None:
             return None
-        strike = round(e.entry / STRIKE_STEP) * STRIKE_STEP
+        strike = self.strike(e)
         side = "CE" if e.direction > 0 else "PE"
         if self.is_day0(e):  # next week's contract, from the Day0 store (D134)
             nxt = self.store.expiry_for(self.data.days[e.day], True)
@@ -84,7 +94,7 @@ class Pricer:
 
         d = self.data.days[e.day]
         call = e.direction > 0
-        k = round(e.entry / STRIKE_STEP) * STRIKE_STEP
+        k = self.strike(e)
         at = self.data.m.ts[e.entry_idx]
         buy = bs_price(e.entry, k, years_to_expiry(at, exp), iv, RISK_FREE, call) + self.extra
         total = 0.0
