@@ -19,7 +19,7 @@ LEVEL_FILL = {"B": "C6EFCE", "A": "FFF2CC"}
 READ_ME = [
     (
         "What this is",
-        "Every candle formation and every close through a level on NIFTY over the whole history (5, 15, 30 and 60-minute candles), with the level it happened at and its context, traded with each exit and priced with the real 1-minute option candles (at-the-money, the week's expiry; on expiry day the expiring contract), after charges and slippage. One lot = today's 65 units in every year.",
+        "Every candle formation and every close through a level on NIFTY over the whole history (5, 15, 30 and 60-minute candles), with the level it happened at and its context, traded with each exit and priced with the real 1-minute option candles (at-the-money, the week's expiry; on an expiry day next week's contract where its real candles are held, otherwise no trade), after charges and slippage. One lot = today's 65 units in every year.",
     ),
     (
         "A setup",

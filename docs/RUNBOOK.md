@@ -295,6 +295,10 @@ Edit `config/calendar/events.yaml` (date, name, optional from/to IST), then
    against the trusted history first; the nightly sync leaves that file alone. Both
    studies then price and read expiry days from it; an expiry day without it is not
    traded. `--status` lists the stored days.
+10. Volatility timing (D135), laptop: `.venv\Scripts\python -m app.tools.mine --vol --luck 20`.
+   Buys the ATM call, put or both (straddle) only when the option's implied volatility is
+   low against how much NIFTY really moved (last 5/20 days, today); same report and luck
+   check; files are named `vol_<dates>_<stamp>`.
 
 ## 3.11 The app on your phone and laptop (D120)
 

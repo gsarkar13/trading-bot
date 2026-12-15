@@ -21,7 +21,7 @@ from app.research.miner.events import SQUARE_OFF, Event, TfPoint
 TRAILS = ("swing", "ema20", "atr", "vwap")
 FIXED = (1.0, 2.0, 3.0)
 HALF_AT = (1.0, 1.5, 2.0)
-TIMED = (30, 60)
+TIMED = (30, 60, 120, 240)
 
 
 def variants() -> list[str]:
