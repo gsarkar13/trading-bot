@@ -8,6 +8,7 @@ import datetime as dt
 import gzip
 import json
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -61,6 +62,7 @@ def build(
     vix_daily: dict[dt.date, float],
     opt_vol: dict[int, float] | None = None,
     daily: dict[dt.date, tuple[float, float, float]] | None = None,
+    vix_prior: Callable[[dt.date], float | None] | None = None,
 ) -> MinerData:
     m = Minute()
     days: list[dt.date] = []
@@ -93,6 +95,9 @@ def build(
     vk = sorted(vix_daily)
     vprev: list[float | None] = []
     for d in days:
+        if vix_prior is not None:  # the live rule (D144): daily close, else last minute
+            vprev.append(vix_prior(d))
+            continue
         i = bisect.bisect_left(vk, d) - 1
         vprev.append(vix_daily[vk[i]] if i >= 0 else None)
     # previous trading day's high/low/close: the stored daily bar (NSE's official close)
@@ -164,7 +169,7 @@ def load(engine: Any, a: dt.date, b: dt.date, store: Path | None = None) -> Mine
     vix = {d: x.close for d, x in ds.vix_daily.items()}
     ud = ds.per_underlying["NIFTY"]
     daily = {d: (x.high, x.low, x.close) for d, x in ud.daily.items()}
-    return build(ud.bars, expiries, vix, vol, daily)
+    return build(ud.bars, expiries, vix, vol, daily, ds.vix_prior_close)
 
 
 def ist_minute(d: dt.date, minute_of_day: int) -> dt.datetime:
