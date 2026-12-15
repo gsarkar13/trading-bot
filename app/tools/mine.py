@@ -63,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
     from app.research.miner import report
     from app.research.miner.events import find_events
     from app.research.miner.exits import VARIANTS, simulate
-    from app.research.miner.pricing import Pricer
+    from app.research.miner.pricing import Pricer, calibrate
 
     eng = make_engine(cfg.database.url, cfg.database.sqlite_busy_timeout_ms)
     print(
@@ -96,6 +96,7 @@ def main(argv: list[str] | None = None) -> int:
         data, store, ChargesTable(REPO_ROOT / "config" / "charges.yaml"), extra, rc.execution_broker
     )
     results: list[ev_mod.Result] = []
+    checks: dict[tuple[int, int], list[float]] = {}
     priced = 0
     for n, e in enumerate(sorted(events, key=lambda x: x.entry_idx)):
         pts = found.trail[e.tf].get(e.day, [])
@@ -103,13 +104,30 @@ def main(argv: list[str] | None = None) -> int:
         row, exits = [], []
         for v in VARIANTS:
             o = simulate(e, data, pts, v)
-            row.append((pricer.rupees(e, o, bars), o.r))
+            rs = pricer.rupees(e, o, bars)
+            row.append((rs, o.r))
             exits.append(o.legs[-1].idx)
+            gap = pricer.model_check(e, o, rs)
+            if gap is not None:
+                checks.setdefault((len(row) - 1, e.direction), []).append(gap)
         priced += row[0][0] is not None and data.expiry[e.day] != data.days[e.day]
         results.append(ev_mod.Result(e, row, exits))
         if n and n % 20000 == 0:
             print(f"  exits simulated for {n:,} events", flush=True)
     print(f"  priced with real option candles: {priced:,} of {len(results):,}", flush=True)
+    bias = calibrate(results, checks, data)
+    known = [b for b in bias.values() if b is not None]
+    day0_bias = {
+        "checked_trades": sum(len(v) for v in checks.values()),
+        "avg_rs_per_trade": round(sum(known) / len(known), 1) if known else None,
+        "range": [round(min(known), 1), round(max(known), 1)] if known else None,
+    }
+    print(
+        "  Day0 formula check on real Day1 trades: overstates by Rs "
+        f"{day0_bias['avg_rs_per_trade']}/trade on average {day0_bias['range']}; "
+        "taken off every Day0 result",
+        flush=True,
+    )
     print("Scoring every setup x exit (discovery -> validation -> test) ...", flush=True)
     real_t = ev_mod.evaluate(data, results, light=True)["t_values"]
     rows: list[dict[str, object]] = []
@@ -135,6 +153,7 @@ def main(argv: list[str] | None = None) -> int:
         "events": len(results),
         "priced_with_real_options": priced,
         "day0_modelled": sum(1 for e in events if data.expiry[e.day] == data.days[e.day]),
+        "day0_formula_bias": day0_bias,
         "periods": {
             "discovery": f"{data.days[0]} .. {ev_mod.DISCOVERY_END}",
             "validation": f"{ev_mod.DISCOVERY_END + dt.timedelta(days=1)} .. {ev_mod.VALIDATION_END}",
