@@ -103,3 +103,56 @@ def test_probe_reads_candles_and_errors() -> None:
         "status": 401,
         "error": "Invalid token",
     }
+
+
+def test_angel_probe_login_candles_and_secrets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D137: MPIN and the 6-digit code are never saved; candles parsed; errors reported."""
+    from app.tools import angel_probe as ap
+
+    monkeypatch.chdir(tmp_path)
+    for k in ("ALGO_ANGEL_API_KEY", "ALGO_ANGEL_CLIENT"):
+        monkeypatch.delenv(k, raising=False)
+    answers = iter(["key-1", "C123", "9999", "123456"])
+    cred = ap.credentials(ask=lambda p: next(answers), read=lambda p: "y")
+    assert cred == {"api_key": "key-1", "client": "C123", "pin": "9999", "totp": "123456"}
+    env = Path(".env").read_text()
+    assert "key-1" in env and "C123" in env and "9999" not in env and "123456" not in env
+
+    class R:
+        def __init__(self, body: dict[str, Any]) -> None:
+            self.status_code, self._b = 200, body
+
+        def json(self) -> dict[str, Any]:
+            return self._b
+
+    class C:
+        def __init__(self, *bodies: dict[str, Any]) -> None:
+            self.bodies = list(bodies)
+            self.sent: list[tuple[str, dict[str, str], dict[str, Any]]] = []
+
+        def post(self, url: str, headers: dict[str, str], json: dict[str, Any]) -> R:
+            self.sent.append((url, headers, json))
+            return R(self.bodies.pop(0))
+
+    c = C({"status": True, "data": {"jwtToken": "jwt-x"}})
+    assert ap.login(c, cred) == "jwt-x"
+    assert c.sent[0][2] == {"clientcode": "C123", "password": "9999", "totp": "123456"}
+    assert ap.login(C({"status": False, "message": "Invalid totp"}), cred) is None
+    rows = [["2022-01-03T09:15:00+05:30", 1, 2, 0.5, 1.5, 10]]
+    c2 = C({"status": True, "data": rows})
+    got = ap.candles(c2, "key-1", "jwt-x", "99926000", dt.date(2022, 1, 3), dt.date(2022, 1, 31))
+    assert got["ok"] and got["candles"] == 1
+    _url, hdr, body = c2.sent[0]
+    assert hdr["Authorization"] == "Bearer jwt-x" and hdr["X-PrivateKey"] == "key-1"
+    assert body["interval"] == "ONE_MINUTE" and body["fromdate"] == "2022-01-03 09:15"
+    bad = ap.candles(
+        C({"status": False, "errorcode": "AB1004", "message": "Something Went Wrong"}),
+        "k",
+        "j",
+        "1",
+        dt.date(2022, 1, 3),
+        dt.date(2022, 1, 4),
+    )
+    assert bad["ok"] is False and "AB1004" in bad["error"]
