@@ -195,3 +195,20 @@ def test_committed_model_covers_every_tag_the_strategy_can_see() -> None:
     tags |= {f"Day{i}" for i in range(5)}
     assert set(m.weights["CE"]) == tags and set(m.weights["PE"]) == tags
     assert m.discovery_end == "2024-06-30" and set(m.cuts["CE"]) == {5, 10, 20}
+
+
+def test_miner_tags_vix_with_the_live_rule() -> None:
+    """Codex on PR #93: a day with VIX minutes but no daily candle must get the same VIX
+    in the study as live (daily close, else that day's last minute), or the model's VIX
+    weights are fitted on tags live trading never sees."""
+    from app.research.miner import data as md
+
+    d1, d2, d3 = dt.date(2026, 12, 8), dt.date(2026, 12, 9), dt.date(2026, 12, 10)
+    daily = {d1: Bar(utc(d1, 9, 15), 14.0, 14.3, 14.0, 14.2)}
+    minutes = [_vbar(d2, 15, 29, 19.5)]  # d2: minutes only
+    ds = Dataset({}, minutes, daily, {}, {})
+    bars = [v.bar for v in views([d2, d3], None)]
+    data = md.build(bars, [EXP], {d1: 14.2}, {}, None, ds.vix_prior_close)
+    assert data.vix_prev == [14.2, 19.5]  # live: d2 daily close of d1, d3 d2's last minute
+    old = md.build(bars, [EXP], {d1: 14.2}, {})
+    assert old.vix_prev == [14.2, 14.2]  # the stale value the study used to tag d3 with
