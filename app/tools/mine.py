@@ -186,7 +186,7 @@ def main(argv: list[str] | None = None) -> int:
                 ok = all(g is not None for g in got)
                 row.append((float(sum(g for g in got if g is not None)) if ok else None, 0.0))
                 exits.append(max(o.legs[-1].idx for _, o, _ in outs))
-            has = any(r is not None for r, _ in row)
+            has = any(r is not None for r, _ in row) and pricer.mode != "index"
             priced += has
             day0_priced += has and pricer.is_day0(e)
             results.append(ev_mod.Result(e, row, exits))
@@ -200,7 +200,7 @@ def main(argv: list[str] | None = None) -> int:
             gap = pricer.formula_gap(e, o, rs)
             if gap is not None:
                 gaps.setdefault(e.direction, []).append(gap)
-        has = any(r is not None for r, _ in row)
+        has = any(r is not None for r, _ in row) and pricer.mode != "index"
         priced += has
         day0_priced += has and pricer.is_day0(e)
         results.append(ev_mod.Result(e, row, exits))
