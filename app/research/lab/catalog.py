@@ -704,6 +704,51 @@ def sideways_defs(paper: list[StrategyDef]) -> list[StrategyDef]:
     ]
 
 
+CHAIN_IDS = (
+    "chain_score_ce",  # D144: the combined chain score
+    "chain_score_2lot_book",
+    "chain_score_2lot_trail",
+    "chain_skew_res_ce",  # D130/D131: single chain signals
+    "chain_skew_cwrite_ce",
+    "chain_cwrite_2lot_book",
+    "chain_cwrite_2lot_trail",
+)
+
+
+def chain_defs(cfg: Any) -> list[StrategyDef]:
+    """The option-chain paper strategies (D130-D144), run through the engine's own plugin
+    classes with the configured settings. They need the chain: over 5 years the Lab reads
+    it from the option history (D145); without it they make no trades."""
+    from app.config.loader import trade_config_hash
+    from app.config.schema import STRATEGY_PARAMS
+    from app.strategies.registry import get_plugin
+    from app.strategies.seed import seed_row
+
+    out = []
+    configured = {s.id for s in cfg.strategies}
+    for sid in CHAIN_IDS:
+        cls = get_plugin(sid)
+        if cls is None:
+            continue
+        params = cfg.strategy_params(sid) if sid in configured else STRATEGY_PARAMS[sid]()
+        h = trade_config_hash(cfg, sid) if sid in configured else "default"
+        row = seed_row(sid)
+        name = f"{row.name} (paper)" if row is not None else sid
+        out.append(
+            StrategyDef(
+                sid,
+                name,
+                "Option chain",
+                (cls.__doc__ or "").strip().splitlines()[0] if cls.__doc__ else sid,
+                _maker(cls, params, h),
+                params.model_dump(mode="json"),
+                True,
+                "chain",
+            )
+        )
+    return out
+
+
 def full_catalog(cfg: Any) -> list[StrategyDef]:
     import app.strategies.plugins  # noqa: F401  (registers the plugins)
 
@@ -712,6 +757,7 @@ def full_catalog(cfg: Any) -> list[StrategyDef]:
     return [
         *production_defs(cfg),
         *paper,
+        *chain_defs(cfg),
         *sideways_defs(paper),
         *(d for d in build_catalog() if d.id not in ids),
     ]

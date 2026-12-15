@@ -162,7 +162,15 @@ def test_every_strategy_runs_and_the_spreadsheet_has_all_sheets(
     assert meta["out_of_sample_from"] == "2026-08-01"
     p = write_report(tmp_path / "lab_test.xlsx", res, meta)
     wb = load_workbook(p, read_only=True)
-    assert wb.sheetnames == ["Ranking", "Paper", "Read me", "Monthly", "Trades", "Strategies"]
+    assert wb.sheetnames == [
+        "Ranking",
+        "Paper",
+        "Read me",
+        "Data",
+        "Monthly",
+        "Trades",
+        "Strategies",
+    ]
     rows = list(wb["Paper"].iter_rows(min_row=2, values_only=True))
     table = rows[: next(i for i, r in enumerate(rows) if not any(r))]
     assert len(table) == 12 and table[-1][0] == "baseline"  # 11 paper + PDH/PDL

@@ -325,6 +325,14 @@ Edit `config/calendar/events.yaml` (date, name, optional from/to IST), then
    chat, it is committed as `config/models/chain_score.json`, then run `update.sh`. Without
    it these strategies stay silent (the engine log says so once). Each trade records the
    score, the cut-off, its tags and the model's hash.
+17. The 5-year Lab on the laptop (D145), all strategies (154 with the 7 chain ones):
+   once, on the server outside market hours: `sudo algo-tool vix_import` (India VIX days
+   before Nov 2022, checked against Fyers first; it refreshes the nightly copy). Then on the
+   laptop: `deploy\windows_research_nightly.bat && .venv\Scripts\python -m app.tools.lab run
+   --ids all --from 2021-11-17 --half-spread 0.28` (about an hour; `--ids chain` for the
+   chain strategies only). Results: the laptop app's Backtest tab and
+   `reports\lab\lab_..._hs0.28_....xlsx`; its "Data" sheet says what the run had (futures
+   volume vs the options' stand-in, VIX days, expiry days with next week's prices).
 
 ## 3.11 The app on your phone and laptop (D120)
 

@@ -85,7 +85,11 @@ class Ema200HammerRvolOi(StrategyPlugin):
 
     def _volume(self, view: MarketView) -> int | None:
         if self.p.rvol_source == "futures":
-            return view.futures_bar.volume if view.futures_bar is not None else None
+            if view.futures_bar is not None:
+                return view.futures_bar.volume
+            # backtests before futures candles exist: the options' volume stands in where
+            # supplied (D145); live never sets it, so live still needs the future
+            return view.option_volume
         return view.option_volume
 
     def on_candle(self, timeframe: str, view: MarketView) -> list[Signal]:
