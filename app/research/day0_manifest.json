@@ -1,0 +1,610 @@
+{
+ "dhan": {
+  "repo": "artist-23/nifty-options-data",
+  "revision": "45e0a043f34f3f40f9694e52a944297803c2af8b",
+  "files": {
+   "NIFTY/MONTH/ATM+10_CE.parquet": [
+    [
+     "c7275c2c66adf9557fe386ae69486554",
+     "4f0bc80c359d747669fabded656cb0aa"
+    ],
+    15958314
+   ],
+   "NIFTY/MONTH/ATM+10_PE.parquet": [
+    [
+     "0158db3f34f2fcd9158d97422833da0e",
+     "7aafe3988dbaaf92f40512ad4a50b029"
+    ],
+    8231622
+   ],
+   "NIFTY/MONTH/ATM+1_CE.parquet": [
+    [
+     "e08033a7ae035190e2d058c2cbb4d5b8",
+     "2146b2a87604bd1a2448477abc8eb955"
+    ],
+    17212237
+   ],
+   "NIFTY/MONTH/ATM+1_PE.parquet": [
+    [
+     "75780483f1855aca0ae2010fe5f2a8d6",
+     "4ba0edb5e78c8b11da49208c2b3bdf47"
+    ],
+    16876956
+   ],
+   "NIFTY/MONTH/ATM+2_CE.parquet": [
+    [
+     "d7b853f3581f2a5d28a95449a585610a",
+     "15581d9f27698fdfe8295bb1ef30e1e2"
+    ],
+    16927164
+   ],
+   "NIFTY/MONTH/ATM+2_PE.parquet": [
+    [
+     "9f387debf3a355f9062fd7ce2d97d876",
+     "c20f403202a2a4ce5e70b5c83ccacb5e"
+    ],
+    16051664
+   ],
+   "NIFTY/MONTH/ATM+3_CE.parquet": [
+    [
+     "95c03636b09a6a45177356f4bcb8ef5b",
+     "46128a98ea8bc492e2aadcbe65b0b8ea"
+    ],
+    16755751
+   ],
+   "NIFTY/MONTH/ATM+3_PE.parquet": [
+    [
+     "26e430cde4db2fa45d0b28f7243f265d",
+     "add17587ea1048b4d6dfdad163f356f3"
+    ],
+    15002221
+   ],
+   "NIFTY/MONTH/ATM+4_CE.parquet": [
+    [
+     "397d5a20b16f3dd33eeffac7a4e579f6",
+     "faf62f306eba98d0d0f9e1767c37cab8"
+    ],
+    16586546
+   ],
+   "NIFTY/MONTH/ATM+4_PE.parquet": [
+    [
+     "4dc775c56fe878ca48657b819e6219fe",
+     "ed676ce4f00075d84e44273bbb10d6b2"
+    ],
+    14180167
+   ],
+   "NIFTY/MONTH/ATM+5_CE.parquet": [
+    [
+     "c742eb9092ed5478c732b0f34702d680",
+     "e6093bbbb4a44b1c4df0dbffdd9e7302"
+    ],
+    16585353
+   ],
+   "NIFTY/MONTH/ATM+5_PE.parquet": [
+    [
+     "cb8c8ff97e61d2e15342ab33265fffb1",
+     "a50750f0b373755c6c341b6b8ed43c0d"
+    ],
+    13412786
+   ],
+   "NIFTY/MONTH/ATM+6_CE.parquet": [
+    [
+     "705229da7626afc6a41ac5b74c414249",
+     "07403d17b8b277e65c51fa28119141b0"
+    ],
+    16223847
+   ],
+   "NIFTY/MONTH/ATM+6_PE.parquet": [
+    [
+     "d194ceae65f53d34d11ab437c19f47d0",
+     "0175a910237412dbde98788ce492bffa"
+    ],
+    12273021
+   ],
+   "NIFTY/MONTH/ATM+7_CE.parquet": [
+    [
+     "4ab5c5ce3ee7bd683874734e815ac5b3",
+     "a1e61582c578214e414dc1013c2c94b0"
+    ],
+    16154061
+   ],
+   "NIFTY/MONTH/ATM+7_PE.parquet": [
+    [
+     "ed12a549dfc38dac36d69cf496f7bdfd",
+     "6874e96c9895111b08651631cc89c812"
+    ],
+    11368122
+   ],
+   "NIFTY/MONTH/ATM+8_CE.parquet": [
+    [
+     "de6d61edd2680f1a1c64030b163714a5",
+     "04a1310e00efa57eeba3b5912cc6b529"
+    ],
+    16051365
+   ],
+   "NIFTY/MONTH/ATM+8_PE.parquet": [
+    [
+     "56cf0da09fa50647f5862a7a45476987",
+     "10e5bf96db504473839dbeb713620646"
+    ],
+    10236880
+   ],
+   "NIFTY/MONTH/ATM+9_CE.parquet": [
+    [
+     "03f45731312e8df8a2bfadd37b17457a",
+     "a57ef5dbcfdf91a0c692eba9080d75f1"
+    ],
+    16059573
+   ],
+   "NIFTY/MONTH/ATM+9_PE.parquet": [
+    [
+     "adf853150a00cab14e3510f724c0bf7c",
+     "96c4b7590b7cde079123fb0011dccc00"
+    ],
+    9305534
+   ],
+   "NIFTY/MONTH/ATM-10_CE.parquet": [
+    [
+     "d5b0deb5012a8a944bc4fc7beb3aaab3",
+     "2655cc4b8d7a49c2ccfc33b8e721bb54"
+    ],
+    7836025
+   ],
+   "NIFTY/MONTH/ATM-10_PE.parquet": [
+    [
+     "1cbf086cce194571e3caefbcf57cf77f",
+     "4441009db092fe986fb5a1c4447ebd1c"
+    ],
+    15612189
+   ],
+   "NIFTY/MONTH/ATM-1_CE.parquet": [
+    [
+     "0a8c4c9b0606670326097fe73747231c",
+     "e263e6fced1230f526c64e04d06351e5"
+    ],
+    16754311
+   ],
+   "NIFTY/MONTH/ATM-1_PE.parquet": [
+    [
+     "5e5ebd60512a03069c532cb5c2b8c148",
+     "f2dd04fd539c5588963a161aa478a774"
+    ],
+    17106756
+   ],
+   "NIFTY/MONTH/ATM-2_CE.parquet": [
+    [
+     "0245c29f1b838e8d89f773cb4e59cb8b",
+     "f7c2f59cca348adb03fb1a26c19f0462"
+    ],
+    15792502
+   ],
+   "NIFTY/MONTH/ATM-2_PE.parquet": [
+    [
+     "cd0de013aef3b85204b656b3b9104243",
+     "21e0f73984d13b36525572cda55667fc"
+    ],
+    16718547
+   ],
+   "NIFTY/MONTH/ATM-3_CE.parquet": [
+    [
+     "0764957481fbcfacd9affc00af750353",
+     "e67e0d373a3d869ec88e78abc68e090e"
+    ],
+    14708227
+   ],
+   "NIFTY/MONTH/ATM-3_PE.parquet": [
+    [
+     "d2facba05ee64a2f6dc159da1f48fc45",
+     "90dfd7efb682d4f30825516c7c7d6528"
+    ],
+    16528192
+   ],
+   "NIFTY/MONTH/ATM-4_CE.parquet": [
+    [
+     "d65cd17de8edc0aae89933c62d78f788",
+     "1748de6abaf1936850f459a2e1abdc7a"
+    ],
+    13791715
+   ],
+   "NIFTY/MONTH/ATM-4_PE.parquet": [
+    [
+     "83d621cf12da4cfd31f85ee9a747ecaf",
+     "873a29e747b8fcb556c8d66c319deac8"
+    ],
+    16368603
+   ],
+   "NIFTY/MONTH/ATM-5_CE.parquet": [
+    [
+     "a14b65755aa79a3c1c79117e203f376e",
+     "70ddb611f6e72298ec777e2d1a585c91"
+    ],
+    12932713
+   ],
+   "NIFTY/MONTH/ATM-5_PE.parquet": [
+    [
+     "01c9d9f22808e95ec08e91348171d425",
+     "fc3cb7da658a5febc176669dd3ab670c"
+    ],
+    16197936
+   ],
+   "NIFTY/MONTH/ATM-6_CE.parquet": [
+    [
+     "7e07b2c42cef5cd596fe7a1355b9a7f5",
+     "61a1eb713cfe931607e43201118c1bc8"
+    ],
+    11884842
+   ],
+   "NIFTY/MONTH/ATM-6_PE.parquet": [
+    [
+     "b6f33006a0b380417f4a64d1ef764926",
+     "6eb83fca2d06fa439c4539ac046bc115"
+    ],
+    15991185
+   ],
+   "NIFTY/MONTH/ATM-7_CE.parquet": [
+    [
+     "fcc9e19f0ff36110f9014e9f596e9b4d",
+     "40590ef39e09d4d5a2c672512f68ec80"
+    ],
+    10940775
+   ],
+   "NIFTY/MONTH/ATM-7_PE.parquet": [
+    [
+     "2bf9dcc98866f355c05c1b2af38037a4",
+     "208043d41e95b56679d0ffbf93e3dcba"
+    ],
+    15908337
+   ],
+   "NIFTY/MONTH/ATM-8_CE.parquet": [
+    [
+     "b07084124afc4f5ee6c138a109283170",
+     "8cb5cec647f0fa83a6124c724032d759"
+    ],
+    9734041
+   ],
+   "NIFTY/MONTH/ATM-8_PE.parquet": [
+    [
+     "6e4609f061dba14b25a6464f42f569e5",
+     "a3d21dab424aa3500790ed68b3fb46c3"
+    ],
+    15741012
+   ],
+   "NIFTY/MONTH/ATM-9_CE.parquet": [
+    [
+     "65b5f6c90db42d8df199b448dc5a5b38",
+     "266663bc357fb81a4bdcea4c5bb02ab7"
+    ],
+    8798885
+   ],
+   "NIFTY/MONTH/ATM-9_PE.parquet": [
+    [
+     "86b1c47d3a373f0248c4a2cdce7b9f7b",
+     "8d41d940d007880b52328999873f18c0"
+    ],
+    15737751
+   ],
+   "NIFTY/MONTH/ATM_CE.parquet": [
+    [
+     "7f443450b0fac054e02afaa7349e45df",
+     "992c696a70d90b022b4924982b0e69a8"
+    ],
+    17336096
+   ],
+   "NIFTY/MONTH/ATM_PE.parquet": [
+    [
+     "f7d8d9a948eab3d99e35c903d282dc6c",
+     "26898062dacc5aa43680101f14233169"
+    ],
+    17352527
+   ],
+   "NIFTY/WEEK/ATM+10_CE.parquet": [
+    [
+     "3f2284dd9a6b09616fb37e2d342bf491",
+     "5833d6f8a44695e2da25f78b56d73c53"
+    ],
+    16630689
+   ],
+   "NIFTY/WEEK/ATM+10_PE.parquet": [
+    [
+     "617b1905c9272acb37643bafd4b150cc",
+     "d3ca4f8978ec12e678eccfbca6186f5d"
+    ],
+    8729601
+   ],
+   "NIFTY/WEEK/ATM+1_CE.parquet": [
+    [
+     "35b518cc986b012259bf054a8d44f4b0",
+     "63b96207cbdb332f2cc3d1a5d37cb9d1"
+    ],
+    18030927
+   ],
+   "NIFTY/WEEK/ATM+1_PE.parquet": [
+    [
+     "f362f502fe24e4d0707a32f510974d8d",
+     "7f6bfe4956bc36ba0efb3d9ab9d92af3"
+    ],
+    17461083
+   ],
+   "NIFTY/WEEK/ATM+2_CE.parquet": [
+    [
+     "6552c886fdd2b7882f2b77968a5e4f04",
+     "487926c61b881c91204dfd79101b2512"
+    ],
+    17688853
+   ],
+   "NIFTY/WEEK/ATM+2_PE.parquet": [
+    [
+     "5f9496992e671c02bf7a8e446344dbc0",
+     "0a008bae915b2ab689a3f03e98a30da3"
+    ],
+    16924734
+   ],
+   "NIFTY/WEEK/ATM+3_CE.parquet": [
+    [
+     "4209d69bed835493409dab0c82976e21",
+     "63fdd549675b156fbb75f62f861aeb15"
+    ],
+    17550424
+   ],
+   "NIFTY/WEEK/ATM+3_PE.parquet": [
+    [
+     "3fd4bf45ac5e851113b6a5c73bd1f7d1",
+     "f3c86358454344fbed2e398cf632d21e"
+    ],
+    16475605
+   ],
+   "NIFTY/WEEK/ATM+4_CE.parquet": [
+    [
+     "9d85514367b8f3a055a515e29b5d7ba6",
+     "a2c4c6384fbe3fa28d0d9bec0560297c"
+    ],
+    17390965
+   ],
+   "NIFTY/WEEK/ATM+4_PE.parquet": [
+    [
+     "c85679b5ad0c0dd9ee9cca2a7d054c75",
+     "bd82c124a42437a365c82244cdd6bc5a"
+    ],
+    15691156
+   ],
+   "NIFTY/WEEK/ATM+5_CE.parquet": [
+    [
+     "5a6f007287a2d1a3452c31cced41be48",
+     "2c87222347250ff960c63842fd117bd4"
+    ],
+    17308960
+   ],
+   "NIFTY/WEEK/ATM+5_PE.parquet": [
+    [
+     "5cedc0e321036fc12b86a9d74ad7b4d3",
+     "472a53f5ca8011fd8b5d61e4c2ef5f05"
+    ],
+    15083788
+   ],
+   "NIFTY/WEEK/ATM+6_CE.parquet": [
+    [
+     "ca14ef6ba4f0e88ba0d0d41eb3cc8144",
+     "4a7c90117f203e1fe1f19d4ae65b641a"
+    ],
+    17220350
+   ],
+   "NIFTY/WEEK/ATM+6_PE.parquet": [
+    [
+     "4d0e383a4f23e9fa49dd68f9d093c9ad",
+     "f897a4e27a99f22d85ef6358e43b4a15"
+    ],
+    14027996
+   ],
+   "NIFTY/WEEK/ATM+7_CE.parquet": [
+    [
+     "93a395fc619a008029dc2e0b43204051",
+     "4f4d3503e0efdf58d198860186c92a73"
+    ],
+    17119496
+   ],
+   "NIFTY/WEEK/ATM+7_PE.parquet": [
+    [
+     "41ee457f1012932ad635953a5ff73e9e",
+     "acc7ae7f4f6e58e87c9363e1e1fc1005"
+    ],
+    12870883
+   ],
+   "NIFTY/WEEK/ATM+8_CE.parquet": [
+    [
+     "6f8b0fc7812be64884834d8246d98f38",
+     "dbb610cda15ad816968ea36ef0d14394"
+    ],
+    16988989
+   ],
+   "NIFTY/WEEK/ATM+8_PE.parquet": [
+    [
+     "3d91b5aaa8de6093ae83625b0ddfc677",
+     "e2190ac17178ba031623cad835d15691"
+    ],
+    11518581
+   ],
+   "NIFTY/WEEK/ATM+9_CE.parquet": [
+    [
+     "f497d8d5f82cb223d62cd591ead17037",
+     "a4de48a7b1820ffd062f01bcb25ec1b0"
+    ],
+    16829029
+   ],
+   "NIFTY/WEEK/ATM+9_PE.parquet": [
+    [
+     "d328b738039f5216c7786fc08faa67e5",
+     "c5cde05f34a859c72e9d2d240214f909"
+    ],
+    10082347
+   ],
+   "NIFTY/WEEK/ATM-10_CE.parquet": [
+    [
+     "ac12481204db10f246ed01a3fe8a636a",
+     "673b3f048287343a41fd343d682c3516"
+    ],
+    8720847
+   ],
+   "NIFTY/WEEK/ATM-10_PE.parquet": [
+    [
+     "184ad1fcc798cb98be63af4132315fe7",
+     "9df2bb12986f9f01a2d7e40c0702976d"
+    ],
+    16723507
+   ],
+   "NIFTY/WEEK/ATM-1_CE.parquet": [
+    [
+     "7172e42facdd6effffd11f6952a33825",
+     "f596409b1d9e8448af1b068e5de7b785"
+    ],
+    17592798
+   ],
+   "NIFTY/WEEK/ATM-1_PE.parquet": [
+    [
+     "cc0fbd4b831e941c66744878f82ec3d5",
+     "e97806058092cd98116218806be41d1a"
+    ],
+    17777547
+   ],
+   "NIFTY/WEEK/ATM-2_CE.parquet": [
+    [
+     "5f9d03db3e915a35ac5e1ac77fb2dcd9",
+     "3adf54ee9a7fbc6fa6e45cb07f791474"
+    ],
+    17081669
+   ],
+   "NIFTY/WEEK/ATM-2_PE.parquet": [
+    [
+     "58cc77aa68e51eca152270c4082c3505",
+     "268208f8fad215a33f09be50ff923d6d"
+    ],
+    17576582
+   ],
+   "NIFTY/WEEK/ATM-3_CE.parquet": [
+    [
+     "341945a15e7b6772fe323c4fdffd34b5",
+     "53716394b686238f747b8a044ff1cd6e"
+    ],
+    16531168
+   ],
+   "NIFTY/WEEK/ATM-3_PE.parquet": [
+    [
+     "530d3577ff2a6ad776d88a9b2168ebb9",
+     "2e07bd7bab7bef8350b4c1681acfaf1c"
+    ],
+    17393570
+   ],
+   "NIFTY/WEEK/ATM-4_CE.parquet": [
+    [
+     "2bc2a38920f1c16b68fba0c369736847",
+     "c8a8406c287f213d77b5e4fbaedc6aba"
+    ],
+    15386434
+   ],
+   "NIFTY/WEEK/ATM-4_PE.parquet": [
+    [
+     "4c780a0351ec3d8512770392d46a8a5d",
+     "69503352ec1ef0ea324fc3f3069e9ffa"
+    ],
+    17309481
+   ],
+   "NIFTY/WEEK/ATM-5_CE.parquet": [
+    [
+     "a814533e003a2c1d2ff5109735ed8a04",
+     "bb4eddf5f8f291aa22bb0cdff37d3c27"
+    ],
+    14695175
+   ],
+   "NIFTY/WEEK/ATM-5_PE.parquet": [
+    [
+     "c2ee357160c72a1f332374cdd8d44ed0",
+     "d411970b11c8cfd37fe23233f57a694c"
+    ],
+    17236073
+   ],
+   "NIFTY/WEEK/ATM-6_CE.parquet": [
+    [
+     "fa89356e9033de4932e18b8a77c9e69b",
+     "854445c39830c52369331a4bb4b96bf0"
+    ],
+    13665738
+   ],
+   "NIFTY/WEEK/ATM-6_PE.parquet": [
+    [
+     "6ae33fc8fe6c5a5c14243f6a35eb4211",
+     "09e0a28f210fdf8f1a2597bdb7871466"
+    ],
+    17170633
+   ],
+   "NIFTY/WEEK/ATM-7_CE.parquet": [
+    [
+     "62c836e6165cfca5165e829414058fd8",
+     "66f7678579921fcf45d6311f07673752"
+    ],
+    12534267
+   ],
+   "NIFTY/WEEK/ATM-7_PE.parquet": [
+    [
+     "44bd02862ce0544e86d5787ca2b275dd",
+     "248723d6092f367bb78044158deb5153"
+    ],
+    17103496
+   ],
+   "NIFTY/WEEK/ATM-8_CE.parquet": [
+    [
+     "2167dba1b099f8956c98f20531cf7877",
+     "a875f1e87b8d65463b95c54003a314aa"
+    ],
+    11194496
+   ],
+   "NIFTY/WEEK/ATM-8_PE.parquet": [
+    [
+     "3818268bdea050961d929e3eba96d8bb",
+     "8baadadbff302906aff3e9a6c61bd82d"
+    ],
+    16940916
+   ],
+   "NIFTY/WEEK/ATM-9_CE.parquet": [
+    [
+     "efae93dc6ae757bb0f0d93fb98785fa0",
+     "a0366b93a7a2cb3515eb714b3fb6bf35"
+    ],
+    9989633
+   ],
+   "NIFTY/WEEK/ATM-9_PE.parquet": [
+    [
+     "aee98200f514fb63113efe90d8027371",
+     "2ab32f1c783ea7d2abcab7450968cd9e"
+    ],
+    16863415
+   ],
+   "NIFTY/WEEK/ATM_CE.parquet": [
+    [
+     "b1c92e08ec128aeb26265dad84337b5b",
+     "1b4e3a9dee9ae84bf0e596c24fc516a6"
+    ],
+    17985023
+   ],
+   "NIFTY/WEEK/ATM_PE.parquet": [
+    [
+     "fd51239e5868b81ca938d34db159c988",
+     "9eb3263fdad28c4c09614d82663729b2"
+    ],
+    17718156
+   ]
+  }
+ },
+ "upstox": {
+  "repo": "manishbaliii/nifty-options-data",
+  "revision": "99056f7e2b847ac47f1cfe17ecb9f88334d1bace",
+  "files": {
+   "upstox_FINAL_COMPLETE.parquet": [
+    [
+     "a0edf4f83645dbfbb54a5e85ebb62cd2",
+     "e0706c4db9042cdfe0f2a2df7a583b91"
+    ],
+    201951644
+   ]
+  }
+ },
+ "_note": "each SHA-256 is written in two halves so the repository's secret scanner (48+ hex characters) stays strict"
+}

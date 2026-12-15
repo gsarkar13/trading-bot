@@ -56,6 +56,7 @@ def main(argv: list[str] | None = None) -> int:
     b = a.b or now.date() - dt.timedelta(days=1)
     t0 = time.monotonic()
     from app.db.session import make_engine
+    from app.research import day0_options as d0
     from app.research import dhan_options as dh
     from app.research.costs import ChargesTable
     from app.research.miner import data as md
@@ -63,7 +64,7 @@ def main(argv: list[str] | None = None) -> int:
     from app.research.miner import report
     from app.research.miner.events import find_events
     from app.research.miner.exits import VARIANTS, simulate
-    from app.research.miner.pricing import Pricer, calibrate
+    from app.research.miner.pricing import Pricer
 
     eng = make_engine(cfg.database.url, cfg.database.sqlite_busy_timeout_ms)
     print(
@@ -79,7 +80,8 @@ def main(argv: list[str] | None = None) -> int:
         tfs = (15,)
         found = find_events(data, tfs)  # for the 15-minute ATR and trailing points only
         print("Reading the option chain (OI, IV, prices) at every slot ...", flush=True)
-        snaps = chain.load_snaps(dh.DB_PATH, data)
+        # Day0: next week's chain from the Day0 store; expiry days without it are skipped
+        snaps = chain.load_snaps(dh.DB_PATH, data, d0.DB_PATH)
         events, cuts = chain.build_events(data, snaps, found.trail[15], ev_mod.DISCOVERY_END)
         print(f"Chain entries (ATM call and put every 15 minutes): {len(events):,}", flush=True)
     else:
@@ -90,14 +92,30 @@ def main(argv: list[str] | None = None) -> int:
     store = dh.open_store() if dh.trusted() else None
     if store is None:
         print("  option history not trusted / missing: rupees cannot be computed")
+    day0 = d0.open_day0() if store is not None else None
+    held = d0.stored_days()
+    n_exp = sum(1 for i, d in enumerate(data.days) if data.expiry[i] == d)
+    n_held = sum(
+        1 for i, d in enumerate(data.days) if data.expiry[i] == d and d.isoformat() in held
+    )
+    print(
+        f"  Day0 (expiry days): real next-week candles on {n_held} of {n_exp}; the rest are not "
+        "traded" + ("" if held else " (run: python -m app.tools.day0_import)"),
+        flush=True,
+    )
     rc = cfg.research
     extra = rc.costs["NIFTY"].half_spread_points + rc.slippage_ticks_per_side * rc.option_tick
     pricer = Pricer(
-        data, store, ChargesTable(REPO_ROOT / "config" / "charges.yaml"), extra, rc.execution_broker
+        data,
+        store,
+        ChargesTable(REPO_ROOT / "config" / "charges.yaml"),
+        extra,
+        rc.execution_broker,
+        day0,
     )
     results: list[ev_mod.Result] = []
-    checks: dict[tuple[int, int], list[float]] = {}
-    priced = 0
+    gaps: dict[int, list[float]] = {}  # direction -> formula minus real, Day0 trades
+    priced = day0_priced = 0
     for n, e in enumerate(sorted(events, key=lambda x: x.entry_idx)):
         pts = found.trail[e.tf].get(e.day, [])
         bars = pricer.bars(e)
@@ -107,27 +125,34 @@ def main(argv: list[str] | None = None) -> int:
             rs = pricer.rupees(e, o, bars)
             row.append((rs, o.r))
             exits.append(o.legs[-1].idx)
-            gap = pricer.model_check(e, o, rs, ev_mod.DISCOVERY_END)
+            gap = pricer.formula_gap(e, o, rs)
             if gap is not None:
-                checks.setdefault((len(row) - 1, e.direction), []).append(gap)
-        priced += row[0][0] is not None and data.expiry[e.day] != data.days[e.day]
+                gaps.setdefault(e.direction, []).append(gap)
+        has = any(r is not None for r, _ in row)
+        priced += has
+        day0_priced += has and pricer.is_day0(e)
         results.append(ev_mod.Result(e, row, exits))
         if n and n % 20000 == 0:
             print(f"  exits simulated for {n:,} events", flush=True)
     print(f"  priced with real option candles: {priced:,} of {len(results):,}", flush=True)
-    bias = calibrate(results, checks, data)
-    known = [b for b in bias.values() if b is not None]
-    day0_bias = {
-        "checked_trades": sum(len(v) for v in checks.values()),
-        "avg_rs_per_trade": round(sum(known) / len(known), 1) if known else None,
-        "range": [round(min(known), 1), round(max(known), 1)] if known else None,
+    allg = [g for v in gaps.values() for g in v]
+
+    def avg(v: list[float]) -> float | None:
+        return round(sum(v) / len(v), 1) if v else None
+
+    day0_formula = {
+        "trades": len(allg),
+        "avg_rs_per_trade": avg(allg),
+        "calls": avg(gaps.get(1, [])),
+        "puts": avg(gaps.get(-1, [])),
     }
-    print(
-        "  Day0 formula check on real Day1 trades (discovery period): overstates by Rs "
-        f"{day0_bias['avg_rs_per_trade']}/trade on average {day0_bias['range']}; "
-        "taken off every Day0 result",
-        flush=True,
-    )
+    if allg:
+        print(
+            f"  Day0 formula check on real expiry-day prices: the old formula was off by Rs "
+            f"{day0_formula['avg_rs_per_trade']}/trade (calls {day0_formula['calls']}, "
+            f"puts {day0_formula['puts']}; + = too optimistic); not used any more",
+            flush=True,
+        )
     print("Scoring every setup x exit (discovery -> validation -> test) ...", flush=True)
     real_t = ev_mod.evaluate(data, results, light=True)["t_values"]
     rows: list[dict[str, object]] = []
@@ -152,8 +177,10 @@ def main(argv: list[str] | None = None) -> int:
         "timeframes": list(tfs),
         "events": len(results),
         "priced_with_real_options": priced,
-        "day0_modelled": sum(1 for e in events if data.expiry[e.day] == data.days[e.day]),
-        "day0_formula_bias": day0_bias,
+        "day0_expiry_days": n_exp,
+        "day0_days_with_real_data": n_held,
+        "day0_events_priced": day0_priced,
+        "day0_formula_vs_real": day0_formula,
         "periods": {
             "discovery": f"{data.days[0]} .. {ev_mod.DISCOVERY_END}",
             "validation": f"{ev_mod.DISCOVERY_END + dt.timedelta(days=1)} .. {ev_mod.VALIDATION_END}",

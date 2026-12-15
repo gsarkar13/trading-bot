@@ -152,58 +152,37 @@ def test_rupees_from_real_candles_before_expiry_day() -> None:
     assert rs == pytest.approx((sell - buy) * LOT - 20)
 
 
-def test_day0_never_trades_the_expiring_contract() -> None:
-    """Expiry day = Day0 (D131): next week's contract, Black-Scholes priced."""
+def test_day0_prices_next_weeks_real_candles_or_nothing() -> None:
+    """Expiry day = Day0 (D131/D134): next week's contract from the Day0 store's real
+    candles; the expiring contract is never read, and no Day0 data means no trade."""
     from app.research.options import RISK_FREE, bs_price, years_to_expiry
 
     closes = [100.0] * 21 + [100 + j for j in range(1, 40)] + [139.0] * 315
     data = one_day(closes)  # D is its own expiry
     store = FakeStore(data)
     nxt = D + dt.timedelta(days=7)
-    store.expiry_for = lambda d, nxt_on_expiry: nxt  # type: ignore[attr-defined]
+    store.expiry_for = lambda d, nxt_on_expiry: nxt if nxt_on_expiry else D  # type: ignore[attr-defined]
     store.atm_iv = lambda at: 0.15  # type: ignore[attr-defined]
-    pr = Pricer(data, store, FakeCharges(), 0.5, "flattrade")
     e = event(data, 20, 90.0)
-    assert pr.bars(e) is None and store.asked == []  # the expiring contract is not read
     o = simulate(e, data, [], "fixed2R")
-    rs = pr.rupees(e, o, None)
-    t_in, t_out = data.m.ts[20], data.m.ts[o.legs[0].idx]
-    buy = bs_price(100.0, 100, years_to_expiry(t_in, nxt), 0.15, RISK_FREE, True) + 0.5
-    sell = bs_price(o.legs[0].price, 100, years_to_expiry(t_out, nxt), 0.15, RISK_FREE, True) - 0.5
+    alone = Pricer(data, store, FakeCharges(), 0.5, "flattrade")
+    assert alone.bars(e) is None and alone.rupees(e, o, None) is None  # no Day0 data
+    day0 = FakeStore(data)
+    pr = Pricer(data, store, FakeCharges(), 0.5, "flattrade", day0)
+    bars = pr.bars(e)
+    assert store.asked == [] and day0.asked == [(nxt, 100, "CE")]  # next week's only
+    rs = pr.rupees(e, o, bars)
+    buy, sell = 50.0 + 20 * 0.1 + 0.5, 50.0 + o.legs[0].idx * 0.1 - 0.5
     assert rs == pytest.approx((sell - buy) * LOT - 20)
-
-
-def test_day0_formula_bias_is_measured_on_day1_and_taken_off() -> None:
-    """The Day0 formula is checked against real Day1 trades; its average error per exit
-    and direction comes off every Day0 result, and too few checks drop Day0 (D133)."""
-    from app.research.miner.pricing import MIN_CHECKS, calibrate
-
-    closes = [100.0] * 21 + [100 + j for j in range(1, 40)] + [139.0] * 315
-    d1 = md.build(minutes(D, closes), [D + dt.timedelta(days=7)], {}, {})
-    d1.dte[0] = 4  # Day1: four trading days to its expiry
-    store = FakeStore(d1)
-    store.atm_iv = lambda at: 0.15  # type: ignore[attr-defined]
-    pr = Pricer(d1, store, FakeCharges(), 0.5, "flattrade")
-    e = event(d1, 20, 90.0)
-    o = simulate(e, d1, [], "fixed2R")
-    assert pr.model_check(e, o, 1000.0) is None  # the first day has no previous close
-    d1.dte[0] = 3
-    pr._iv[0] = 0.15
-    assert pr.model_check(e, o, 1000.0) is None  # only Day1 trades are used
-    d1.dte[0] = 4
-    gap = pr.model_check(e, o, 1000.0)
-    assert gap == pytest.approx(pr._bs(e, o, D + dt.timedelta(days=7), 0.15) - 1000.0)
-    assert pr.model_check(e, o, 1000.0, until=D - dt.timedelta(days=1)) is None  # after discovery
-    d0 = one_day(closes)  # an expiry day
-    e0 = event(d0, 20, 90.0)
-    rows = [(500.0, 1.0), (300.0, 2.0)]
-    r = ev.Result(e0, list(rows))
-    bias = calibrate([r], {(0, 1): [120.0] * MIN_CHECKS, (1, 1): [50.0] * 3}, d0)
-    assert bias[(0, 1)] == 120.0 and bias[(1, 1)] is None
-    assert r.by_variant == [(380.0, 1.0), (None, 2.0)]  # too few checks: dropped
-    normal = ev.Result(event(d1, 20, 90.0), list(rows))
-    calibrate([normal], {(0, 1): [120.0] * MIN_CHECKS}, d1)
-    assert normal.by_variant == rows  # real-priced days are untouched
+    # the old formula is only compared with the real result
+    t_in, t_out = data.m.ts[20], data.m.ts[o.legs[0].idx]
+    f_buy = bs_price(100.0, 100, years_to_expiry(t_in, nxt), 0.15, RISK_FREE, True) + 0.5
+    f_sell = bs_price(o.legs[0].price, 100, years_to_expiry(t_out, nxt), 0.15, RISK_FREE, True)
+    formula = (f_sell - 0.5 - f_buy) * LOT - 20
+    assert pr.formula_gap(e, o, rs) == pytest.approx(formula - rs)
+    normal = md.build(minutes(D, closes), [nxt], {}, {})
+    pn = Pricer(normal, store, FakeCharges(), 0.5, "flattrade", day0)
+    assert pn.formula_gap(event(normal, 20, 90.0), o, rs) is None  # Day0 only
 
 
 def test_find_events_has_no_look_ahead() -> None:

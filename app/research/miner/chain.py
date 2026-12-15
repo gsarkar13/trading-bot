@@ -41,23 +41,37 @@ A_FEATURES = ("pcr", "dpcr", "cwrite", "pwrite", "res", "sup")
 B_FEATURES = ("iv", "div", "skew", "used", "ret")
 
 
-def load_snaps(store: Path, data: MinerData) -> dict[tuple[int, int], Chain]:
+def load_snaps(
+    store: Path, data: MinerData, day0: Path | None = None
+) -> dict[tuple[int, int], Chain]:
     """(day index, minute of day) -> the chain as it stood at the CLOSE of that minute, for
-    the minutes the features need (nearest weekly expiry, as the history holds it)."""
+    the minutes the features need: the nearest weekly expiry, as the history holds it,
+    except on an expiry day (Day0, D134): then NEXT week's chain from the Day0 store, the
+    contract the engine trades that day; an expiry day without it has no chain (no entries)."""
     from app.core.timeutil import IST
     from app.research.dhan_options import ist_epoch
 
     need = sorted({OPEN_MOD} | {s - 1 for s in SLOTS} | {s - 1 - LOOKBACK for s in SLOTS})
     out: dict[tuple[int, int], Chain] = {}
     db = sqlite3.connect(f"file:{store}?mode=ro", uri=True, timeout=30)
+    d0db = None
+    held: dict[str, str] = {}
+    if day0 is not None and day0.exists():
+        d0db = sqlite3.connect(f"file:{day0}?mode=ro", uri=True, timeout=30)
+        held = {d: e for d, e in d0db.execute("SELECT day, expiry FROM days")}
     try:
         for di, d in enumerate(data.days):
             exp = data.expiry[di]
             if exp is None:
                 continue
+            src = db
+            if exp == d:  # Day0
+                if d0db is None or d.isoformat() not in held:
+                    continue
+                src, exp = d0db, dt.date.fromisoformat(held[d.isoformat()])
             ts = {ist_epoch(d, dt.time(m // 60, m % 60)): m for m in need}
             marks = ",".join("?" * len(ts))
-            for strike, ot, t, c, oi, spot in db.execute(
+            for strike, ot, t, c, oi, spot in src.execute(
                 f"SELECT strike, ot, ts, c, oi, spot FROM bars WHERE ts IN ({marks})",  # noqa: S608
                 list(ts),
             ):
@@ -73,6 +87,8 @@ def load_snaps(store: Path, data: MinerData) -> dict[tuple[int, int], Chain]:
                 side[int(strike)] = (float(oi or 0), (c or 0) / 100)
     finally:
         db.close()
+        if d0db is not None:
+            d0db.close()
     return out
 
 

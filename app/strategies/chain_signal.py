@@ -1,10 +1,10 @@
 """Option-chain strategies (D130): the setups that beat the luck check in the chain study.
 
-At each 15-minute slot (09:45 .. 14:30) the strategy reads the recorded option chain (ATM
-+/- 5 strikes, nearest weekly expiry) as it stood at the slot, plus the chain 30 minutes
-earlier and at the open, computes the study's features with the same code
-(`app.strategies.chain_features`) and the study's cut points, and buys the ATM option
-when every required tag holds. At most one trade a day.
+At each 15-minute slot (09:45 .. 14:30) the strategy reads the recorded option chain
+(ATM +/- 5 strikes of the traded contract: next week's on an expiry day, D134) as it stood
+at the slot, plus the chain 30 minutes earlier and at the open, computes the study's
+features with the same code (`app.strategies.chain_features`) and the study's cut points,
+and buys the ATM option when every required tag holds. At most one trade a day.
 
 Stop: max(10 points, 1 x the 15-minute ATR) from the index price. Exits as in the study:
   fixedXR  target X x risk (the engine handles stop and target)
@@ -12,8 +12,9 @@ Stop: max(10 points, 1 x the 15-minute ATR) from the index price. Exits as in th
   atr      the stop follows the best price since entry minus 2.5 x the 15-minute ATR
   vwap     after +1R, out when a 15-minute candle closes back through the day's average
   timeN    out N minutes after entry
-On the expiry day (Day0) the engine trades next week's contract, as the study prices it
-(D131); a strategy trades that day only if its `days` include Day0.
+On the expiry day (Day0) the engine trades next week's contract and the signals come from
+that contract's chain, as in the study (D131/D134); a strategy trades that day only if its
+`days` include Day0.
 """
 
 from __future__ import annotations
@@ -161,7 +162,7 @@ class ChainSignal(StrategyPlugin):
         if self._hol is None:
             self._hol = _holidays()
         today = to_ist(view.now).date()
-        dtype = cf.day_type(today, now.expiry, self._hol)
+        dtype = cf.chain_day_type(today, now, self._hol)
         if dtype not in self.p.days:  # Day0 (expiry day) only where the study allows it
             return []
         f = cf.features(now, series.at(view.now - LOOKBACK, age), series.opening(today))

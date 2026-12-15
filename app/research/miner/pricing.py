@@ -2,15 +2,13 @@
 
 The contract is the at-the-money strike of the weekly expiry the day belongs to. On the
 expiry day itself (Day0, D131) the expiring contract is never traded: like the live
-engine, the trade is in NEXT week's contract. The history holds only the nearest
-contract, so that day's trades are priced by Black-Scholes at the at-the-money IV of the
-previous close (the expiring contract's own IV is distorted on its last day) and counted
-as modelled. The formula is checked against the real candles on Day1 trades and its
-average error per exit and direction is taken off every Day0 result (`calibrate`;
-measured at about +Rs 40-160 per trade: a fixed IV misses the intraday IV fall).
-One lot is always today's NIFTY lot, so every year is in the same rupees. Buys pay
-half the spread plus a tick of slippage, sells receive the same less; NSE/broker
-charges are added from the dated charges table."""
+engine, the trade is in NEXT week's contract, priced from its real candles where the
+Day0 store holds them (D134: about half of all expiry days, checked against the trusted
+history); an expiry day without them is not traded (None). The old Black-Scholes price
+(previous close's IV held fixed) is kept only as a check of how far a formula would have
+been off on those days (`formula_gap`). One lot is always today's NIFTY lot, so every
+year is in the same rupees. Buys pay half the spread plus a tick of slippage, sells
+receive the same less; NSE/broker charges are added from the dated charges table."""
 
 from __future__ import annotations
 
@@ -27,19 +25,34 @@ STRIKE_STEP = 50
 
 
 class Pricer:
-    def __init__(self, data: MinerData, store: Any, charges: Any, extra: float, broker: str):
+    def __init__(
+        self,
+        data: MinerData,
+        store: Any,
+        charges: Any,
+        extra: float,
+        broker: str,
+        day0: Any = None,
+    ):
         self.data, self.store, self.charges = data, store, charges
-        self.extra, self.broker = extra, broker
+        self.extra, self.broker, self.day0 = extra, broker, day0
         self._fee: dict[tuple[dt.date, int, int], float] = {}
-        self._iv: dict[int, float | None] = {}
+
+    def is_day0(self, e: Event) -> bool:
+        return self.data.expiry[e.day] == self.data.days[e.day]
 
     def bars(self, e: Event) -> dict[dt.datetime, Any] | None:
         exp = self.data.expiry[e.day]
-        if exp is None or self.store is None or exp == self.data.days[e.day]:
-            return None  # no expiry known, or Day0: next week's contract (see `modelled`)
+        if exp is None or self.store is None:
+            return None
         strike = round(e.entry / STRIKE_STEP) * STRIKE_STEP
-        got = self.store.contract(exp, strike, "CE" if e.direction > 0 else "PE")
-        return got or None
+        side = "CE" if e.direction > 0 else "PE"
+        if self.is_day0(e):  # next week's contract, from the Day0 store (D134)
+            nxt = self.store.expiry_for(self.data.days[e.day], True)
+            if self.day0 is None or nxt is None:
+                return None
+            return self.day0.contract(nxt, strike, side) or None
+        return self.store.contract(exp, strike, side) or None
 
     def _px(self, bars: dict[dt.datetime, Any], idx: int, at: str) -> float | None:
         m = self.data.m
@@ -82,50 +95,21 @@ class Pricer:
             total += (sell - buy) * LOT - self.fees(d, buy, sell)
         return total / len(o.legs)
 
-    def prev_close_iv(self, day: int) -> float | None:
-        """At-the-money IV at the previous trading day's close (what Day0 is priced at)."""
-        if day not in self._iv:
-            iv = None
-            if self.store is not None and day > 0:
-                at = self.data.m.ts[self.data.day_end[day - 1] - 1]
-                iv = self.store.atm_iv(at)
-            self._iv[day] = iv
-        return self._iv[day]
-
-    def modelled(self, e: Event, o: Outcome) -> float | None:
-        """Day0 (expiry day): next week's at-the-money option, Black-Scholes priced at the
-        previous close's IV. Raw: `calibrate` then removes the formula's measured bias."""
+    def formula_gap(self, e: Event, o: Outcome, real: float | None) -> float | None:
+        """Day0 only: what the old formula (next week's contract, Black-Scholes at the
+        previous close's IV held fixed) would have said, minus the real candles' result."""
         d = self.data.days[e.day]
-        if self.store is None or self.data.expiry[e.day] != d:
+        if real is None or self.store is None or not self.is_day0(e):
             return None
         nxt = self.store.expiry_for(d, True)
-        iv = self.store.atm_iv(self.data.m.ts[e.entry_idx])
+        iv = self.store.atm_iv(self.data.m.ts[e.entry_idx])  # previous close's on Day0
         if nxt is None or iv is None:
             return None
-        return self._bs(e, o, nxt, iv)
-
-    def model_check(
-        self, e: Event, o: Outcome, real: float | None, until: dt.date | None = None
-    ) -> float | None:
-        """Formula minus real rupees for a Day1 trade (the day most like Day0's next-week
-        contract: 4+ trading days left), same contract, priced the way Day0 is. Only days up
-        to `until` (the discovery period's end) count, so the correction applied to later
-        periods never learns from their own outcomes."""
-        exp = self.data.expiry[e.day]
-        if real is None or exp is None or self.data.dte[e.day] < 4:
-            return None
-        if until is not None and self.data.days[e.day] > until:
-            return None
-        iv = self.prev_close_iv(e.day)
-        if iv is None:
-            return None
-        return self._bs(e, o, exp, iv) - real
+        return self._bs(e, o, nxt, iv) - real
 
     def rupees(self, e: Event, o: Outcome, bars: dict[dt.datetime, Any] | None) -> float | None:
         """Net rupees per lot (averaged over the lots of a 2-lot exit), or None when the
-        option candles are missing at entry or exit. Day0: modelled (see `modelled`)."""
-        if self.data.expiry[e.day] == self.data.days[e.day]:
-            return self.modelled(e, o)
+        option candles are missing at entry or exit (so also on a Day0 without data)."""
         if bars is None:
             return None
         p_in = self._px(bars, e.entry_idx, "open")
@@ -141,24 +125,3 @@ class Pricer:
             sell = max(0.05, p_out - self.extra)
             total += (sell - buy) * LOT - self.fees(d, buy, sell)
         return total / len(o.legs)
-
-
-MIN_CHECKS = 100  # Day1 trades per exit and direction needed to trust the correction
-
-
-def calibrate(
-    results: list[Any], checks: dict[tuple[int, int], list[float]], data: MinerData
-) -> dict[tuple[int, int], float | None]:
-    """Take the formula's measured bias (per exit variant and direction) off every Day0
-    result; with too few checks the Day0 result is dropped (None) instead."""
-    bias = {k: (sum(v) / len(v) if len(v) >= MIN_CHECKS else None) for k, v in checks.items()}
-    for r in results:
-        e = r.event
-        if data.expiry[e.day] != data.days[e.day]:
-            continue
-        for i, (rs, rr) in enumerate(r.by_variant):
-            if rs is None:
-                continue
-            b = bias.get((i, e.direction))
-            r.by_variant[i] = (None if b is None else rs - b, rr)
-    return bias
