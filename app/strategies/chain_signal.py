@@ -12,8 +12,8 @@ Stop: max(10 points, 1 x the 15-minute ATR) from the index price. Exits as in th
   atr      the stop follows the best price since entry minus 2.5 x the 15-minute ATR
   vwap     after +1R, out when a 15-minute candle closes back through the day's average
   timeN    out N minutes after entry
-The expiry day is left out: the study priced the expiring contract, while the engine
-trades next week's on that day, so it is not the tested trade.
+On the expiry day (Day0) the engine trades next week's contract, as the study prices it
+(D131); a strategy trades that day only if its `days` include Day0.
 """
 
 from __future__ import annotations
@@ -24,7 +24,13 @@ from typing import ClassVar
 
 from pydantic import BaseModel
 
-from app.config.schema import ChainSignalParams, ChainSkewCwriteCeParams, ChainSkewResCeParams
+from app.config.schema import (
+    ChainCwrite2LotBookParams,
+    ChainCwrite2LotTrailParams,
+    ChainSignalParams,
+    ChainSkewCwriteCeParams,
+    ChainSkewResCeParams,
+)
 from app.core.timeutil import to_ist
 from app.core.types import Segment
 from app.strategies import chain_features as cf
@@ -156,7 +162,7 @@ class ChainSignal(StrategyPlugin):
             self._hol = _holidays()
         today = to_ist(view.now).date()
         dtype = cf.day_type(today, now.expiry, self._hol)
-        if dtype not in self.p.days or dtype == "Expiry":
+        if dtype not in self.p.days:  # Day0 (expiry day) only where the study allows it
             return []
         f = cf.features(now, series.at(view.now - LOOKBACK, age), series.opening(today))
         tags = {cf.tag(n, x, self.p.cuts[n]) for n, x in f.items() if n in self.p.cuts}
@@ -167,8 +173,8 @@ class ChainSignal(StrategyPlugin):
         risk = max(self.p.min_risk_points, self.p.atr_mult * self.atr)
         stop = px - risk if long else px + risk
         target = None
-        if self.p.exit.startswith("fixed"):
-            k = float(self.p.exit[5:-1])
+        k = float(self.p.exit[5:-1]) if self.p.exit.startswith("fixed") else self.p.target_r
+        if k is not None:
             target = px + k * risk if long else px - k * risk
         return [
             Signal(
@@ -213,6 +219,11 @@ class ChainSignal(StrategyPlugin):
             return ExitDecision(action="HOLD")
         if r > 0 and fav >= r:
             self.active = True
+        be = self.p.breakeven_at_r
+        if be is not None and r > 0 and fav >= be * r:
+            moved = self._trail(position, position.entry_underlying, long, "breakeven")
+            if moved.action == "TRAIL":
+                return moved
         if ex == "atr" and self.atr is not None and self.done15:
             lvl = (
                 self.best - CHANDELIER_ATR * self.atr
@@ -246,6 +257,22 @@ class ChainSkewResCe(ChainSignal):
 
     id: ClassVar[str] = "chain_skew_res_ce"
     params_model: ClassVar[type[BaseModel]] = ChainSkewResCeParams
+
+
+@register
+class ChainCwrite2LotBook(ChainSignal):
+    """2-lot setup, lot 1 (D131): books at 2R."""
+
+    id: ClassVar[str] = "chain_cwrite_2lot_book"
+    params_model: ClassVar[type[BaseModel]] = ChainCwrite2LotBookParams
+
+
+@register
+class ChainCwrite2LotTrail(ChainSignal):
+    """2-lot setup, lot 2 (D131): stop to entry at 2R, then rides the average-price exit."""
+
+    id: ClassVar[str] = "chain_cwrite_2lot_trail"
+    params_model: ClassVar[type[BaseModel]] = ChainCwrite2LotTrailParams
 
 
 @register

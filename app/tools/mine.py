@@ -105,7 +105,7 @@ def main(argv: list[str] | None = None) -> int:
             o = simulate(e, data, pts, v)
             row.append((pricer.rupees(e, o, bars), o.r))
             exits.append(o.legs[-1].idx)
-        priced += row[0][0] is not None
+        priced += row[0][0] is not None and data.expiry[e.day] != data.days[e.day]
         results.append(ev_mod.Result(e, row, exits))
         if n and n % 20000 == 0:
             print(f"  exits simulated for {n:,} events", flush=True)
@@ -134,6 +134,7 @@ def main(argv: list[str] | None = None) -> int:
         "timeframes": list(tfs),
         "events": len(results),
         "priced_with_real_options": priced,
+        "day0_modelled": sum(1 for e in events if data.expiry[e.day] == data.days[e.day]),
         "periods": {
             "discovery": f"{data.days[0]} .. {ev_mod.DISCOVERY_END}",
             "validation": f"{ev_mod.DISCOVERY_END + dt.timedelta(days=1)} .. {ev_mod.VALIDATION_END}",

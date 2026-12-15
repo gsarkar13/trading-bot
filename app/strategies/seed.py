@@ -344,6 +344,27 @@ SEED_ROWS: tuple[SeedRow, ...] = (
         "Chain study D129/D130 (beat 20/20 luck runs): 445 trades 2021-26, Rs 328/trade, "
         "50% win, PF 1.49, test Rs 507/trade; Day1-Day4",
     ),
+    SeedRow(
+        31,
+        "chain_cwrite_2lot_book",
+        "Option chain 2-lot, lot 1: calls on high put skew, little call writing, book 2R",
+        Segment.OPTIONS,
+        ("NIFTY",),
+        StrategyStage.PAPER,
+        CodeStatus.IMPLEMENTED,
+        "D131: with chain_cwrite_2lot_trail = the study's 2-lot setup (vwap+half2R): 444 "
+        "trades, Rs 275/lot/trade, 40% win, PF 1.35, test Rs 601; switch both on for 2 lots",
+    ),
+    SeedRow(
+        32,
+        "chain_cwrite_2lot_trail",
+        "Option chain 2-lot, lot 2: same entry, stop to entry at 2R, rides",
+        Segment.OPTIONS,
+        ("NIFTY",),
+        StrategyStage.PAPER,
+        CodeStatus.IMPLEMENTED,
+        "D131: lot 2 of the 2-lot setup; see chain_cwrite_2lot_book",
+    ),
 )
 
 SEED_IDS = frozenset(r.id for r in SEED_ROWS)

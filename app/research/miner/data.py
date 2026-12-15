@@ -16,8 +16,9 @@ from app.core.timeutil import IST, to_ist
 from app.data.bars import Bar
 
 # Day types by trading days left to the weekly expiry (D126). With today's Tuesday expiry:
-# Tue = Expiry, Mon = Day4, Fri = Day3, Thu = Day2, Wed = Day1. A holiday week has no Day1.
-DAY_TYPES = {0: "Expiry", 1: "Day4", 2: "Day3", 3: "Day2", 4: "Day1"}
+# Mon = Day4, Fri = Day3, Thu = Day2, Wed = Day1. The expiry day itself is Day0 (D131): the
+# expiring contract is never traded, the day trades NEXT week's contract (5 days out).
+DAY_TYPES = {0: "Day0", 1: "Day4", 2: "Day3", 3: "Day2", 4: "Day1"}
 SHORT_DAY_MINUTES = 200  # a Diwali Muhurat hour is not a trading day for expiries
 
 
