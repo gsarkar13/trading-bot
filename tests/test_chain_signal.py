@@ -167,3 +167,26 @@ def test_two_lot_pair_book_and_breakeven() -> None:
             moves.append((v.bar.high - entry, float(d.new_stop_underlying)))  # type: ignore[arg-type]
             pos = OpenPosition("LONG_CE", entry, float(d.new_stop_underlying), None, r, at_t)  # type: ignore[arg-type]
     assert moves and moves[0][0] >= 2 * r and moves[0][1] == pytest.approx(entry, abs=0.01)
+
+
+def test_backtest_views_carry_the_nearest_expiry_chain() -> None:
+    """Codex on PR #73: on the expiry day the backtester must show the strategies the
+    expiring contract's chain (as live does), not next week's traded one."""
+    from app.config.loader import REPO_ROOT
+    from app.research.backtest import build_views
+    from app.research.contracts import ExpiryCalendar, load_specs
+    from app.research.dataset import UnderlyingData
+
+    exp = dt.date(2026, 12, 15)
+    bars = [v.bar for v in views([exp], None)]
+    nearest = [point(utc(exp, 9, 16) + dt.timedelta(minutes=k), exp, 0.19) for k in range(60)]
+    traded = [
+        point(utc(exp, 9, 16) + dt.timedelta(minutes=k), dt.date(2026, 12, 22), 0.19)
+        for k in range(60)
+    ]
+    u = UnderlyingData("NIFTY", bars, {}, {}, [exp], traded, nearest)
+    spec = load_specs(REPO_ROOT / "config" / "contracts.yaml")["NIFTY"]
+    vs = build_views(u, ExpiryCalendar(spec, [exp]), 15, 2, 120)
+    ch = vs[40][0].chain.at(vs[40][0].now)
+    assert ch is not None and ch.expiry == exp
+    assert day_type(exp, ch.expiry) == "Day0"
