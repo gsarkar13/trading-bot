@@ -19,6 +19,7 @@ dependencies = [
     "uvicorn>=0.32,<1",
     "websockets>=13",  # uvicorn's WebSocket support (dashboard live push)
     "openpyxl>=3.1,<4",  # Backtest Lab spreadsheet reports
+    "pyarrow>=17",  # research only: reads the Day0 option files (D134); never in the engine
 ]
 
 [project.optional-dependencies]
@@ -58,6 +59,10 @@ python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
 files = ["app"]
+
+[[tool.mypy.overrides]]
+module = ["pyarrow", "pyarrow.*"]  # no bundled type hints
+ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = ["fyers_apiv3", "fyers_apiv3.*"]  # official SDK ships no type hints

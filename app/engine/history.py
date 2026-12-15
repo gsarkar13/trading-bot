@@ -136,7 +136,8 @@ class DbHistory:
         return t.pulse_at(now)
 
     def chain_series(self, underlying: str, now: dt.datetime) -> ChainSeries:
-        """Today's snapshots of the nearest expiry (D130), read again at most once a minute."""
+        """Today's snapshots of the traded contract (next week's on its expiry day, D134),
+        read again at most once a minute."""
         d = to_ist(now).date()
         cur = self._chains.get(underlying)
         if cur is None or cur[0] != d:
@@ -145,7 +146,9 @@ class DbHistory:
         last = self._chain_loaded.get(underlying)
         if last is None or now - last >= dt.timedelta(seconds=50):
             self._chain_loaded[underlying] = now
-            for p in load_chain_points(self.engine, underlying, d, d, "nearest"):
+            for p in load_chain_points(
+                self.engine, underlying, d, d, self.cfg.contracts.nifty_expiry_day
+            ):
                 cur[1].add(p)
         return cur[1]
 

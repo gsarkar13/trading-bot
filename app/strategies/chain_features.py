@@ -37,6 +37,7 @@ class Chain:
     spot: float
     calls: dict[int, tuple[float, float]] = field(default_factory=dict)  # strike -> (oi, price)
     puts: dict[int, tuple[float, float]] = field(default_factory=dict)
+    expiry_day: bool = False  # taken on an expiry day: `expiry` is then next week's (D134)
 
     @property
     def atm(self) -> int:
@@ -126,6 +127,7 @@ def from_point(p: object) -> Chain | None:
         p.spot,
         {int(k): (float(v), p.call_px.get(k, 0.0)) for k, v in p.call_oi.items()},
         {int(k): (float(v), p.put_px.get(k, 0.0)) for k, v in p.put_oi.items()},
+        p.expiry_day,
     )
 
 
@@ -175,9 +177,23 @@ def day_type(today: dt.date, expiry: dt.date, holidays: frozenset[dt.date] = fro
     """Trading days left to the weekly expiry, named as in the study (D126/D131): Day0 =
     the expiry day itself (it trades next week's contract), Day4 = 1, Day3 = 2, Day2 = 3,
     Day1 = 4 or more. Weekends and `holidays` don't count."""
+    return DAY_TYPES.get(trading_days_to(today, expiry, holidays), "Day1")
+
+
+def trading_days_to(today: dt.date, expiry: dt.date, holidays: frozenset[dt.date]) -> int:
     n, d = 0, today
     while d < expiry:
         d += dt.timedelta(days=1)
         if d.weekday() < 5 and d not in holidays:
             n += 1
+    return n
+
+
+def chain_day_type(today: dt.date, ch: Chain, holidays: frozenset[dt.date]) -> str:
+    """The day type of a recorded chain: Day0 when it was taken on an expiry day (the chain
+    is then next week's, D134) or when its contract is 5+ trading days away (only next
+    week's can be); otherwise by the trading days left to its expiry."""
+    n = trading_days_to(today, ch.expiry, holidays)
+    if ch.expiry_day or n >= 5:
+        return "Day0"
     return DAY_TYPES.get(n, "Day1")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 
 import pytest
@@ -10,6 +11,7 @@ from app.config.schema import ChainSignalParams, ChainSkewResCeParams
 from app.core.timeutil import IST
 from app.data.bars import Bar
 from app.research.options import RISK_FREE, bs_price, years_to_expiry
+from app.strategies import chain_features as cf
 from app.strategies.base import MarketView, OpenPosition
 from app.strategies.chain_features import ChainSeries, day_type
 from app.strategies.chain_signal import ChainSignal, ChainSkewResCe
@@ -169,24 +171,40 @@ def test_two_lot_pair_book_and_breakeven() -> None:
     assert moves and moves[0][0] >= 2 * r and moves[0][1] == pytest.approx(entry, abs=0.01)
 
 
-def test_backtest_views_carry_the_nearest_expiry_chain() -> None:
-    """Codex on PR #73: on the expiry day the backtester must show the strategies the
-    expiring contract's chain (as live does), not next week's traded one."""
+def test_backtest_views_carry_next_weeks_chain_on_expiry_day() -> None:
+    """D134: on the expiry day the strategies read the traded (next week's) chain, as live
+    and as the study does, and still know the day is Day0."""
     from app.config.loader import REPO_ROOT
     from app.research.backtest import build_views
     from app.research.contracts import ExpiryCalendar, load_specs
     from app.research.dataset import UnderlyingData
 
     exp = dt.date(2026, 12, 15)
+    nxt = dt.date(2026, 12, 22)
     bars = [v.bar for v in views([exp], None)]
-    nearest = [point(utc(exp, 9, 16) + dt.timedelta(minutes=k), exp, 0.19) for k in range(60)]
     traded = [
-        point(utc(exp, 9, 16) + dt.timedelta(minutes=k), dt.date(2026, 12, 22), 0.19)
+        dataclasses.replace(
+            point(utc(exp, 9, 16) + dt.timedelta(minutes=k), nxt, 0.19), expiry_day=True
+        )
         for k in range(60)
     ]
-    u = UnderlyingData("NIFTY", bars, {}, {}, [exp], traded, nearest)
+    u = UnderlyingData("NIFTY", bars, {}, {}, [exp], traded)
     spec = load_specs(REPO_ROOT / "config" / "contracts.yaml")["NIFTY"]
     vs = build_views(u, ExpiryCalendar(spec, [exp]), 15, 2, 120)
     ch = vs[40][0].chain.at(vs[40][0].now)
-    assert ch is not None and ch.expiry == exp
-    assert day_type(exp, ch.expiry) == "Day0"
+    assert ch is not None and ch.expiry == nxt and ch.expiry_day
+    assert cf.chain_day_type(exp, ch, frozenset()) == "Day0"
+
+
+def test_chain_day_type_never_mistakes_expiry_day_for_day1() -> None:
+    """Next week's chain is 4-5 trading days away on the expiry day: the flag (or 5+ days)
+    keeps it Day0, so a strategy without Day0 never trades it (D134)."""
+    tue, nxt = dt.date(2026, 12, 15), dt.date(2026, 12, 22)
+    plain = cf.Chain(utc(tue, 10, 0), nxt, 26000.0)
+    assert cf.chain_day_type(tue, plain, frozenset()) == "Day0"  # 5 trading days away
+    holiday = frozenset({dt.date(2026, 12, 18)})
+    assert cf.chain_day_type(tue, plain, holiday) == "Day1"  # 4 days: needs the flag
+    flagged = cf.Chain(utc(tue, 10, 0), nxt, 26000.0, expiry_day=True)
+    assert cf.chain_day_type(tue, flagged, holiday) == "Day0"
+    wed = dt.date(2026, 12, 16)
+    assert cf.chain_day_type(wed, cf.Chain(utc(wed, 10, 0), nxt, 26000.0), frozenset()) == "Day1"

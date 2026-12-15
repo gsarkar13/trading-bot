@@ -289,6 +289,12 @@ Edit `config/calendar/events.yaml` (date, name, optional from/to IST), then
    Exits overall, Formations, Read me) and a `.json` of the surviving setups.
 8. Option-chain study (D128), laptop: `.venv\Scripts\python -m app.tools.mine --chain`. Same
    report and luck check; files are named `chain_<dates>_<stamp>`.
+9. Expiry days (Day0, D134), laptop, once: `.venv\Scripts\python -m app.tools.day0_import`
+   (~1.5 GB downloaded, then deleted; ~10-20 minutes). Stores next week's real option
+   candles for about half of all expiry days in `data\options_day0.db`, each day checked
+   against the trusted history first; the nightly sync leaves that file alone. Both
+   studies then price and read expiry days from it; an expiry day without it is not
+   traded. `--status` lists the stored days.
 
 ## 3.11 The app on your phone and laptop (D120)
 

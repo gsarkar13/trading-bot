@@ -25,6 +25,8 @@ class ChainPoint:
     expiry: dt.date | None = None
     put_px: dict[float, float] = field(default_factory=dict)
     call_px: dict[float, float] = field(default_factory=dict)
+    # D134: taken on an expiry day (the chain is then next week's, the traded contract)
+    expiry_day: bool = False
 
     @property
     def pcr(self) -> float:

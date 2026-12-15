@@ -159,8 +159,9 @@ def build_views(
     tracker = OIPulseTracker(oi_window_min, oi_k, max_chain_age_s)
     for p in u.chain_points:
         tracker.add(p)
-    # D130/D131: the chain strategies read the NEAREST expiry, also on its expiry day, as live
-    chain = ChainSeries(list(u.chain_nearest)) if u.chain_nearest else None
+    # D134: the chain strategies read the traded contract's chain (next week's on an expiry
+    # day), as live and as the study does
+    chain = ChainSeries(list(u.chain_points)) if u.chain_points else None
     reset_days = roll_reset_days(u.trading_days, cal, roll_days)
     out: list[tuple[MarketView, bool]] = []
     prev: Bar | None = None

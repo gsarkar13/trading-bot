@@ -123,3 +123,45 @@ def test_timed_exit() -> None:
     e = Event(0, 15, "chain_CE", 1, 0, 39, 40, 100.0, 80.0, 20.0, (), (), 0)
     o = simulate(e, data, [], "time30")
     assert o.legs[0].why == "time" and o.legs[0].idx == 70
+
+
+def test_load_snaps_reads_next_weeks_chain_on_expiry_day(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """D134: on an expiry day the chain comes from the Day0 store (next week's contract);
+    without it that day has no chain at all, so no entries."""
+    from app.research import dhan_options as dh
+
+    d = dt.date(2024, 1, 4)  # an expiry day
+    nxt = dt.date(2024, 1, 11)
+    bars = [
+        Bar(
+            dt.datetime.combine(d, dt.time(9, 15), IST) + dt.timedelta(minutes=j),
+            21000,
+            21000,
+            21000,
+            21000,
+        )
+        for j in range(375)
+    ]
+    data = md.build(bars, [d, nxt], {}, {})
+    assert data.expiry[0] == d
+    main, d0 = tmp_path / "main.db", tmp_path / "day0.db"
+    for path, oi, expiry in ((main, 111, d), (d0, 999, nxt)):
+        db = dh.connect(path)
+        db.execute(
+            "INSERT INTO days (day, expiry) VALUES (?, ?)", (d.isoformat(), expiry.isoformat())
+        )
+        for m in (555, 584, 599):
+            ts = dh.ist_epoch(d, dt.time(m // 60, m % 60))
+            for ot in (0, 1):
+                db.execute(
+                    "INSERT INTO bars (strike, ot, ts, o, h, l, c, v, oi, iv, spot) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    (21000, ot, ts, 5000, 5000, 5000, 5000, 1, oi, None, 2100000),
+                )
+        db.commit()
+        db.close()
+    got = chain.load_snaps(main, data, d0)
+    ch = got[(0, 584)]
+    assert ch.expiry == nxt and ch.calls[21000][0] == 999  # next week's, not the expiring one
+    assert chain.load_snaps(main, data, tmp_path / "missing.db") == {}
+    assert chain.load_snaps(main, data) == {}

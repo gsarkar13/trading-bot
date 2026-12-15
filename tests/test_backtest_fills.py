@@ -288,6 +288,7 @@ def test_chain_points_keep_only_the_traded_expiry_on_expiry_day(migrated_engine:
         )
     pts = load_chain_points(migrated_engine, "NIFTY", TUE_EXPIRY, TUE_EXPIRY)
     assert len(pts) == 3 and {p.put_oi[24000.0] for p in pts} == {11_000_000}
+    assert all(p.expiry_day for p in pts)  # next week's chain, flagged as Day0 (D134)
     skip = load_chain_points(migrated_engine, "NIFTY", TUE_EXPIRY, TUE_EXPIRY, "skip")
     assert {p.put_oi[24000.0] for p in skip} == {55_000_000}
 
