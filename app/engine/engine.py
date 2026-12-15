@@ -788,7 +788,10 @@ class TradingEngine:
             new_session=new_session,
             chain=self.history.chain_series(u, now),
         )
-        # 1) strategy exits on the completed candle
+        # 1) this candle against the stops and targets as they stood during it; only then
+        # the strategies' exits, whose trailed stops count from the next candle (as in the
+        # backtester and the studies; a stop moved at the close never "hits" the same candle)
+        await self._check_levels(u, bar.low, bar.high)
         for p in [p for p in self.positions.values() if p.signal.underlying == u]:
             if p.exit_sent:
                 continue
@@ -808,7 +811,6 @@ class TradingEngine:
                 self.store.update_stop(p.uid, p.stop)
             elif dec.action in ("EXIT_TARGET", "EXIT_STOP"):
                 await self._exit(p, dec.reason or dec.action.lower())
-        await self._check_levels(u, bar.low, bar.high)
         # 2) signals, in priority order
         order = self._priorities()
         cands: list[tuple[Slot, Signal]] = []

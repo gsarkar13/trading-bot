@@ -318,3 +318,32 @@ def test_journal_splits_blocked_signals_by_reason() -> None:
         Counter({("a", "traded"): 2, ("a", "strategy switched off"): 5, ("b", "position open"): 1})
     )
     assert "Signals not traded (6; traded 2)" in line and "• strategy switched off: 5" in line
+
+
+def test_a_trailed_stop_applies_from_the_next_candle(
+    migrated_engine: Engine, tmp_path: Path
+) -> None:
+    """Codex on PR #74: a stop moved on a candle's close must not be tested against that
+    same candle's low (the backtester and the studies apply it from the next candle)."""
+    activate(migrated_engine)
+    h = Harness(migrated_engine, tmp_path)
+    h.strategy.script[ist(10, 0).astimezone(dt.UTC)] = ("LONG_CE", 24000, 23985, None)
+
+    async def go() -> None:
+        await h.minute(10, 0, 24000)
+        assert len(h.engine.positions) == 2
+        await h.option("121.00", "121.40")
+        h.strategy.exit_action, h.strategy.exit_stop = "TRAIL", 23999.0
+        # 10:01 dips to 23995 (above the old stop), then the strategy trails to 23999
+        await h.index(24010, ist(10, 1, 0))
+        await h.index(23995, ist(10, 1, 20))
+        await h.index(24005, ist(10, 1, 58))
+        h.at(ist(10, 2, 2.5))
+        await h.engine.on_timer()
+        assert len(h.engine.positions) == 2  # not stopped by the candle it trailed on
+        assert all(p.stop == 23999.0 for p in h.engine.positions.values())
+        h.strategy.exit_action = "HOLD"
+        await h.minute(10, 2, 23996)  # the next candle trades through the new stop
+        assert not h.engine.positions or all(p.exit_sent for p in h.engine.positions.values())
+
+    asyncio.run(go())
