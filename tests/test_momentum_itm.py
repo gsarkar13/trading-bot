@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from typing import Any
 
 import pytest
 
@@ -59,3 +60,29 @@ def test_itm_strike_is_lower_for_calls_higher_for_puts() -> None:
     assert (pr.strike(ce), pr.strike(pe)) == (20900, 21100)
     atm = Pricer(data, None, None, 0.5, "flattrade")
     assert atm.strike(ce) == atm.strike(pe) == 21000
+
+
+def test_diagnostic_pricing_modes() -> None:
+    """D141: index mode scores the NIFTY move itself; nocost drops spread and charges."""
+    from app.research.miner.exits import simulate
+    from app.research.miner.pricing import LOT
+
+    closes = [100.0] * 21 + [100 + j for j in range(1, 40)] + [139.0] * 315
+    data = md.build(day_bars(dt.date(2024, 1, 1), closes), [dt.date(2024, 1, 8)], {}, {})
+    e = Event(0, 15, "x", 1, 0, 19, 20, 100.0, 90.0, 5.0, (), (), 4)
+    o = simulate(e, data, [], "fixed2R")
+
+    class Charges:
+        def option_round_trip(self, d: Any, broker: str, buy: Any, sell: Any) -> dict[str, Any]:
+            return {"total": 20}
+
+    idx = Pricer(data, None, Charges(), 0.5, "flattrade", mode="index")
+    assert idx.rupees(e, o, None) == pytest.approx((o.legs[0].price - 100.0) * LOT)
+    bars = {
+        t: Bar(t, 50.0 + i * 0.1, 60.0 + i * 0.1, 49.0, 50.0 + i * 0.1)
+        for i, t in enumerate(data.m.ts)
+    }
+    real = Pricer(data, None, Charges(), 0.5, "flattrade").rupees(e, o, bars)
+    free = Pricer(data, None, Charges(), 0.5, "flattrade", mode="nocost").rupees(e, o, bars)
+    assert free is not None and real is not None
+    assert free - real == pytest.approx(2 * 0.5 * LOT + 20)  # spread both ways + charges

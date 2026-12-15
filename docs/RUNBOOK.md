@@ -306,6 +306,10 @@ Edit `config/calendar/events.yaml` (date, name, optional from/to IST), then
    (~2.6 GB downloaded, then deleted; the 50 NIFTY stocks' 1-minute closes, Nov 2021 - 8 Apr
    2026, into `data\stocks_1m.db`; refused unless the data set's NIFTY matches ours). Then
    `.venv\Scripts\python -m app.tools.mine --breadth --luck 20` (files `breadth_...`).
+13. Diagnostics (D141), any study: `--no-costs` (real option prices without spread,
+   slippage or charges) or `--index` (the NIFTY move itself in points x 65, no option).
+   Not tradable results: they show whether a signal knows direction at all, and how much
+   of the loss is costs. Files get `_nocost` / `_index`.
 
 ## 3.11 The app on your phone and laptop (D120)
 
