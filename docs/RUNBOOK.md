@@ -287,6 +287,8 @@ Edit `config/calendar/events.yaml` (date, name, optional from/to IST), then
    minutes; the first run also reads the option volume, which takes longer). Writes
    `reports\miner\miner_<dates>_<stamp>.xlsx` (Summary, 1 lot, 2 lots, Day types, Years,
    Exits overall, Formations, Read me) and a `.json` of the surviving setups.
+8. Option-chain study (D128), laptop: `.venv\Scripts\python -m app.tools.mine --chain`. Same
+   report and luck check; files are named `chain_<dates>_<stamp>`.
 
 ## 3.11 The app on your phone and laptop (D120)
 
