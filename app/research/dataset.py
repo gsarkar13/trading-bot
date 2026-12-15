@@ -47,6 +47,9 @@ class UnderlyingData:
     daily: dict[dt.date, Bar]
     trading_days: list[dt.date]
     chain_points: list[ChainPoint] = field(default_factory=list)
+    # the nearest expiry's snapshots, also on its expiry day: what the chain strategies
+    # read live (D130/D131); `chain_points` follows the traded contract instead
+    chain_nearest: list[ChainPoint] = field(default_factory=list)
 
     def prior_day(self, d: dt.date) -> Bar | None:
         """Previous TRADING day's daily candle (skips weekends, holidays, long weekends)."""
@@ -203,6 +206,7 @@ def load_dataset(
             _daily_map(engine, f"INDEX|{u}", idx, a - dt.timedelta(days=10), b, sources),
             days,
             load_chain_points(engine, u, a, b, on_expiry_day),
+            load_chain_points(engine, u, a, b, "nearest"),
         )
     vix1 = [x for x in load_bars(engine, "INDEX|INDIAVIX", "1m", sources, a, b) if in_session(x.ts)]
     vixd = {

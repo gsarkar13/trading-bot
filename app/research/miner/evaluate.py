@@ -465,11 +465,16 @@ def portfolio(survivors: list[Survivor], results: list[Result], data: MinerData)
             spans.append((e.entry_idx, ex))
     eq = peak = dd = 0.0
     yearly: dict[str, float] = defaultdict(float)
+    weekly: dict[tuple[int, int], float] = defaultdict(float)
+    monthly: dict[tuple[int, int], float] = defaultdict(float)
     for di in sorted(by_day):
         eq += by_day[di]
         peak = max(peak, eq)
         dd = max(dd, peak - eq)
-        yearly[year_bucket(data.days[di])] += by_day[di]
+        d = data.days[di]
+        yearly[year_bucket(d)] += by_day[di]
+        weekly[d.isocalendar()[:2]] += by_day[di]
+        monthly[(d.year, d.month)] += by_day[di]
     # entries before exits in the same minute: a trade in and out within one minute, or one
     # leaving as another arrives, was still open in that minute
     pts = sorted(
@@ -492,4 +497,8 @@ def portfolio(survivors: list[Survivor], results: list[Result], data: MinerData)
         "worst_day": round(min(vals)),
         "max_drawdown": round(dd),
         "max_open_at_once": most,
+        "weeks_profitable": f"{sum(1 for v in weekly.values() if v > 0)} of {len(weekly)}",
+        "worst_week": round(min(weekly.values())),
+        "months_profitable": f"{sum(1 for v in monthly.values() if v > 0)} of {len(monthly)}",
+        "worst_month": round(min(monthly.values())),
     }

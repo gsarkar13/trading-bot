@@ -168,12 +168,13 @@ class ChainSeries:
         return len(self._chains)
 
 
-DAY_TYPES = {0: "Expiry", 1: "Day4", 2: "Day3", 3: "Day2", 4: "Day1"}
+DAY_TYPES = {0: "Day0", 1: "Day4", 2: "Day3", 3: "Day2", 4: "Day1"}
 
 
 def day_type(today: dt.date, expiry: dt.date, holidays: frozenset[dt.date] = frozenset()) -> str:
-    """Trading days left to the weekly expiry, named as in the study (D126): Expiry = 0,
-    Day4 = 1, Day3 = 2, Day2 = 3, Day1 = 4 or more. Weekends and `holidays` don't count."""
+    """Trading days left to the weekly expiry, named as in the study (D126/D131): Day0 =
+    the expiry day itself (it trades next week's contract), Day4 = 1, Day3 = 2, Day2 = 3,
+    Day1 = 4 or more. Weekends and `holidays` don't count."""
     n, d = 0, today
     while d < expiry:
         d += dt.timedelta(days=1)

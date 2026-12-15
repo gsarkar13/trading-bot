@@ -56,10 +56,10 @@ def test_day_types_count_trading_days_to_expiry() -> None:
         "Day2",
         "Day3",
         "Day4",
-        "Expiry",
+        "Day0",
         "Day3",
         "Day4",
-        "Expiry",
+        "Day0",
     ]
 
 
@@ -137,17 +137,39 @@ class FakeCharges:
         return {"total": 20}
 
 
-def test_rupees_use_the_expiring_contract_on_expiry_day() -> None:
+def test_rupees_from_real_candles_before_expiry_day() -> None:
     closes = [100.0] * 21 + [100 + j for j in range(1, 40)] + [139.0] * 315
-    data = one_day(closes)
+    nxt = D + dt.timedelta(days=1)
+    data = md.build(minutes(D, closes), [nxt], {}, {})  # D is Day4: its week's contract
     store = FakeStore(data)
     pr = Pricer(data, store, FakeCharges(), 0.5, "flattrade")
     e = event(data, 20, 90.0)
     o = simulate(e, data, [], "fixed2R")
     rs = pr.rupees(e, o, pr.bars(e))
-    assert store.asked == [(D, 100, "CE")]  # D is its own expiry: the expiring weekly
+    assert store.asked == [(nxt, 100, "CE")]
     exit_idx = o.legs[0].idx
     buy, sell = 50.0 + 20 * 0.1 + 0.5, 50.0 + exit_idx * 0.1 - 0.5
+    assert rs == pytest.approx((sell - buy) * LOT - 20)
+
+
+def test_day0_never_trades_the_expiring_contract() -> None:
+    """Expiry day = Day0 (D131): next week's contract, Black-Scholes priced."""
+    from app.research.options import RISK_FREE, bs_price, years_to_expiry
+
+    closes = [100.0] * 21 + [100 + j for j in range(1, 40)] + [139.0] * 315
+    data = one_day(closes)  # D is its own expiry
+    store = FakeStore(data)
+    nxt = D + dt.timedelta(days=7)
+    store.expiry_for = lambda d, nxt_on_expiry: nxt  # type: ignore[attr-defined]
+    store.atm_iv = lambda at: 0.15  # type: ignore[attr-defined]
+    pr = Pricer(data, store, FakeCharges(), 0.5, "flattrade")
+    e = event(data, 20, 90.0)
+    assert pr.bars(e) is None and store.asked == []  # the expiring contract is not read
+    o = simulate(e, data, [], "fixed2R")
+    rs = pr.rupees(e, o, None)
+    t_in, t_out = data.m.ts[20], data.m.ts[o.legs[0].idx]
+    buy = bs_price(100.0, 100, years_to_expiry(t_in, nxt), 0.15, RISK_FREE, True) + 0.5
+    sell = bs_price(o.legs[0].price, 100, years_to_expiry(t_out, nxt), 0.15, RISK_FREE, True) - 0.5
     assert rs == pytest.approx((sell - buy) * LOT - 20)
 
 

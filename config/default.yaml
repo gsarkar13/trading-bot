@@ -126,6 +126,19 @@ strategies:
     requested_mode: PAPER
     allow_semi: false
     params: {}          # defaults from ChainSkewCwriteCeParams
+  # The study's 2-lot form of the same entry (D131), as two 1-lot strategies that open
+  # together: switch BOTH on to trade 2 lots. Lot 1 books at 2R; lot 2 moves its stop to
+  # entry at 2R and rides; both leave on a 15-minute close back through the day's average.
+  - id: chain_cwrite_2lot_book
+    active: false
+    requested_mode: PAPER
+    allow_semi: false
+    params: {}          # defaults from ChainCwrite2LotBookParams
+  - id: chain_cwrite_2lot_trail
+    active: false
+    requested_mode: PAPER
+    allow_semi: false
+    params: {}          # defaults from ChainCwrite2LotTrailParams
   # Not a strategy (D89): signals every 30 minutes so the live paths get exercised every
   # day. TEST book only: never real money, no gate, no limits, not in P&L or Telegram.
   # Switch it on in the Strategies tab like the others.

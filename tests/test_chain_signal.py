@@ -66,7 +66,7 @@ def test_day_types_from_expiry() -> None:
     exp = dt.date(2026, 12, 15)
     names = [day_type(d, exp) for d in (DAY, DAY + dt.timedelta(1), dt.date(2026, 12, 11))]
     assert names == ["Day1", "Day2", "Day3"]
-    assert day_type(dt.date(2026, 12, 14), exp) == "Day4" and day_type(exp, exp) == "Expiry"
+    assert day_type(dt.date(2026, 12, 14), exp) == "Day4" and day_type(exp, exp) == "Day0"
 
 
 def test_signal_when_tags_hold_once_a_day() -> None:
@@ -101,8 +101,10 @@ def test_no_signal_low_skew_wrong_day_or_expiry_day_or_no_chain() -> None:
         == []
     )  # Day1 not in Day2..Day4
     on_expiry = series(exp, exp, put_vol=0.19)
-    p = ChainSkewResCe(ChainSkewResCeParams(days=("Expiry", "Day1")), "h")
-    assert run(p, views(WARM, None) + views([exp], on_expiry)) == []  # never on expiry day
+    p = ChainSkewResCe(ChainSkewResCeParams(days=("Day1",)), "h")
+    assert (
+        run(p, views(WARM, None) + views([exp], on_expiry)) == []
+    )  # Day0 is not in the allowed days
     assert (
         run(ChainSkewResCe(ChainSkewResCeParams(days=("Day1",)), "h"), views([*WARM, DAY], None))
         == []
@@ -135,3 +137,56 @@ def test_time_exit_and_swing_trail() -> None:
             pos = _pos(pos.entry_underlying, trails[-1], opened)
     assert trails and trails == sorted(trails)  # only ever raised, on a rising market
     assert trails[0] > vs[3 * 375 + 30].bar.close - 20
+
+
+def test_two_lot_pair_book_and_breakeven() -> None:
+    from app.config.schema import ChainCwrite2LotBookParams, ChainCwrite2LotTrailParams
+    from app.strategies.chain_signal import ChainCwrite2LotBook, ChainCwrite2LotTrail
+
+    book = ChainCwrite2LotBook(ChainCwrite2LotBookParams(when=("skew_hi",), days=("Day1",)), "h")
+    trail = ChainCwrite2LotTrail(ChainCwrite2LotTrailParams(when=("skew_hi",), days=("Day1",)), "h")
+    ch = series(DAY, dt.date(2026, 12, 15), put_vol=0.19)
+    vs = views(WARM, None) + views([DAY], ch, drift=1.0)
+    ((at_b, sb),) = run(book, vs)
+    ((at_t, st),) = run(trail, vs)
+    assert at_b == at_t  # the two lots open on the same signal
+    r = float(sb.reference_price - sb.stop_underlying)  # type: ignore[attr-defined]
+    assert float(sb.target_underlying) == pytest.approx(float(sb.reference_price) + 2 * r, abs=0.02)  # type: ignore[attr-defined]
+    assert st.target_underlying is None  # type: ignore[attr-defined]
+    # lot 2: at +2R the stop goes to the entry price
+    entry = float(st.reference_price)  # type: ignore[attr-defined]
+    pos = OpenPosition("LONG_CE", entry, entry - r, None, r, at_t)
+    fresh = ChainCwrite2LotTrail(ChainCwrite2LotTrailParams(when=("skew_hi",), days=("Day1",)), "h")
+    i0 = next(i for i, v in enumerate(vs) if v.now == at_t)
+    for v in vs[:i0]:
+        fresh.on_candle("1m", v)
+    moves = []
+    for v in vs[i0 : i0 + 200]:
+        d = fresh.exit_logic(pos, v)
+        if d.action == "TRAIL" and d.reason == "breakeven":
+            moves.append((v.bar.high - entry, float(d.new_stop_underlying)))  # type: ignore[arg-type]
+            pos = OpenPosition("LONG_CE", entry, float(d.new_stop_underlying), None, r, at_t)  # type: ignore[arg-type]
+    assert moves and moves[0][0] >= 2 * r and moves[0][1] == pytest.approx(entry, abs=0.01)
+
+
+def test_backtest_views_carry_the_nearest_expiry_chain() -> None:
+    """Codex on PR #73: on the expiry day the backtester must show the strategies the
+    expiring contract's chain (as live does), not next week's traded one."""
+    from app.config.loader import REPO_ROOT
+    from app.research.backtest import build_views
+    from app.research.contracts import ExpiryCalendar, load_specs
+    from app.research.dataset import UnderlyingData
+
+    exp = dt.date(2026, 12, 15)
+    bars = [v.bar for v in views([exp], None)]
+    nearest = [point(utc(exp, 9, 16) + dt.timedelta(minutes=k), exp, 0.19) for k in range(60)]
+    traded = [
+        point(utc(exp, 9, 16) + dt.timedelta(minutes=k), dt.date(2026, 12, 22), 0.19)
+        for k in range(60)
+    ]
+    u = UnderlyingData("NIFTY", bars, {}, {}, [exp], traded, nearest)
+    spec = load_specs(REPO_ROOT / "config" / "contracts.yaml")["NIFTY"]
+    vs = build_views(u, ExpiryCalendar(spec, [exp]), 15, 2, 120)
+    ch = vs[40][0].chain.at(vs[40][0].now)
+    assert ch is not None and ch.expiry == exp
+    assert day_type(exp, ch.expiry) == "Day0"

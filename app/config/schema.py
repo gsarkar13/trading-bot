@@ -404,6 +404,10 @@ class ChainSignalParams(_Strict):
     atr_mult: Annotated[float, Field(gt=0)] = 1.0
     max_chain_age_s: PosInt = 120
     cuts: dict[str, tuple[float, float]] = Field(default_factory=lambda: dict(CHAIN_CUTS))
+    # 2-lot setups (D131) run as two 1-lot strategies on the same signal: one also books
+    # at `target_r` x risk, the other moves its stop to entry at `breakeven_at_r` x risk
+    target_r: Annotated[float, Field(gt=0)] | None = None
+    breakeven_at_r: Annotated[float, Field(gt=0)] | None = None
 
 
 class ChainSkewResCeParams(ChainSignalParams):
@@ -415,6 +419,25 @@ class ChainSkewResCeParams(ChainSignalParams):
 class ChainSkewCwriteCeParams(ChainSignalParams):
     when: tuple[str, ...] = ("cwrite_lo", "skew_hi")
     exit: str = "swing"
+    days: tuple[str, ...] = ("Day1", "Day2", "Day3", "Day4")
+
+
+class ChainCwrite2LotBookParams(ChainSignalParams):
+    """Lot 1 of the study's 2-lot setup (vwap+half2R): out at 2R or on the average-price
+    exit, whichever comes first."""
+
+    when: tuple[str, ...] = ("cwrite_lo", "skew_hi")
+    exit: str = "vwap"
+    target_r: Annotated[float, Field(gt=0)] | None = 2.0
+    days: tuple[str, ...] = ("Day1", "Day2", "Day3", "Day4")
+
+
+class ChainCwrite2LotTrailParams(ChainSignalParams):
+    """Lot 2: same entry and exit, but at 2R its stop moves to the entry price and it rides."""
+
+    when: tuple[str, ...] = ("cwrite_lo", "skew_hi")
+    exit: str = "vwap"
+    breakeven_at_r: Annotated[float, Field(gt=0)] | None = 2.0
     days: tuple[str, ...] = ("Day1", "Day2", "Day3", "Day4")
 
 
@@ -447,6 +470,8 @@ STRATEGY_PARAMS: dict[str, type[BaseModel]] = {
     "vol_engulf_5m": VolEngulf5Params,
     "chain_skew_res_ce": ChainSkewResCeParams,
     "chain_skew_cwrite_ce": ChainSkewCwriteCeParams,
+    "chain_cwrite_2lot_book": ChainCwrite2LotBookParams,
+    "chain_cwrite_2lot_trail": ChainCwrite2LotTrailParams,
 }
 
 
