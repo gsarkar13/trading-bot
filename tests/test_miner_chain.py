@@ -12,34 +12,70 @@ from app.research.miner import chain
 from app.research.miner import data as md
 from app.research.miner.events import Event, TfPoint
 from app.research.miner.exits import simulate
+from app.research.options import RISK_FREE, bs_price, years_to_expiry
+from app.strategies.chain_features import Chain, features, tag
+
+AT = dt.datetime(2024, 1, 3, 11, 0, tzinfo=IST)
+EXP = dt.date(2024, 1, 4)
 
 
-def snap(spot: float, ce: dict[int, float], pe: dict[int, float], iv: float = 15.0) -> chain.Snap:
-    s = chain.Snap(spot)
-    s.ce = {k: (oi, iv, 100.0) for k, oi in ce.items()}
-    s.pe = {k: (oi, iv + 1, 90.0) for k, oi in pe.items()}
-    return s
+def priced(spot: float, strike: int, vol: float, call: bool) -> float:
+    return bs_price(spot, strike, years_to_expiry(AT, EXP), vol, RISK_FREE, call)
 
 
-def test_features_oi_pcr_support_resistance_iv() -> None:
+def chain_of(
+    spot: float,
+    ce: dict[int, float],
+    pe: dict[int, float],
+    vol: float = 0.15,
+    put_vol: float = 0.15,
+) -> Chain:
+    return Chain(
+        AT,
+        EXP,
+        spot,
+        {k: (oi, priced(spot, k, vol, True)) for k, oi in ce.items()},
+        {k: (oi, priced(spot, k, put_vol, False)) for k, oi in pe.items()},
+    )
+
+
+def test_features_oi_pcr_support_resistance() -> None:
     strikes = range(19800, 20250, 50)
-    prev = snap(20010, {k: 1000.0 for k in strikes}, {k: 1000.0 for k in strikes}, iv=14.0)
+    prev = chain_of(20010, {k: 1000.0 for k in strikes}, {k: 1000.0 for k in strikes})
     ce = {k: 1000.0 for k in strikes} | {20100: 5000.0}  # call wall 90 points up
     pe = {k: 1000.0 for k in strikes} | {19950: 4000.0, 20000: 3000.0}  # put writing
-    now = snap(20010, ce, pe)
-    f = chain.features(now, prev, prev)
+    now = chain_of(20010, ce, pe)
+    f = features(now, prev, prev)
     assert f["pcr"] == pytest.approx(sum(pe.values()) / sum(ce.values()))
     assert f["pwrite"] == pytest.approx((3000 + 4000 + 1000 - 3000) / 9000)
     assert f["res"] == pytest.approx(90 / 20010 * 100)
     assert f["sup"] == pytest.approx(60 / 20010 * 100)  # 19950 holds the most put OI below
-    assert f["div"] == pytest.approx(1.0)
     assert f["used"] == 0.0 and f["ret"] == 0.0
+
+
+def test_iv_from_prices_and_skew() -> None:
+    strikes = range(19700, 20350, 50)
+    flat = chain_of(20000, {k: 1.0 for k in strikes}, {k: 1.0 for k in strikes}, 0.14, 0.14)
+    rich_puts = chain_of(20000, {k: 1.0 for k in strikes}, {k: 1.0 for k in strikes}, 0.14, 0.18)
+    f = features(rich_puts, flat, None)
+    assert f["iv"] == pytest.approx(16.0, abs=0.05)  # (14 + 18) / 2, back from the prices
+    assert f["skew"] == pytest.approx(4.0, abs=0.05)
+    assert f["div"] == pytest.approx(2.0, abs=0.05)
+    assert features(flat, None, None)["skew"] == pytest.approx(0.0, abs=0.01)
+
+
+def test_band_is_atm_plus_minus_five() -> None:
+    far = {k: 1.0 for k in range(19000, 21050, 50)}
+    c = chain_of(20000, far | {20800: 99.0}, far)
+    calls, _ = c.band()
+    assert min(calls) == 19750 and max(calls) == 20250
+    assert features(c, None, None)["pcr"] == pytest.approx(1.0)  # 20800 is outside the band
 
 
 def test_tags_from_discovery_tertiles() -> None:
     cuts = chain.tertiles([float(x) for x in range(90)])
     assert cuts == (30.0, 60.0)
-    assert [chain.tag("pcr", x, cuts) for x in (5.0, 45.0, 75.0)] == ["pcr_lo", "pcr_mid", "pcr_hi"]
+    assert [tag("pcr", x, cuts) for x in (5.0, 45.0, 75.0)] == ["pcr_lo", "pcr_mid", "pcr_hi"]
     assert chain.tertiles([1.0] * 10) is None
 
 
@@ -57,9 +93,10 @@ def test_build_events_call_and_put_per_slot_no_look_ahead() -> None:
     for di in range(len(days)):
         for mod in {chain.OPEN_MOD} | {s - 1 for s in chain.SLOTS} | {s - 31 for s in chain.SLOTS}:
             k = 1000.0 + di * 10 + mod
-            snaps[(di, mod)] = snap(20000, {20000: k, 20050: k}, {20000: k * 1.1, 19950: k})
+            snaps[(di, mod)] = chain_of(20000, {20000: k, 20050: k}, {20000: k * 1.1, 19950: k})
     trail = {di: [TfPoint(data.day_start[di] + 10, 0, 0, 0, 0, 0, 20.0)] for di in range(len(days))}
-    evs = chain.build_events(data, snaps, trail, days[20])
+    evs, cuts = chain.build_events(data, snaps, trail, days[20])
+    assert "pcr" in cuts
     assert len(evs) == 2 * len(days) * len(chain.SLOTS)
     for e in evs:
         assert data.m.mod[e.entry_idx] in chain.SLOTS and e.signal == e.entry_idx - 1

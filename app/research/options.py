@@ -62,3 +62,24 @@ def pick_strike(
     # delta_target: nearest |delta| to the target among ATM +/- 10 strikes
     cands = [atm + k * interval for k in range(-10, 11)]
     return min(cands, key=lambda k: abs(abs(bs_delta(spot, k, t, vol, r, call)) - delta_target))
+
+
+RISK_FREE = 0.065  # the rate the live option chain uses for IV and delta
+
+
+def implied_vol(price: float, spot: float, strike: float, t: float, call: bool) -> float | None:
+    """Black-Scholes implied volatility (fraction) by bisection, or None when the price is
+    at or below intrinsic value. The one IV used by the live chain and the chain study."""
+    if price <= 0 or spot <= 0 or t <= 0:
+        return None
+    intrinsic = max(0.0, spot - strike if call else strike - spot)
+    if price <= intrinsic:
+        return None
+    lo, hi = 0.005, 5.0
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        if bs_price(spot, strike, t, mid, RISK_FREE, call) > price:
+            hi = mid
+        else:
+            lo = mid
+    return (lo + hi) / 2

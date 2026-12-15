@@ -17,115 +17,62 @@ ahead) is described by:
                  ret          index move since the open
                  + time of day, VIX, gap
 
-Each number becomes low / mid / high by its tertiles, measured on the DISCOVERY period
-only. Entries go through the same exits, real option prices, periods, Level A/B rules
-and day-shuffled luck check as the candle miner.
+The numbers themselves come from `app.strategies.chain_features` (D129): the same
+ATM +/- 5 strike band and the same IV solver the live strategies use. Each becomes
+low / mid / high by its tertiles, measured on the DISCOVERY period only. Entries go
+through the same exits, real option prices, periods, Level A/B rules and day-shuffled
+luck check as the candle miner.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import sqlite3
-from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.research.miner.data import MinerData
 from app.research.miner.events import Event, TfPoint
+from app.strategies.chain_features import Chain, features, tag
 
 SLOTS = tuple(range(585, 871, 15))  # 09:45 .. 14:30
 LOOKBACK = 30
 OPEN_MOD = 555
-STEP = 50
 A_FEATURES = ("pcr", "dpcr", "cwrite", "pwrite", "res", "sup")
 B_FEATURES = ("iv", "div", "skew", "used", "ret")
 
 
-@dataclass
-class Snap:
-    spot: float
-    ce: dict[int, tuple[float, float, float]] = field(default_factory=dict)  # oi, iv, price
-    pe: dict[int, tuple[float, float, float]] = field(default_factory=dict)
-
-
-def load_snaps(store: Path, data: MinerData) -> dict[tuple[int, int], Snap]:
-    """(day index, minute of day) -> chain snapshot, for the minutes the features need."""
+def load_snaps(store: Path, data: MinerData) -> dict[tuple[int, int], Chain]:
+    """(day index, minute of day) -> the chain as it stood at the CLOSE of that minute, for
+    the minutes the features need (nearest weekly expiry, as the history holds it)."""
+    from app.core.timeutil import IST
     from app.research.dhan_options import ist_epoch
 
     need = sorted({OPEN_MOD} | {s - 1 for s in SLOTS} | {s - 1 - LOOKBACK for s in SLOTS})
-    out: dict[tuple[int, int], Snap] = {}
+    out: dict[tuple[int, int], Chain] = {}
     db = sqlite3.connect(f"file:{store}?mode=ro", uri=True, timeout=30)
     try:
         for di, d in enumerate(data.days):
+            exp = data.expiry[di]
+            if exp is None:
+                continue
             ts = {ist_epoch(d, dt.time(m // 60, m % 60)): m for m in need}
             marks = ",".join("?" * len(ts))
-            for strike, ot, t, c, oi, iv, spot in db.execute(
-                f"SELECT strike, ot, ts, c, oi, iv, spot FROM bars WHERE ts IN ({marks})",  # noqa: S608
+            for strike, ot, t, c, oi, spot in db.execute(
+                f"SELECT strike, ot, ts, c, oi, spot FROM bars WHERE ts IN ({marks})",  # noqa: S608
                 list(ts),
             ):
                 if spot is None:
                     continue
-                key = (di, ts[t])
-                snap = out.get(key)
-                if snap is None:
-                    snap = out[key] = Snap(spot / 100)
-                side = snap.ce if ot == 0 else snap.pe
-                side[int(strike)] = (float(oi or 0), float(iv or 0), (c or 0) / 100)
+                m = ts[t]
+                key = (di, m)
+                ch = out.get(key)
+                if ch is None:
+                    close = dt.datetime.combine(d, dt.time(m // 60, m % 60), IST)
+                    ch = out[key] = Chain(close + dt.timedelta(minutes=1), exp, spot / 100)
+                side = ch.calls if ot == 0 else ch.puts
+                side[int(strike)] = (float(oi or 0), (c or 0) / 100)
     finally:
         db.close()
-    return out
-
-
-def _atm(spot: float) -> int:
-    return int(round(spot / STEP) * STEP)
-
-
-def _near(side: dict[int, tuple[float, float, float]], strikes: list[int]) -> float:
-    return sum(side[k][0] for k in strikes if k in side)
-
-
-def _atm_iv(s: Snap) -> float | None:
-    k = _atm(s.spot)
-    vals = [x[1] for x in (s.ce.get(k), s.pe.get(k)) if x and x[1] > 0]
-    return sum(vals) / len(vals) if vals else None
-
-
-def features(now: Snap, prev: Snap | None, opening: Snap | None) -> dict[str, float]:
-    out: dict[str, float] = {}
-    call_oi, put_oi = sum(x[0] for x in now.ce.values()), sum(x[0] for x in now.pe.values())
-    if call_oi > 0:
-        out["pcr"] = put_oi / call_oi
-    k = _atm(now.spot)
-    up = [k, k + STEP, k + 2 * STEP]
-    dn = [k, k - STEP, k - 2 * STEP]
-    if prev is not None:
-        pc, pp = sum(x[0] for x in prev.ce.values()), sum(x[0] for x in prev.pe.values())
-        if pc > 0 and "pcr" in out:
-            out["dpcr"] = out["pcr"] - pp / pc
-        if pc > 0:
-            out["cwrite"] = (_near(now.ce, up) - _near(prev.ce, up)) / pc
-        if pp > 0:
-            out["pwrite"] = (_near(now.pe, dn) - _near(prev.pe, dn)) / pp
-    above = [(oi, s) for s, (oi, _, _) in now.ce.items() if s >= now.spot]
-    below = [(oi, s) for s, (oi, _, _) in now.pe.items() if s <= now.spot]
-    if above:
-        out["res"] = (max(above)[1] - now.spot) / now.spot * 100
-    if below:
-        out["sup"] = (now.spot - max(below)[1]) / now.spot * 100
-    iv = _atm_iv(now)
-    if iv is not None:
-        out["iv"] = iv
-        piv = _atm_iv(prev) if prev is not None else None
-        if piv is not None:
-            out["div"] = iv - piv
-    put_w, call_w = now.pe.get(k - 3 * STEP), now.ce.get(k + 3 * STEP)
-    if put_w and call_w and put_w[1] > 0 and call_w[1] > 0:
-        out["skew"] = put_w[1] - call_w[1]
-    if opening is not None:
-        ko = _atm(opening.spot)
-        ce, pe = opening.ce.get(ko), opening.pe.get(ko)
-        if ce and pe and ce[2] + pe[2] > 0:
-            out["used"] = abs(now.spot - opening.spot) / (ce[2] + pe[2])
-        out["ret"] = (now.spot - opening.spot) / opening.spot * 100
     return out
 
 
@@ -136,17 +83,14 @@ def tertiles(values: list[float]) -> tuple[float, float] | None:
     return v[len(v) // 3], v[2 * len(v) // 3]
 
 
-def tag(name: str, x: float, cuts: tuple[float, float]) -> str:
-    return f"{name}_{'lo' if x < cuts[0] else 'hi' if x >= cuts[1] else 'mid'}"
-
-
 def build_events(
     data: MinerData,
-    snaps: dict[tuple[int, int], Snap],
+    snaps: dict[tuple[int, int], Chain],
     trail15: dict[int, list[TfPoint]],
     discovery_end: dt.date,
-) -> list[Event]:
-    """Both an ATM call and an ATM put at every slot, tagged by the chain one minute before."""
+) -> tuple[list[Event], dict[str, tuple[float, float]]]:
+    """Both an ATM call and an ATM put at every slot, tagged by the chain one minute before;
+    also the tertile cut points (from discovery), which the live strategies reuse."""
     m = data.m
     rows: list[tuple[int, int, int, dict[str, float]]] = []  # day, slot, entry index, features
     for di in range(len(data.days)):
@@ -200,4 +144,4 @@ def build_events(
                     data.dte[di],
                 )
             )
-    return events
+    return events, cuts

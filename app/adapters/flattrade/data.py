@@ -56,6 +56,7 @@ from app.core.ratelimit import RateLimiter
 from app.core.timeutil import IST, from_epoch, ist_dt, to_ist
 from app.core.types import InstrumentKey, OptionType
 from app.data.bars import Bar
+from app.research.options import RISK_FREE, implied_vol  # shared with the chain study (D129)
 
 log = logging.getLogger(__name__)
 BASE_URL = "https://piconnect.flattrade.in/PiConnectAPI"
@@ -63,7 +64,6 @@ WS_URL = "wss://piconnect.flattrade.in/PiConnectWSAPI/"
 # docs' GetIndexList sample; checked against the live list at start (`index_tokens`)
 INDEX_TOKENS = {"NIFTY": "26000", "BANKNIFTY": "26009", "INDIAVIX": "26017"}
 INDEX_NAMES = {"nifty 50": "NIFTY", "nifty bank": "BANKNIFTY", "india vix": "INDIAVIX"}
-RISK_FREE = 0.065
 HIST_SOURCE, WS_SOURCE = "flattrade_hist", "flattrade_ws"
 # A feed time outside [received - 1 day, received + 5 min] is not a real exchange time.
 # Seen on the first server run (2026-12-08, after the close): snapshots carried a feed
@@ -198,24 +198,6 @@ def daily_from_minutes(bars: Sequence[Bar], day: dt.date) -> list[Bar]:
             xs[-1].oi,
         )
     ]
-
-
-def implied_vol(price: float, spot: float, strike: float, t: float, call: bool) -> float | None:
-    from app.research.options import bs_price
-
-    if price <= 0 or spot <= 0 or t <= 0:
-        return None
-    intrinsic = max(0.0, spot - strike if call else strike - spot)
-    if price <= intrinsic:
-        return None
-    lo, hi = 0.005, 5.0
-    for _ in range(60):
-        mid = (lo + hi) / 2
-        if bs_price(spot, strike, t, mid, RISK_FREE, call) > price:
-            hi = mid
-        else:
-            lo = mid
-    return (lo + hi) / 2
 
 
 class FlattradeData:
