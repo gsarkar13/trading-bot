@@ -78,6 +78,7 @@ def test_diagnostic_pricing_modes() -> None:
 
     idx = Pricer(data, None, Charges(), 0.5, "flattrade", mode="index")
     assert idx.rupees(e, o, None) == pytest.approx((o.legs[0].price - 100.0) * LOT)
+    assert idx.formula_gap(e, o, 1.0) is None  # never compared with an index score
     bars = {
         t: Bar(t, 50.0 + i * 0.1, 60.0 + i * 0.1, 49.0, 50.0 + i * 0.1)
         for i, t in enumerate(data.m.ts)

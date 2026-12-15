@@ -117,8 +117,8 @@ class Pricer:
         """Day0 only: what the old formula (next week's contract, Black-Scholes at the
         previous close's IV held fixed) would have said, minus the real candles' result."""
         d = self.data.days[e.day]
-        if real is None or self.store is None or not self.is_day0(e):
-            return None
+        if self.mode != "option" or real is None or self.store is None or not self.is_day0(e):
+            return None  # only against real option results (Codex on PR #87)
         nxt = self.store.expiry_for(d, True)
         iv = self.store.atm_iv(self.data.m.ts[e.entry_idx])  # previous close's on Day0
         if nxt is None or iv is None:
