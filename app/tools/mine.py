@@ -107,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
             rs = pricer.rupees(e, o, bars)
             row.append((rs, o.r))
             exits.append(o.legs[-1].idx)
-            gap = pricer.model_check(e, o, rs)
+            gap = pricer.model_check(e, o, rs, ev_mod.DISCOVERY_END)
             if gap is not None:
                 checks.setdefault((len(row) - 1, e.direction), []).append(gap)
         priced += row[0][0] is not None and data.expiry[e.day] != data.days[e.day]
@@ -123,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
         "range": [round(min(known), 1), round(max(known), 1)] if known else None,
     }
     print(
-        "  Day0 formula check on real Day1 trades: overstates by Rs "
+        "  Day0 formula check on real Day1 trades (discovery period): overstates by Rs "
         f"{day0_bias['avg_rs_per_trade']}/trade on average {day0_bias['range']}; "
         "taken off every Day0 result",
         flush=True,

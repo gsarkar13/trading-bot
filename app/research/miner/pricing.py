@@ -104,11 +104,17 @@ class Pricer:
             return None
         return self._bs(e, o, nxt, iv)
 
-    def model_check(self, e: Event, o: Outcome, real: float | None) -> float | None:
+    def model_check(
+        self, e: Event, o: Outcome, real: float | None, until: dt.date | None = None
+    ) -> float | None:
         """Formula minus real rupees for a Day1 trade (the day most like Day0's next-week
-        contract: 4+ trading days left), same contract, priced the way Day0 is."""
+        contract: 4+ trading days left), same contract, priced the way Day0 is. Only days up
+        to `until` (the discovery period's end) count, so the correction applied to later
+        periods never learns from their own outcomes."""
         exp = self.data.expiry[e.day]
         if real is None or exp is None or self.data.dte[e.day] < 4:
+            return None
+        if until is not None and self.data.days[e.day] > until:
             return None
         iv = self.prev_close_iv(e.day)
         if iv is None:
