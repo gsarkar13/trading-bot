@@ -64,6 +64,7 @@ class ScriptedStrategy(StrategyPlugin):
         self.script: dict[dt.datetime, tuple[str, float, float, float | None]] = {}
         self.opened: list[Signal] = []
         self.exit_action: str = "HOLD"
+        self.exit_stop: float | None = None  # with exit_action "TRAIL": the new stop
 
     @classmethod
     def data_needs(cls, params: BaseModel) -> DataNeeds:
@@ -96,6 +97,8 @@ class ScriptedStrategy(StrategyPlugin):
         self.opened.append(signal)
 
     def exit_logic(self, position: OpenPosition, view: MarketView) -> ExitDecision:
+        if self.exit_action == "TRAIL" and self.exit_stop is not None:
+            return ExitDecision(action="TRAIL", new_stop_underlying=D(str(self.exit_stop)))
         return ExitDecision(action=self.exit_action)  # type: ignore[arg-type]
 
 
