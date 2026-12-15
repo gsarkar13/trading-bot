@@ -43,18 +43,22 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max", type=int, default=50, help="survivors kept per lot size")
     ap.add_argument("--on-server", action="store_true", help="allow it on the trading server")
     ap.add_argument("--luck", type=int, default=3, help="luck-check runs on shuffled outcomes")
-    ap.add_argument("--chain", action="store_true", help="option-chain study (D128), not candles")
-    ap.add_argument("--vol", action="store_true", help="volatility-timing study (D135)")
-    ap.add_argument("--momentum", action="store_true", help="intraday-momentum study (D136)")
-    ap.add_argument("--breadth", action="store_true", help="breadth / lead-lag study (D138)")
-    ap.add_argument("--score", action="store_true", help="combined chain score study (D142)")
+    studies = ap.add_mutually_exclusive_group()  # one study per run: no report mixes inputs
+    studies.add_argument(
+        "--chain", action="store_true", help="option-chain study (D128), not candles"
+    )
+    studies.add_argument("--vol", action="store_true", help="volatility-timing study (D135)")
+    studies.add_argument("--momentum", action="store_true", help="intraday-momentum study (D136)")
+    studies.add_argument("--breadth", action="store_true", help="breadth / lead-lag study (D138)")
+    studies.add_argument("--score", action="store_true", help="combined chain score study (D142)")
     ap.add_argument(
         "--itm", type=int, default=0, help="strikes in the money (0 = ATM, negative = out)"
     )
-    ap.add_argument(
+    pricing = ap.add_mutually_exclusive_group()
+    pricing.add_argument(
         "--no-costs", action="store_true", help="diagnostic: no spread, slippage or charges"
     )
-    ap.add_argument(
+    pricing.add_argument(
         "--index", action="store_true", help="diagnostic: score the NIFTY move itself, no option"
     )
     a = ap.parse_args(argv)
