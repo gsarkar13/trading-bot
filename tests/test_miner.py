@@ -193,6 +193,7 @@ def test_day0_formula_bias_is_measured_on_day1_and_taken_off() -> None:
     d1.dte[0] = 4
     gap = pr.model_check(e, o, 1000.0)
     assert gap == pytest.approx(pr._bs(e, o, D + dt.timedelta(days=7), 0.15) - 1000.0)
+    assert pr.model_check(e, o, 1000.0, until=D - dt.timedelta(days=1)) is None  # after discovery
     d0 = one_day(closes)  # an expiry day
     e0 = event(d0, 20, 90.0)
     rows = [(500.0, 1.0), (300.0, 2.0)]
