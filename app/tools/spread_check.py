@@ -33,6 +33,10 @@ STEP = 50  # NIFTY strike step
 FROM_SEC = 9 * 3600 + 30 * 60  # 09:30
 TO_SEC = 15 * 3600  # 15:00
 SPOT = "INDEX|NIFTY"
+# A quote stands until it changes, but not across a gap in the archive (paused, feed lost):
+# the index and an at-the-money weekly change every second or two in market hours, so a
+# value older than this is stale, not unchanged
+MAX_AGE = 120
 BUCKETS = (
     ("09:30-10:00", 9 * 3600 + 30 * 60, 10 * 3600),
     ("10:00-11:00", 10 * 3600, 11 * 3600),
@@ -74,9 +78,9 @@ def seconds(r: Row, tcol: str) -> int | None:
 
 
 def at_minutes(rows: list[Row], tcol: str, field: str) -> dict[int, int]:
-    """Last known value of `field` at the end of every minute FROM_SEC..TO_SEC (carried)."""
+    """Last value of `field` at the end of every minute FROM_SEC..TO_SEC, if fresh."""
     out: dict[int, int] = {}
-    i, last = 0, None
+    i, last, at = 0, None, 0
     for m in range(FROM_SEC + 59, TO_SEC, 60):
         while i < len(rows):
             s = seconds(rows[i], tcol)
@@ -84,17 +88,17 @@ def at_minutes(rows: list[Row], tcol: str, field: str) -> dict[int, int]:
                 break
             v = rows[i].get(field)
             if v is not None:
-                last = v
+                last, at = v, s
             i += 1
-        if last is not None:
+        if last is not None and m - at <= MAX_AGE:
             out[m] = last
     return out
 
 
 def quotes_at_minutes(rows: list[Row], tcol: str) -> dict[int, Quote]:
-    """Last full bid/ask quote at the end of every minute (a quote stands until it changes)."""
+    """Last full bid/ask quote at the end of every minute, if fresh (see MAX_AGE)."""
     out: dict[int, Quote] = {}
-    i = 0
+    i, at = 0, 0
     last: Quote | None = None
     for m in range(FROM_SEC + 59, TO_SEC, 60):
         while i < len(rows):
@@ -104,9 +108,9 @@ def quotes_at_minutes(rows: list[Row], tcol: str) -> dict[int, Quote]:
             r = rows[i]
             b, a = r.get("bid"), r.get("ask")
             if b is not None and a is not None:
-                last = (b, a, r.get("bq"), r.get("aq"))
+                last, at = (b, a, r.get("bq"), r.get("aq")), s
             i += 1
-        if last is not None:
+        if last is not None and m - at <= MAX_AGE:
             out[m] = last
     return out
 
