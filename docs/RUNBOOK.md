@@ -307,6 +307,11 @@ Edit `config/calendar/events.yaml` (date, name, optional from/to IST), then
    the token at the hidden prompt (it can be saved to this laptop's `.env`, never shared).
    Reports how much free 1-minute history NIFTY, India VIX and two heavyweights have, and
    how NIFTY's minutes agree with ours: `reports\upstox\probe_<stamp>.json`.
+13. Angel One probe (D137, instead of Upstox), laptop: create a free SmartAPI app at
+   smartapi.angelone.in (Historical Data or Trading type) for its API key, then
+   `.venv\Scripts\python -m app.tools.angel_probe`. Hidden prompts: API key and client code
+   (may be saved to `.env`), MPIN and the authenticator's 6-digit code (never saved).
+   Report: `reports\angel\probe_<stamp>.json`.
 
 ## 3.11 The app on your phone and laptop (D120)
 
