@@ -312,6 +312,10 @@ Edit `config/calendar/events.yaml` (date, name, optional from/to IST), then
    `.venv\Scripts\python -m app.tools.angel_probe`. Hidden prompts: API key and client code
    (may be saved to `.env`), MPIN and the authenticator's 6-digit code (never saved).
    Report: `reports\angel\probe_<stamp>.json`.
+14. NIFTY stocks (D138), laptop, once: `.venv\Scripts\python -m app.tools.stocks_import`
+   (~2.6 GB downloaded, then deleted; the 50 NIFTY stocks' 1-minute closes, Nov 2021 - 8 Apr
+   2026, into `data\stocks_1m.db`; refused unless the data set's NIFTY matches ours). Then
+   `.venv\Scripts\python -m app.tools.mine --breadth --luck 20` (files `breadth_...`).
 
 ## 3.11 The app on your phone and laptop (D120)
 
