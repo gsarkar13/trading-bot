@@ -299,6 +299,14 @@ Edit `config/calendar/events.yaml` (date, name, optional from/to IST), then
    Buys the ATM call, put or both (straddle) only when the option's implied volatility is
    low against how much NIFTY really moved (last 5/20 days, today); same report and luck
    check; files are named `vol_<dates>_<stamp>`.
+11. Intraday momentum (D136), laptop: `.venv\Scripts\python -m app.tools.mine --momentum --luck 20`
+   (files `momentum_...`). Any study takes `--itm N` to trade N strikes in the money
+   (e.g. `--itm 2`; negative = out of the money; files get `_itmN`).
+12. Upstox probe (D136), laptop: create a free **Analytics token** on the Upstox developer
+   portal (Apps -> Analytics), then `.venv\Scripts\python -m app.tools.upstox_probe`; type
+   the token at the hidden prompt (it can be saved to this laptop's `.env`, never shared).
+   Reports how much free 1-minute history NIFTY, India VIX and two heavyweights have, and
+   how NIFTY's minutes agree with ours: `reports\upstox\probe_<stamp>.json`.
 
 ## 3.11 The app on your phone and laptop (D120)
 

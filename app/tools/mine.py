@@ -45,6 +45,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--luck", type=int, default=3, help="luck-check runs on shuffled outcomes")
     ap.add_argument("--chain", action="store_true", help="option-chain study (D128), not candles")
     ap.add_argument("--vol", action="store_true", help="volatility-timing study (D135)")
+    ap.add_argument("--momentum", action="store_true", help="intraday-momentum study (D136)")
+    ap.add_argument(
+        "--itm", type=int, default=0, help="strikes in the money (0 = ATM, negative = out)"
+    )
     a = ap.parse_args(argv)
     now = dt.datetime.now(IST)
     from app.config.loader import REPO_ROOT, load_config
@@ -92,6 +96,13 @@ def main(argv: list[str] | None = None) -> int:
         else:
             events, cuts = chain.build_events(data, snaps, found.trail[15], ev_mod.DISCOVERY_END)
         print(f"Chain entries (ATM call and put every 15 minutes): {len(events):,}", flush=True)
+    elif a.momentum:
+        from app.research.miner import momentum
+
+        tfs = (15,)
+        found = find_events(data, tfs)  # for the 15-minute ATR and trailing points only
+        events, cuts = momentum.build_events(data, found.trail[15], ev_mod.DISCOVERY_END)
+        print(f"Momentum entries (call and put every 15 minutes): {len(events):,}", flush=True)
     else:
         cuts = {}
         found = find_events(data, tfs)
@@ -120,7 +131,10 @@ def main(argv: list[str] | None = None) -> int:
         extra,
         rc.execution_broker,
         day0,
+        a.itm,
     )
+    if a.itm:
+        print(f"  strikes: {a.itm} in the money (negative = out of the money)", flush=True)
     results: list[ev_mod.Result] = []
     gaps: dict[int, list[float]] = {}  # direction -> formula minus real, Day0 trades
     priced = day0_priced = 0
@@ -195,12 +209,16 @@ def main(argv: list[str] | None = None) -> int:
         "1_lot": ev_mod.portfolio([s for s in surv if s.lots == 1], results, data),
         "2_lots": ev_mod.portfolio([s for s in surv if s.lots == 2], results, data),
     }
+    kind = "vol" if a.vol else "chain" if a.chain else "momentum" if a.momentum else "miner"
+    study = {
+        "vol": "volatility timing",
+        "chain": "option chain",
+        "momentum": "intraday momentum",
+        "miner": "candles at levels",
+    }[kind]
     summary = {
-        "study": "volatility timing"
-        if a.vol
-        else "option chain"
-        if a.chain
-        else "candles at levels",
+        "study": study,
+        "strikes_in_the_money": a.itm,
         "from": str(a.a),
         "period": f"{data.days[0]} .. {data.days[-1]}",
         "trading_days": len(data.days),
@@ -230,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
     }
     stamp = now.strftime("%Y%m%d_%H%M")
     out = Path("reports") / "miner"
-    name = f"{'vol' if a.vol else 'chain' if a.chain else 'miner'}_{data.days[0]}_{data.days[-1]}_{stamp}"
+    name = f"{kind}{f'_itm{a.itm}' if a.itm else ''}_{data.days[0]}_{data.days[-1]}_{stamp}"
     xlsx = report.write(out / f"{name}.xlsx", summary, ev)
     js = out / f"{name}.json"
     js.write_text(
