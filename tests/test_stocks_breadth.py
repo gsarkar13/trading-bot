@@ -109,3 +109,27 @@ def test_breadth_features_use_only_the_past() -> None:
     later = {k: array("f", list(v[:60]) + [1.0] * 315) for k, v in stocks.items()}
     assert breadth.slot_features(data, later, 0, i) == f  # the entry minute on is not read
     assert breadth.slot_features(data, {"A": up}, 0, i) == {}  # too few stocks
+
+
+def test_breadth_counts_only_members_of_the_day() -> None:
+    """Codex on PR #85: a stock counts only while it was in NIFTY 50."""
+    assert st.member("TRENT", dt.date(2024, 9, 30)) and not st.member("TRENT", dt.date(2024, 9, 27))
+    assert st.member("BPCL", dt.date(2025, 3, 27)) and not st.member("BPCL", dt.date(2025, 3, 28))
+    assert st.member("HDFCBANK", dt.date(2021, 11, 1))
+    t0 = dt.datetime.combine(D, dt.time(9, 15), IST)
+    bars = [
+        Bar(
+            t0 + dt.timedelta(minutes=j),
+            100 + j * 0.01,
+            100 + j * 0.01,
+            100 + j * 0.01,
+            100 + j * 0.01,
+        )
+        for j in range(375)
+    ]
+    data = md.build(bars, [D], {}, {})  # 2 Jan 2024
+    up = array("f", [100.0 + j * 0.1 for j in range(375)])
+    down = array("f", [200.0 - j * 0.1 for j in range(375)])
+    stocks = {f"U{k}": up for k in range(30)} | {"TRENT": down, "BEL": down, "JIOFIN": down}
+    f = breadth.slot_features(data, stocks, 0, 60)
+    assert f["adv15"] == 1.0  # the three later members are left out in Jan 2024

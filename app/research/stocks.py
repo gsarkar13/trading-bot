@@ -1,13 +1,16 @@
 """1-minute history of the 50 NIFTY stocks (D138), for breadth and heavyweight signals.
-
 Source: the public data set BharathPESU/nifty50-1min-data on Hugging Face (MIT licence;
 1-minute OHLCV of about 100 NSE stocks plus NIFTY 50 and NIFTY BANK, Jan 2015 - 8 Apr
-2026), pinned to a commit and each file's SHA-256 (stocks_manifest.json). Only the
-current NIFTY 50 members are taken, and only minutes from Nov 2021 (the span of the
-5-year option history). The data set's own NIFTY 50 minutes are checked against the
-trusted NIFTY minutes first; if they disagree, nothing is stored. Prices are not
-adjusted for splits or bonuses, which is harmless here: every signal uses moves WITHIN
-a day. Stored in data/stocks_1m.db (closes in paise, volume) by symbol and minute.
+2026), pinned to a commit and each file's SHA-256 (stocks_manifest.json). Only the NIFTY
+50 members of Nov 2021 - Apr 2026 are taken (including those that left the index), and
+only minutes from Nov 2021 (the span of the 5-year option history); the studies use each
+stock only on days it was in the index (MEMBERSHIP, from NSE's semi-annual changes), so
+the basket never knows the future (Codex on PR #85). HDFC Ltd (until Jul 2023) and UPL
+(until Mar 2024) are not in the data set and are missing on those days. The data set's
+own NIFTY 50 minutes are checked against the trusted NIFTY minutes first; if they
+disagree, nothing is stored. Prices are not adjusted for splits or bonuses, which is
+harmless here: every signal uses moves WITHIN a day. Stored in data/stocks_1m.db (closes
+in paise, volume) by symbol and minute.
 """
 
 from __future__ import annotations
@@ -42,6 +45,35 @@ HEAVY = (
     "AXISBANK",
     "KOTAKBANK",
 )
+# NIFTY 50 membership changes since Nov 2021 (NSE press releases; effective dates). A
+# stock not listed here was a member throughout. (first day in, first day out); None = open.
+MEMBERSHIP: dict[str, tuple[dt.date | None, dt.date | None]] = {
+    "IOC": (None, dt.date(2022, 3, 31)),
+    "APOLLOHOSP": (dt.date(2022, 3, 31), None),
+    "SHREECEM": (None, dt.date(2022, 9, 30)),
+    "ADANIENT": (dt.date(2022, 9, 30), None),
+    "LTIM": (dt.date(2023, 7, 13), dt.date(2024, 9, 30)),
+    "SHRIRAMFIN": (dt.date(2024, 3, 28), None),
+    "DIVISLAB": (None, dt.date(2024, 9, 30)),
+    "TRENT": (dt.date(2024, 9, 30), None),
+    "BEL": (dt.date(2024, 9, 30), None),
+    "BPCL": (None, dt.date(2025, 3, 28)),
+    "BRITANNIA": (None, dt.date(2025, 3, 28)),
+    "JIOFIN": (dt.date(2025, 3, 28), None),
+    "ETERNAL": (dt.date(2025, 3, 28), None),
+    "HEROMOTOCO": (None, dt.date(2025, 9, 30)),
+    "INDUSINDBK": (None, dt.date(2025, 9, 30)),
+    "INDIGO": (dt.date(2025, 9, 30), None),
+    "MAXHEALTH": (dt.date(2025, 9, 30), None),
+}
+
+
+def member(sym: str, d: dt.date) -> bool:
+    """Was `sym` in NIFTY 50 on day d?"""
+    a, b = MEMBERSHIP.get(sym, (None, None))
+    return (a is None or d >= a) and (b is None or d < b)
+
+
 MIN_COMPARED = 50_000
 MIN_AGREE = 0.98  # share of minutes whose close is within 0.02% of the trusted one
 
