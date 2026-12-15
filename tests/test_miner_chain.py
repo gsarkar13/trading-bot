@@ -232,3 +232,30 @@ def test_volatility_study_events_and_realised_vol() -> None:
     ce, pe = vol.straddle_legs(st)
     assert (ce.direction, pe.direction) == (1, -1)
     assert ce.stop < st.entry - 1e5 and pe.stop > st.entry + 1e5
+
+
+def test_combined_score_fits_on_discovery_only() -> None:
+    """D142: tag weights and cut-offs come from discovery entries only; later outcomes
+    change nothing; each entry gets the s_topQ tags its score reaches."""
+    from app.research.miner import score
+
+    days = [dt.date(2024, 1, 1) + dt.timedelta(days=k) for k in range(20)]
+    data = md.MinerData(
+        md.Minute(), days, [0] * 20, [0] * 20, [3] * 20, [None] * 20, [None] * 20, [None] * 20
+    )
+    evs, ys = [], []
+    for di in range(20):
+        for k in range(10):
+            good = k < 3
+            evs.append(
+                Event(len(evs), 15, "chain_CE", 1, di, 0, 1, 100.0, 90.0, 5.0,
+                      ("pcr_hi" if good else "pcr_lo",), ("t_0945_1100",), 3)
+            )  # fmt: skip
+            ys.append(10.0 if good else -2.0)
+    end = days[9]
+    w, cuts = score.fit(evs, ys, data, end)
+    assert w[(1, "pcr_hi")] > 0 > w[(1, "pcr_lo")]
+    later = [y if data.days[e.day] <= end else -999.0 for e, y in zip(evs, ys, strict=True)]
+    assert score.fit(evs, later, data, end) == (w, cuts)  # validation/test never used
+    sc_good = score.score(evs[0], w)
+    assert sc_good >= cuts[1][20] and score.score(evs[5], w) < cuts[1][20]
