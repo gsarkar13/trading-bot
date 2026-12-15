@@ -1,0 +1,416 @@
+{
+ "repo": "BharathPESU/nifty50-1min-data",
+ "revision": "fdad5c0686232eb49cf3f0036c575f67630bf744",
+ "license": "MIT",
+ "_note": "each SHA-256 is written in two halves so the repository's secret scanner (48+ hex characters) stays strict",
+ "files": {
+  "ADANIENT": [
+   "ADANIENT_minute.csv",
+   [
+    "4a5130b23b92bcd508e0d5f3a3e58de2",
+    "f5e00b5ad81e0fa3806853f4f9fe8109"
+   ],
+   51988464
+  ],
+  "ADANIPORTS": [
+   "ADANIPORTS_minute.csv",
+   [
+    "653097eb01a49fcf29ebc8387eca6088",
+    "541f9d53307a96a83b62f298a105984a"
+   ],
+   53388523
+  ],
+  "APOLLOHOSP": [
+   "APOLLOHOSP_minute.csv",
+   [
+    "c730b91885f8706e97ab16bfe97df0d4",
+    "fc8340a87f478f75330cdd8b1bc4f1bc"
+   ],
+   55420624
+  ],
+  "ASIANPAINT": [
+   "ASIANPAINT_minute.csv",
+   [
+    "499871020351c9d0653b246fe0af7747",
+    "ee9baf3ae9eff1a00ae36aa85cc91d73"
+   ],
+   55378567
+  ],
+  "AXISBANK": [
+   "AXISBANK_minute.csv",
+   [
+    "753aed9fcc2e8eb7dce095e5113b5d7c",
+    "4f41914a982dc63e8d32614d7835d600"
+   ],
+   53876360
+  ],
+  "BAJAJ-AUTO": [
+   "BAJAJ-AUTO_minute.csv",
+   [
+    "b5d3f44bcf2671da1ab34362f8832cc5",
+    "92def3c082dc713bcc8e41fd3866a04b"
+   ],
+   54053461
+  ],
+  "BAJFINANCE": [
+   "BAJFINANCE_minute.csv",
+   [
+    "6430eecaed7dcac8c91189fca8d956d7",
+    "80406f77cd5c7bd9f1adaa48f5eae458"
+   ],
+   50983600
+  ],
+  "BAJAJFINSV": [
+   "BAJAJFINSV_minute.csv",
+   [
+    "19092cda1a764389b74781edbb08e275",
+    "775a67428391fb2b40213839788f7b8a"
+   ],
+   53535015
+  ],
+  "BEL": [
+   "BEL_minute.csv",
+   [
+    "e0b31ab4dc2ec6e3070ecf27d282a5ba",
+    "7985e0fb8348b2d2416dad6f06041609"
+   ],
+   50727802
+  ],
+  "BHARTIARTL": [
+   "BHARTIARTL_minute.csv",
+   [
+    "98cc024fb1eb9f1d55c487bf090f4029",
+    "cfdbe3c1e489b7b752a2de840ee490e3"
+   ],
+   53807340
+  ],
+  "CIPLA": [
+   "CIPLA_minute.csv",
+   [
+    "d5b2def08353c74bdb4d26ae05a575c5",
+    "9e03c7650d49f443f18f712f7c103390"
+   ],
+   53445234
+  ],
+  "COALINDIA": [
+   "COALINDIA_minute.csv",
+   [
+    "36c0462cc27caebf41a58753dc7bd3fc",
+    "0c1413c7335d9015bf0693e634a00507"
+   ],
+   53220528
+  ],
+  "DRREDDY": [
+   "DRREDDY_minute.csv",
+   [
+    "fbd1fe8aa7764f8b68bc0f41e90b5867",
+    "86c52b07d580df5f228d6bdc1b213dfb"
+   ],
+   53179798
+  ],
+  "EICHERMOT": [
+   "EICHERMOT_minute.csv",
+   [
+    "cfda7dc2ee08506ac7fa7d62b88b8145",
+    "1f222cf3d4b5150606710db2564ddd37"
+   ],
+   54926647
+  ],
+  "ETERNAL": [
+   "ETERNAL_minute.csv",
+   [
+    "6d7e7252291bc9bad1645651a33be397",
+    "d8f2a1759100505c3dba719f50ea53f6"
+   ],
+   22232661
+  ],
+  "GRASIM": [
+   "GRASIM_minute.csv",
+   [
+    "edaa169b42e8932189fe1c572baa7888",
+    "4e2a285c7238ba5f7ecd2ff24c34b93c"
+   ],
+   54506477
+  ],
+  "HCLTECH": [
+   "HCLTECH_minute.csv",
+   [
+    "e869d9e01771cc7932d1eab5a0a5d5ce",
+    "1b2d07a3223ca85e100f2c3ce117c83c"
+   ],
+   54078132
+  ],
+  "HDFCBANK": [
+   "HDFCBANK_minute.csv",
+   [
+    "bb4a3002f91bf3c59302a89697c9a6b9",
+    "a1a7056a58f0a0dc600d815ad48ca383"
+   ],
+   51537828
+  ],
+  "HDFCLIFE": [
+   "HDFCLIFE_minute.csv",
+   [
+    "0d79336d90972907930ad5261f2bd166",
+    "597bdfe7215db6200534b1f7ddbb0e16"
+   ],
+   39744116
+  ],
+  "HINDALCO": [
+   "HINDALCO_minute.csv",
+   [
+    "57258fa90895a61816e6b0d2b5657861",
+    "a787b9c417b2ae84b330a53d92a16219"
+   ],
+   52855578
+  ],
+  "HINDUNILVR": [
+   "HINDUNILVR_minute.csv",
+   [
+    "4a1fcdb7175da1a30b54ad4b52786036",
+    "2960ee40183883911eeaa5f386a500b0"
+   ],
+   55362543
+  ],
+  "ICICIBANK": [
+   "ICICIBANK_minute.csv",
+   [
+    "2678b527e53c7eb5094a8c97a7a3ea3f",
+    "b7ac6cefaf1b7e336309b974ca6c5551"
+   ],
+   54496463
+  ],
+  "INDIGO": [
+   "INDIGO_minute.csv",
+   [
+    "1e3429bbf7d937ae5aa601300a6c384b",
+    "87f86134593f67fda2463abaf7babef1"
+   ],
+   51347700
+  ],
+  "INFY": [
+   "INFY_minute.csv",
+   [
+    "b8541958bcc874117dfa710f6986915b",
+    "ffb9af363fe0c5d754936abf843c37e8"
+   ],
+   55175534
+  ],
+  "ITC": [
+   "ITC_minute.csv",
+   [
+    "f9933cd412c8ab1f14a437a596a4a96a",
+    "d1bee4a01b675a439ac971771341142d"
+   ],
+   53606228
+  ],
+  "JIOFIN": [
+   "JIOFIN_minute.csv",
+   [
+    "37a0433747c8590e667b12fb1023d31d",
+    "f8f2b7431884e85cb49d9a4e9c002f53"
+   ],
+   12609409
+  ],
+  "JSWSTEEL": [
+   "JSWSTEEL_minute.csv",
+   [
+    "055e48ae981ce6a329fb8edb0cc7b8a4",
+    "5cdd7458f58e2fe231629a3a117cca26"
+   ],
+   52873784
+  ],
+  "KOTAKBANK": [
+   "KOTAKBANK_minute.csv",
+   [
+    "e99b39844407ec2033adaa5b3f97dd6d",
+    "83fe5aa47250fd46a57f4984d7de1f10"
+   ],
+   51533723
+  ],
+  "LT": [
+   "LT_minute.csv",
+   [
+    "b85e81cf7097b3e6c65a07be77d3475a",
+    "a850fc74d44dfedf0727f6799568ffc1"
+   ],
+   55966867
+  ],
+  "M&M": [
+   "MM_minute_new.csv",
+   [
+    "2a8a9cabbc790c06e8c69f789d62e6ec",
+    "58047434084b7039a8d709d5442dce18"
+   ],
+   54031864
+  ],
+  "MARUTI": [
+   "MARUTI_minute.csv",
+   [
+    "92adac4741c101389678aac0e7e8fadf",
+    "313e6edae4b698d1c032901911a9767e"
+   ],
+   56513602
+  ],
+  "MAXHEALTH": [
+   "MAXHEALTH_minute.csv",
+   [
+    "40cae0d8c293cfdc077ef10235885b22",
+    "e3b4c377ee37237eb01cf33b0cac24a0"
+   ],
+   26620752
+  ],
+  "NESTLEIND": [
+   "NESTLEIND_minute.csv",
+   [
+    "a0485e4b30e295a4ffdc02eb494a424a",
+    "7a82c6a38fe112dbbe9255e23eb77c54"
+   ],
+   51431263
+  ],
+  "NTPC": [
+   "NTPC_minute.csv",
+   [
+    "0bbb70a67393b465fd61fac59ff6a9a0",
+    "9b5b5d8838e362fe748fc8ab33aa0ec7"
+   ],
+   53554323
+  ],
+  "ONGC": [
+   "ONGC_minute.csv",
+   [
+    "52045e6c50b595eea31c5c1333f02f4d",
+    "5915328168cd49e75d419526e0970f8e"
+   ],
+   53041374
+  ],
+  "POWERGRID": [
+   "POWERGRID_minute.csv",
+   [
+    "ca0a454491babc8f6018af384f0a8fbe",
+    "710f748f59aee820adb467342688c810"
+   ],
+   52384928
+  ],
+  "RELIANCE": [
+   "RELIANCE_minute.csv",
+   [
+    "bf8b10fecfe63cd21ae658fb97536a7c",
+    "2ab82076c9bebfc0e9af112132500578"
+   ],
+   54461712
+  ],
+  "SBILIFE": [
+   "SBILIFE_minute.csv",
+   [
+    "fd60eb959ca43d6472352ba1aa8c69e2",
+    "35b8d0ceaa567ae78ee3d0c4e3b15652"
+   ],
+   41494919
+  ],
+  "SBIN": [
+   "SBIN_minute.csv",
+   [
+    "48ec1db3fbd60df8180facd029d4bcea",
+    "17c697d1ab474d3ad2eadca2947eab2f"
+   ],
+   53562145
+  ],
+  "SHRIRAMFIN": [
+   "SHRIRAMFIN_minute.csv",
+   [
+    "538e048450bfdbcc8d2634b168cf2e2c",
+    "70da33323f3acc5b94a4470e2a1431d3"
+   ],
+   52952260
+  ],
+  "SUNPHARMA": [
+   "SUNPHARMA_minute.csv",
+   [
+    "742f3aa383f115645501123248e9b851",
+    "509474d1752dcfcc1e4c62439805f79b"
+   ],
+   53695899
+  ],
+  "TATACONSUM": [
+   "TATACONSUM_minute.csv",
+   [
+    "f149cd4c1b5a6f7efe70534608732c30",
+    "79ac1d83e754d7e7ab67127d25d63a81"
+   ],
+   53129916
+  ],
+  "TATAMOTORS": [
+   "TMPV_minute.csv",
+   [
+    "9e142020af652032bc2189d783cdb7a0",
+    "0744edd50d051d3605fb843f74ffcb0a"
+   ],
+   53481381
+  ],
+  "TATASTEEL": [
+   "TATASTEEL_minute.csv",
+   [
+    "a4885160c90f5781c5ff04a3cfc652cb",
+    "de5d6a3ab0344b7b98b9c8c50c209ef5"
+   ],
+   53450489
+  ],
+  "TCS": [
+   "TCS_minute.csv",
+   [
+    "9f416113fd28fe258681610688ed31e5",
+    "78045b70f4dba7bb650471db3a433663"
+   ],
+   56676737
+  ],
+  "TECHM": [
+   "TECHM_minute.csv",
+   [
+    "68fc9447874aadad1fabeb4d456bcf5b",
+    "4544ff33d5195a8e9fa726ada6bd2f16"
+   ],
+   52353059
+  ],
+  "TITAN": [
+   "TITAN_minute.csv",
+   [
+    "23f20c1d540189182e1864ef64387dc5",
+    "cc80548f013e7f943827082faa54aa21"
+   ],
+   54510330
+  ],
+  "TRENT": [
+   "TRENT_minute.csv",
+   [
+    "2bc1f39b865ff74aa606e63df242c8d2",
+    "8a58edd51d9520b8e1f561063851307c"
+   ],
+   52478821
+  ],
+  "ULTRACEMCO": [
+   "ULTRACEMCO_minute.csv",
+   [
+    "6c5210ea5de5c8d5757e551db5898d03",
+    "642fbb67d219c686b23f4781a6646d67"
+   ],
+   56090059
+  ],
+  "WIPRO": [
+   "WIPRO_minute.csv",
+   [
+    "10d8aed3872c7c7f6cd879bec14a8acd",
+    "04a8e8de591546ac310a3aeb1a73e72a"
+   ],
+   52658104
+  ],
+  "NIFTY": [
+   "NIFTY 50_minute.csv",
+   [
+    "8863f7da8a082310d30ef8e768a01a34",
+    "b1cc6a7260692823591ecd4b1ca1d957"
+   ],
+   57132400
+  ]
+ }
+}

@@ -46,6 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--chain", action="store_true", help="option-chain study (D128), not candles")
     ap.add_argument("--vol", action="store_true", help="volatility-timing study (D135)")
     ap.add_argument("--momentum", action="store_true", help="intraday-momentum study (D136)")
+    ap.add_argument("--breadth", action="store_true", help="breadth / lead-lag study (D138)")
     ap.add_argument(
         "--itm", type=int, default=0, help="strikes in the money (0 = ATM, negative = out)"
     )
@@ -96,6 +97,19 @@ def main(argv: list[str] | None = None) -> int:
         else:
             events, cuts = chain.build_events(data, snaps, found.trail[15], ev_mod.DISCOVERY_END)
         print(f"Chain entries (ATM call and put every 15 minutes): {len(events):,}", flush=True)
+    elif a.breadth:
+        from app.research import stocks as st
+        from app.research.miner import breadth
+
+        tfs = (5,)
+        found = find_events(data, tfs)  # 5-minute ATR and trailing points
+        print("Lining up the 50 NIFTY stocks' minutes ...", flush=True)
+        px = st.aligned(data.m.ts)
+        if not px:
+            print("No stock minutes: run python -m app.tools.stocks_import first.")
+            return 2
+        events, cuts = breadth.build_events(data, px, found.trail[5], ev_mod.DISCOVERY_END)
+        print(f"Breadth entries (call and put every 5 minutes): {len(events):,}", flush=True)
     elif a.momentum:
         from app.research.miner import momentum
 
@@ -209,11 +223,22 @@ def main(argv: list[str] | None = None) -> int:
         "1_lot": ev_mod.portfolio([s for s in surv if s.lots == 1], results, data),
         "2_lots": ev_mod.portfolio([s for s in surv if s.lots == 2], results, data),
     }
-    kind = "vol" if a.vol else "chain" if a.chain else "momentum" if a.momentum else "miner"
+    kind = (
+        "vol"
+        if a.vol
+        else "chain"
+        if a.chain
+        else "momentum"
+        if a.momentum
+        else "breadth"
+        if a.breadth
+        else "miner"
+    )
     study = {
         "vol": "volatility timing",
         "chain": "option chain",
         "momentum": "intraday momentum",
+        "breadth": "breadth and heavyweight lead-lag",
         "miner": "candles at levels",
     }[kind]
     summary = {
