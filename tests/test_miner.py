@@ -327,3 +327,16 @@ def test_luck_shuffle_is_a_permutation_of_outcomes() -> None:
             r.by_variant[0][0] for r in results
         )
         assert [r.event.id for r in got] == [r.event.id for r in results]
+
+
+@pytest.mark.parametrize(
+    "flags", [["--score", "--vol"], ["--chain", "--momentum"], ["--index", "--no-costs"]]
+)
+def test_mine_refuses_mixed_studies(flags: list[str]) -> None:
+    # one study and one pricing mode per run: a mixed run would label one study's
+    # results with another's name (Codex review on #89)
+    from app.tools.mine import main
+
+    with pytest.raises(SystemExit) as e:
+        main(flags)
+    assert e.value.code == 2
