@@ -310,6 +310,9 @@ Edit `config/calendar/events.yaml` (date, name, optional from/to IST), then
    slippage or charges) or `--index` (the NIFTY move itself in points x 65, no option).
    Not tradable results: they show whether a signal knows direction at all, and how much
    of the loss is costs. Files get `_nocost` / `_index`.
+14. Combined chain score (D142), laptop: `.venv\Scripts\python -m app.tools.mine --score --luck 20`
+   (also with `--index` or `--itm N`). Fits one score from all chain signals on 2021 - Jun 2024
+   and trades only the top 5/10/20% of slots; files `score_...`.
 
 ## 3.11 The app on your phone and laptop (D120)
 

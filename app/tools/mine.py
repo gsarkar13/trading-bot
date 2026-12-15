@@ -47,6 +47,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--vol", action="store_true", help="volatility-timing study (D135)")
     ap.add_argument("--momentum", action="store_true", help="intraday-momentum study (D136)")
     ap.add_argument("--breadth", action="store_true", help="breadth / lead-lag study (D138)")
+    ap.add_argument("--score", action="store_true", help="combined chain score study (D142)")
     ap.add_argument(
         "--itm", type=int, default=0, help="strikes in the money (0 = ATM, negative = out)"
     )
@@ -87,7 +88,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  {len(data.days)} days, {len(data.m):,} minutes", flush=True)
     tfs = tuple(int(x) for x in a.tfs.split(","))
     straddle = ""
-    if a.chain or a.vol:
+    score_info: dict[str, object] = {}
+    if a.chain or a.vol or a.score:
         from app.research.miner import chain
 
         tfs = (15,)
@@ -102,6 +104,13 @@ def main(argv: list[str] | None = None) -> int:
             events, cuts = vol.build_events(data, snaps, found.trail[15], ev_mod.DISCOVERY_END)
         else:
             events, cuts = chain.build_events(data, snaps, found.trail[15], ev_mod.DISCOVERY_END)
+        if a.score:
+            from app.research.miner import score
+
+            print("Fitting the combined score on the discovery period ...", flush=True)
+            events, score_info = score.build_events(
+                events, data, found.trail[15], ev_mod.DISCOVERY_END
+            )
         print(f"Chain entries (ATM call and put every 15 minutes): {len(events):,}", flush=True)
     elif a.breadth:
         from app.research import stocks as st
@@ -242,7 +251,9 @@ def main(argv: list[str] | None = None) -> int:
         "2_lots": ev_mod.portfolio([s for s in surv if s.lots == 2], results, data),
     }
     kind = (
-        "vol"
+        "score"
+        if a.score
+        else "vol"
         if a.vol
         else "chain"
         if a.chain
@@ -257,6 +268,7 @@ def main(argv: list[str] | None = None) -> int:
         "chain": "option chain",
         "momentum": "intraday momentum",
         "breadth": "breadth and heavyweight lead-lag",
+        "score": "combined chain score",
         "miner": "candles at levels",
     }[kind]
     summary = {
@@ -288,6 +300,7 @@ def main(argv: list[str] | None = None) -> int:
         "min_t_used": min_t,
         "combined": combined,
         "chain_cuts": {k: [v[0], v[1]] for k, v in cuts.items()},  # full precision
+        "score": score_info,
         "elapsed_s": round(time.monotonic() - t0),
     }
     stamp = now.strftime("%Y%m%d_%H%M")
