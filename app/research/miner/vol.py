@@ -142,7 +142,7 @@ def build_events(
         for pattern, direction, stop in (
             ("vol_CE", 1, entry - risk),
             ("vol_PE", -1, entry + risk),
-            (STRADDLE, 1, entry - FAR),
+            (STRADDLE, 0, entry - FAR),  # direction 0: its own luck-shuffle class
         ):
             events.append(
                 Event(
