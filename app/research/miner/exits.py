@@ -7,8 +7,9 @@ exits, where the chart decides the reward:
   atr    chandelier: stop = best price since entry - 2.5 x ATR, from the start
   vwap   after +1R, exit when a candle closes back through the day's average price
 Each trailing exit also runs in a 2-lot form: book one lot at 1R, 1.5R or 2R, move the
-stop to entry, trail the other lot. Stops are checked before targets inside a minute, and
-everything is out at 15:10."""
+stop to entry, trail the other lot. timeNN = out after NN minutes (stop still active),
+for signals whose edge, if any, is short-lived (option chain, D128). Stops are checked
+before targets inside a minute, and everything is out at 15:10."""
 
 from __future__ import annotations
 
@@ -20,12 +21,14 @@ from app.research.miner.events import SQUARE_OFF, Event, TfPoint
 TRAILS = ("swing", "ema20", "atr", "vwap")
 FIXED = (1.0, 2.0, 3.0)
 HALF_AT = (1.0, 1.5, 2.0)
+TIMED = (30, 60)
 
 
 def variants() -> list[str]:
     out = [f"fixed{x:g}R" for x in FIXED]
     out += list(TRAILS)
     out += [f"{t}+half{k:g}R" for t in TRAILS for k in HALF_AT]
+    out += [f"time{n}" for n in TIMED]
     return out
 
 
@@ -60,7 +63,10 @@ def simulate(e: Event, data: MinerData, points: list[TfPoint], variant: str) -> 
     end = data.day_end[e.day]
     fixed = target2 = None
     trail = None
-    if variant.startswith("fixed"):
+    deadline = end + 1
+    if variant.startswith("time"):
+        deadline = e.entry_idx + int(variant[4:])
+    elif variant.startswith("fixed"):
         fixed = e.entry + d * float(variant[5:-1]) * risk
     elif "+half" in variant:
         trail, k = variant.split("+half")
@@ -81,6 +87,9 @@ def simulate(e: Event, data: MinerData, points: list[TfPoint], variant: str) -> 
         mod = m.mod[i]
         if mod >= SQUARE_OFF:
             legs += [Leg(i, m.o[i], "open", "15:10")] * (2 - len(legs) if two else 1)
+            break
+        if i >= deadline:
+            legs.append(Leg(i, m.o[i], "open", "time"))
             break
         hi, lo, op = m.h[i], m.lo[i], m.o[i]
         fav, adv = (hi, lo) if d > 0 else (lo, hi)

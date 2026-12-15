@@ -43,6 +43,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max", type=int, default=50, help="survivors kept per lot size")
     ap.add_argument("--on-server", action="store_true", help="allow it on the trading server")
     ap.add_argument("--luck", type=int, default=3, help="luck-check runs on shuffled outcomes")
+    ap.add_argument("--chain", action="store_true", help="option-chain study (D128), not candles")
     a = ap.parse_args(argv)
     now = dt.datetime.now(IST)
     from app.config.loader import REPO_ROOT, load_config
@@ -72,8 +73,19 @@ def main(argv: list[str] | None = None) -> int:
     data = md.load(eng, a.a, b)
     print(f"  {len(data.days)} days, {len(data.m):,} minutes", flush=True)
     tfs = tuple(int(x) for x in a.tfs.split(","))
-    found = find_events(data, tfs)
-    print(f"Formations and level breaks found: {len(found.events):,}", flush=True)
+    if a.chain:
+        from app.research.miner import chain
+
+        tfs = (15,)
+        found = find_events(data, tfs)  # for the 15-minute ATR and trailing points only
+        print("Reading the option chain (OI, IV, prices) at every slot ...", flush=True)
+        snaps = chain.load_snaps(dh.DB_PATH, data)
+        events = chain.build_events(data, snaps, found.trail[15], ev_mod.DISCOVERY_END)
+        print(f"Chain entries (ATM call and put every 15 minutes): {len(events):,}", flush=True)
+    else:
+        found = find_events(data, tfs)
+        events = found.events
+        print(f"Formations and level breaks found: {len(events):,}", flush=True)
     store = dh.open_store() if dh.trusted() else None
     if store is None:
         print("  option history not trusted / missing: rupees cannot be computed")
@@ -84,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     results: list[ev_mod.Result] = []
     priced = 0
-    for n, e in enumerate(sorted(found.events, key=lambda x: x.entry_idx)):
+    for n, e in enumerate(sorted(events, key=lambda x: x.entry_idx)):
         pts = found.trail[e.tf].get(e.day, [])
         bars = pricer.bars(e)
         row, exits = [], []
@@ -114,6 +126,7 @@ def main(argv: list[str] | None = None) -> int:
         "2_lots": ev_mod.portfolio([s for s in surv if s.lots == 2], results, data),
     }
     summary = {
+        "study": "option chain" if a.chain else "candles at levels",
         "from": str(a.a),
         "period": f"{data.days[0]} .. {data.days[-1]}",
         "trading_days": len(data.days),
@@ -138,8 +151,9 @@ def main(argv: list[str] | None = None) -> int:
     }
     stamp = now.strftime("%Y%m%d_%H%M")
     out = Path("reports") / "miner"
-    xlsx = report.write(out / f"miner_{data.days[0]}_{data.days[-1]}_{stamp}.xlsx", summary, ev)
-    js = out / f"miner_{data.days[0]}_{data.days[-1]}_{stamp}.json"
+    name = f"{'chain' if a.chain else 'miner'}_{data.days[0]}_{data.days[-1]}_{stamp}"
+    xlsx = report.write(out / f"{name}.xlsx", summary, ev)
+    js = out / f"{name}.json"
     js.write_text(
         json.dumps({"summary": summary, "survivors": report.specs(ev)}, indent=1), encoding="utf-8"
     )

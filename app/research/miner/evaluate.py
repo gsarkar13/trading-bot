@@ -180,12 +180,13 @@ def evaluate(
     """Score every key x exit; return survivors, exit comparison and the search size
     (`light`: only the counts, for the luck check)."""
     members: dict[str, list[int]] = defaultdict(list)  # key -> result indices
-    seen: set[tuple[str, int]] = set()
+    last_day: dict[str, int] = {}  # results come in time order: first event per day wins
     for ri, res in enumerate(results):
+        day = res.event.day
         for k in keys_of(res.event):
-            if (k, res.event.day) in seen:
+            if last_day.get(k) == day:
                 continue  # one trade per setup per day
-            seen.add((k, res.event.day))
+            last_day[k] = day
             members[k].append(ri)
     days = data.days
     tested = 0
