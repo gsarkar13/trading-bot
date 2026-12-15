@@ -411,6 +411,70 @@
     "b1cc6a7260692823591ecd4b1ca1d957"
    ],
    57132400
+  ],
+  "IOC": [
+   "IOC_minute.csv",
+   [
+    "de9267a629958d351424d47c1d48df99",
+    "e8b1d3c81839b4dbc957d5e4ac96aeaf"
+   ],
+   52409337
+  ],
+  "SHREECEM": [
+   "SHREECEM_minute.csv",
+   [
+    "6f683bd0a4283cd4dc7c456df8d63df1",
+    "4b38b0f2e4bb2be73e94d5b4e6aac7fd"
+   ],
+   58224113
+  ],
+  "LTIM": [
+   "LTIM_minute.csv",
+   [
+    "a7b5eb70805d82fce6bab9c5936403bc",
+    "9efb29810809a2b95e3e3990860adace"
+   ],
+   46341416
+  ],
+  "DIVISLAB": [
+   "DIVISLAB_minute.csv",
+   [
+    "5cf8c4e3da2ed2cd48468a864c48b9b8",
+    "ea28881dd60ce532bd2ca0c94d90697b"
+   ],
+   55065437
+  ],
+  "BPCL": [
+   "BPCL_minute.csv",
+   [
+    "5b285535d3247be67699d12339754e94",
+    "8f6a344a5805cd5a3f5e718ae75a8542"
+   ],
+   53393773
+  ],
+  "BRITANNIA": [
+   "BRITANNIA_minute.csv",
+   [
+    "8d7b357d0c45f970b8219fcd771b36d7",
+    "540afe41163507b9e3a3a7a9c36ff042"
+   ],
+   55499522
+  ],
+  "HEROMOTOCO": [
+   "HEROMOTOCO_minute.csv",
+   [
+    "4407824ea9a3027fc9c4971704055bf9",
+    "086211a674c82b6099312295f9248489"
+   ],
+   55089701
+  ],
+  "INDUSINDBK": [
+   "INDUSINDBK_minute.csv",
+   [
+    "121f95c7607a83e2edc3bc085410f4ac",
+    "a11288eacc36fdcfa80cef4fd35dd388"
+   ],
+   54044988
   ]
  }
 }

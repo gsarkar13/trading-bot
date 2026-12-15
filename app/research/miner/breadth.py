@@ -14,6 +14,7 @@ continue. Every 5 minutes from 09:30 to 14:45, with closes up to the minute befo
                        r15     NIFTY's own 15-minute move (%)
                        + time of day, VIX, day type
 
+Only stocks that were NIFTY 50 members that day count (dated membership, D138).
 Tertile cuts from the DISCOVERY period only. ATM (or --itm) call and put at every slot,
 5-minute candles for the trailing exits, stop max(10 points, 2 x the 5-minute ATR); the
 same real option prices, periods, Level A/B rules and day-shuffled luck check as the
@@ -29,7 +30,7 @@ from array import array
 from app.research.miner.chain import tertiles
 from app.research.miner.data import MinerData
 from app.research.miner.events import Event, TfPoint
-from app.research.stocks import HEAVY
+from app.research.stocks import HEAVY, member
 from app.strategies.chain_features import tag
 
 SLOTS = tuple(range(570, 886, 5))  # 09:30 .. 14:45
@@ -45,9 +46,14 @@ def _ret(px: array[float], a: int, b: int) -> float | None:
 
 
 def day_firsts(data: MinerData, stocks: dict[str, array[float]], di: int) -> dict[str, int | None]:
-    """Each stock's first minute with a price on day di."""
+    """Each stock's first minute with a price on day di; only stocks that were NIFTY 50
+    members that day (others None), so the basket never knows the future."""
     a, z = data.day_start[di], data.day_end[di]
-    return {s: next((j for j in range(a, z) if px[j] > 0), None) for s, px in stocks.items()}
+    d = data.days[di]
+    return {
+        s: (next((j for j in range(a, z) if px[j] > 0), None) if member(s, d) else None)
+        for s, px in stocks.items()
+    }
 
 
 def slot_features(
@@ -68,11 +74,11 @@ def slot_features(
     up15 = upday = n = 0
     firsts = firsts if firsts is not None else day_firsts(data, stocks, di)
     for sym, px in stocks.items():
-        r = _ret(px, last - 15, last)
-        if r is None:
-            continue
         first = firsts.get(sym)
         if first is None or first >= i:
+            continue  # not a member that day, or no price yet
+        r = _ret(px, last - 15, last)
+        if r is None:
             continue
         n += 1
         r15s.append(r)
