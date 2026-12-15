@@ -69,6 +69,7 @@ def warmup_views(
                 s1.oi_strikes_each_side,
                 cfg.freshness.max_chain_age_s,
                 s1.futures_roll_days_before_expiry,
+                vix_prior=ds.vix_prior_close,
             )
             if until is None or v.bar.ts + dt.timedelta(minutes=1) <= until
         ]
@@ -107,6 +108,9 @@ class DbHistory:
             if b is not None:
                 return b
         return None
+
+    def vix_prior_close(self, d: dt.date) -> float | None:
+        return self.ds.vix_prior_close(d) if self.ds is not None else None
 
     def roll_reset(self, underlying: str, d: dt.date) -> bool:
         return d in self._reset.get(underlying, set())

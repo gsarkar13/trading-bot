@@ -22,7 +22,11 @@ exactly the same numbers.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+import json
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from app.research.options import implied_vol, years_to_expiry
 
@@ -111,6 +115,60 @@ def features(now: Chain, prev: Chain | None, opening: Chain | None) -> dict[str,
 
 def tag(name: str, x: float, cuts: tuple[float, float]) -> str:
     return f"{name}_{'lo' if x < cuts[0] else 'hi' if x >= cuts[1] else 'mid'}"
+
+
+def slot_tag(mod: int) -> str:
+    """Time of day of a 15-minute slot (IST minute of the day), as the studies tag it."""
+    return "t_0945_1100" if mod < 660 else "t_1100_1300" if mod < 780 else "t_1300_1430"
+
+
+def vix_tag(prior_close: float | None) -> str:
+    """India VIX at the previous day's close, as the studies tag it."""
+    if prior_close is None:
+        return "vix_na"
+    return "vix_low" if prior_close < 13 else "vix_mid" if prior_close <= 18 else "vix_high"
+
+
+def score_of(weights: Mapping[str, float], tags: Iterable[str]) -> float:
+    """Combined chain score (D144): the sum of the tags' weights, in sorted tag order so
+    the study and the live strategies add the same floats in the same order."""
+    return sum(weights.get(t, 0.0) for t in sorted(tags))
+
+
+@dataclass(frozen=True)
+class ScoreModel:
+    """The study's fitted chain score (reports/miner/score_model.json, D144)."""
+
+    version: int
+    discovery_end: str
+    chain_cuts: dict[str, tuple[float, float]]
+    weights: dict[str, dict[str, float]]  # side -> tag -> NIFTY points
+    cuts: dict[str, dict[int, float]]  # side -> top % -> score cut-off
+    sha: str  # first 12 hex of the file's SHA-256, for the trade record
+
+
+def load_score_model(path: Path) -> ScoreModel:
+    """Read and check a score model file; ValueError if it is not one."""
+    raw = path.read_bytes()
+    doc = json.loads(raw)
+    if not isinstance(doc, dict) or doc.get("kind") != "chain_score" or doc.get("version") != 1:
+        raise ValueError(f"{path}: not a version-1 chain score model")
+    try:
+        chain_cuts = {k: (float(v[0]), float(v[1])) for k, v in doc["chain_cuts"].items()}
+        weights = {s: {t: float(w) for t, w in doc["weights"][s].items()} for s in ("CE", "PE")}
+        cuts = {s: {int(q): float(x) for q, x in v.items()} for s, v in doc["cuts"].items()}
+    except (KeyError, TypeError, ValueError, IndexError) as e:
+        raise ValueError(f"{path}: malformed chain score model ({e})") from e
+    if not chain_cuts or not weights["CE"]:
+        raise ValueError(f"{path}: chain score model has no cuts or weights")
+    return ScoreModel(
+        1,
+        str(doc.get("discovery_end", "")),
+        chain_cuts,
+        weights,
+        cuts,
+        hashlib.sha256(raw).hexdigest()[:12],
+    )
 
 
 # ------------------------------------------------------------------ live / backtest feed

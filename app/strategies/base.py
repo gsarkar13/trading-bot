@@ -73,6 +73,8 @@ class MarketView:
     # D130: recorded option-chain snapshots of the nearest expiry so far
     # (`app.strategies.chain_features.ChainSeries`), for the chain strategies; None = none
     chain: Any = None
+    # D144: India VIX at the previous trading day's close (the studies' VIX tag); None = unknown
+    vix_prior_close: float | None = None
 
 
 class Signal(BaseModel):

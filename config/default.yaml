@@ -139,6 +139,25 @@ strategies:
     requested_mode: PAPER
     allow_semi: false
     params: {}          # defaults from ChainCwrite2LotTrailParams
+  # Combined chain score (D144): calls when all chain signals together are in the top 10%
+  # (the study's weights, config/models/chain_score.json). 1-lot form rides the
+  # average-price exit; the 2-lot form is two linked strategies (switch BOTH on): lot 1
+  # books at 1.5R, lot 2 moves its stop to entry at 1.5R and rides. No model file = no trades.
+  - id: chain_score_ce
+    active: false
+    requested_mode: PAPER
+    allow_semi: false
+    params: {}          # defaults from ChainScoreParams
+  - id: chain_score_2lot_book
+    active: false
+    requested_mode: PAPER
+    allow_semi: false
+    params: {}          # defaults from ChainScore2LotBookParams
+  - id: chain_score_2lot_trail
+    active: false
+    requested_mode: PAPER
+    allow_semi: false
+    params: {}          # defaults from ChainScore2LotTrailParams
   # Not a strategy (D89): signals every 30 minutes so the live paths get exercised every
   # day. TEST book only: never real money, no gate, no limits, not in P&L or Telegram.
   # Switch it on in the Strategies tab like the others.

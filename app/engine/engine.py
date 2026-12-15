@@ -128,6 +128,7 @@ class History(Protocol):
     def chain_at(self, underlying: str) -> dt.datetime | None: ...
     def chain_series(self, underlying: str, now: dt.datetime) -> Any: ...
     def roll_reset(self, underlying: str, d: dt.date) -> bool: ...
+    def vix_prior_close(self, d: dt.date) -> float | None: ...
 
 
 class NoHistory:
@@ -145,6 +146,9 @@ class NoHistory:
 
     def roll_reset(self, underlying: str, d: dt.date) -> bool:
         return False
+
+    def vix_prior_close(self, d: dt.date) -> float | None:
+        return None
 
 
 QuoteFetch = Callable[[InstrumentKey], Awaitable[Depth | None]]
@@ -787,6 +791,7 @@ class TradingEngine:
             volume_series_reset=new_session and self.history.roll_reset(u, d),
             new_session=new_session,
             chain=self.history.chain_series(u, now),
+            vix_prior_close=self.history.vix_prior_close(d),
         )
         # 1) this candle against the stops and targets as they stood during it; only then
         # the strategies' exits, whose trailed stops count from the next candle (as in the

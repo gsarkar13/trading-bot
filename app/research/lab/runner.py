@@ -198,6 +198,7 @@ def run_lab(
             s1.oi_strikes_each_side,
             cfg.freshness.max_chain_age_s,
             s1.futures_roll_days_before_expiry,
+            vix_prior=ds.vix_prior_close,
         )
     }
     pricer = Pricer(cfg, ds, specs, cals, ChargesTable(REPO_ROOT / "config" / "charges.yaml"))

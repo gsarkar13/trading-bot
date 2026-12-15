@@ -21,7 +21,7 @@ from typing import Any
 
 from sqlalchemy import Engine, text
 
-from app.core.timeutil import in_session, to_ist
+from app.core.timeutil import IST, in_session, to_ist
 from app.data.bars import Bar
 from app.data.resample import daily
 from app.data.store import load_bars
@@ -77,6 +77,17 @@ class Dataset:
         d = to_ist(ts).date()
         prior = [k for k in self.vix_daily if k < d]
         return self.vix_daily[max(prior)].close if prior else None
+
+    def vix_prior_close(self, d: dt.date) -> float | None:
+        """India VIX at the close of the last day before d: its daily candle where stored,
+        else that day's last 1-minute candle (as the studies' `vix_prev`, D144)."""
+        prior = [k for k in self.vix_daily if k < d]
+        last_daily = max(prior) if prior else None
+        i = bisect.bisect_left(self._vix_ts, dt.datetime.combine(d, dt.time(0), IST)) - 1
+        minute = self.vix_1m[i] if i >= 0 else None
+        if minute is not None and (last_daily is None or to_ist(minute.ts).date() > last_daily):
+            return minute.close
+        return self.vix_daily[last_daily].close if last_daily is not None else None
 
     @property
     def trading_days(self) -> list[dt.date]:

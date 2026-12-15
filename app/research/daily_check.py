@@ -283,6 +283,7 @@ def backtest(
         getattr(s1, "oi_strikes_each_side", 5),
         cfg.freshness.max_chain_age_s,
         getattr(s1, "futures_roll_days_before_expiry", 3),
+        vix_prior=ds.vix_prior_close,
     )
     pricer = Pricer(cfg, ds, specs, {U: cal}, ChargesTable(REPO_ROOT / "config" / "charges.yaml"))
     books = []
