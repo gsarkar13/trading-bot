@@ -126,6 +126,7 @@ class History(Protocol):
     def prior_day(self, underlying: str, d: dt.date) -> Bar | None: ...
     def oi_pulse(self, underlying: str, now: dt.datetime) -> OIPulse | None: ...
     def chain_at(self, underlying: str) -> dt.datetime | None: ...
+    def chain_series(self, underlying: str, now: dt.datetime) -> Any: ...
     def roll_reset(self, underlying: str, d: dt.date) -> bool: ...
 
 
@@ -137,6 +138,9 @@ class NoHistory:
         return None
 
     def chain_at(self, underlying: str) -> dt.datetime | None:
+        return None
+
+    def chain_series(self, underlying: str, now: dt.datetime) -> Any:
         return None
 
     def roll_reset(self, underlying: str, d: dt.date) -> bool:
@@ -782,6 +786,7 @@ class TradingEngine:
             oi_pulse=self.history.oi_pulse(u, now),
             volume_series_reset=new_session and self.history.roll_reset(u, d),
             new_session=new_session,
+            chain=self.history.chain_series(u, now),
         )
         # 1) strategy exits on the completed candle
         for p in [p for p in self.positions.values() if p.signal.underlying == u]:

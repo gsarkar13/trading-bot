@@ -107,13 +107,13 @@ def load_chain_points(
     `on_expiry_day` is "next_weekly".
     """
     q = text(
-        "SELECT snapshot_id, taken_at, expiry, spot, strike, option_type, oi "
+        "SELECT snapshot_id, taken_at, expiry, spot, strike, option_type, oi, ltp "
         "FROM option_chain_snapshots WHERE underlying = :u AND taken_at >= :a "
         "AND taken_at < :b ORDER BY taken_at"
     )
     snaps: dict[str, dict[str, Any]] = {}
     with engine.connect() as c:
-        for sid, ts, exp, spot, strike, ot, oi in c.execute(
+        for sid, ts, exp, spot, strike, ot, oi, ltp in c.execute(
             q, {"u": underlying, "a": a.isoformat(), "b": (b + dt.timedelta(days=1)).isoformat()}
         ):
             t = ts if isinstance(ts, dt.datetime) else dt.datetime.fromisoformat(str(ts))
@@ -125,10 +125,15 @@ def load_chain_points(
                     "spot": spot,
                     "put": {},
                     "call": {},
+                    "put_px": {},
+                    "call_px": {},
                 },
             )
+            side = "put" if ot == "PE" else "call"
             if oi is not None:
-                s["put" if ot == "PE" else "call"][float(strike)] = int(oi)
+                s[side][float(strike)] = int(oi)
+            if ltp is not None:
+                s[side + "_px"][float(strike)] = float(ltp)
     by_day: dict[dt.date, set[dt.date]] = {}
     for s in snaps.values():
         by_day.setdefault(to_ist(s["ts"]).date(), set()).add(s["exp"])
@@ -147,7 +152,17 @@ def load_chain_points(
         d = to_ist(s["ts"]).date()
         if s["spot"] is None or traded.get(d) != s["exp"]:
             continue
-        out.append(ChainPoint(s["ts"], float(str(s["spot"])), s["put"], s["call"]))
+        out.append(
+            ChainPoint(
+                s["ts"],
+                float(str(s["spot"])),
+                s["put"],
+                s["call"],
+                s["exp"],
+                s["put_px"],
+                s["call_px"],
+            )
+        )
     return out
 
 

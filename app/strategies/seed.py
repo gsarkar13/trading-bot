@@ -322,6 +322,28 @@ SEED_ROWS: tuple[SeedRow, ...] = (
         CodeStatus.IMPLEMENTED,
         "Backtest Lab Candidate (D109): unseen 40 trades, 48% win, +199/trade, PF 1.3",
     ),
+    SeedRow(
+        29,
+        "chain_skew_res_ce",
+        "Option chain: calls on high put skew, call wall far, 3R",
+        Segment.OPTIONS,
+        ("NIFTY",),
+        StrategyStage.PAPER,
+        CodeStatus.IMPLEMENTED,
+        "Chain study D129/D130 (beat 20/20 luck runs): 349 trades 2021-26, Rs 419/trade, "
+        "35% win, PF 1.39, test Rs 601/trade; Day2-Day4",
+    ),
+    SeedRow(
+        30,
+        "chain_skew_cwrite_ce",
+        "Option chain: calls on high put skew, little call writing, swing trail",
+        Segment.OPTIONS,
+        ("NIFTY",),
+        StrategyStage.PAPER,
+        CodeStatus.IMPLEMENTED,
+        "Chain study D129/D130 (beat 20/20 luck runs): 445 trades 2021-26, Rs 328/trade, "
+        "50% win, PF 1.49, test Rs 507/trade; Day1-Day4",
+    ),
 )
 
 SEED_IDS = frozenset(r.id for r in SEED_ROWS)

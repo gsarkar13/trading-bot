@@ -40,6 +40,7 @@ from app.research.costs import ChargesTable
 from app.research.dataset import Dataset, UnderlyingData
 from app.research.options import bs_price, pick_strike, years_to_expiry
 from app.strategies.base import MarketView, OpenPosition, Signal, StrategyPlugin
+from app.strategies.chain_features import ChainSeries
 from app.strategies.oi import OIPulseTracker
 
 M = dt.timedelta(minutes=1)
@@ -158,6 +159,7 @@ def build_views(
     tracker = OIPulseTracker(oi_window_min, oi_k, max_chain_age_s)
     for p in u.chain_points:
         tracker.add(p)
+    chain = ChainSeries(list(u.chain_points)) if u.chain_points else None  # D130
     reset_days = roll_reset_days(u.trading_days, cal, roll_days)
     out: list[tuple[MarketView, bool]] = []
     prev: Bar | None = None
@@ -179,6 +181,7 @@ def build_views(
                     oi_pulse=tracker.pulse_at(now) if u.chain_points else None,
                     volume_series_reset=reset,
                     new_session=new_session,
+                    chain=chain,
                 ),
                 gap,
             )

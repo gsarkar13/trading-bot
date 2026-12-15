@@ -429,6 +429,9 @@ async def _run_engine(c: _Ctx, views: list[tuple[MarketView, bool]]) -> tuple[An
         def chain_at(self, underlying: str) -> dt.datetime | None:
             return now()
 
+        def chain_series(self, underlying: str, at: dt.datetime) -> Any:
+            return None
+
         def roll_reset(self, underlying: str, d: dt.date) -> bool:
             return d in self.reset
 
