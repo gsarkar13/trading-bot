@@ -256,12 +256,12 @@ def test_chain_points_keep_only_the_traded_expiry_on_expiry_day(migrated_engine:
     from app.core.types import InstrumentKey, OptionType
     from app.services.recorder import store_snapshot
 
-    def snap(exp: dt.date, oi: int, ts: dt.datetime) -> ChainSnapshot:
+    def snap(exp: dt.date, oi: int, ts: dt.datetime, u: str = "NIFTY") -> ChainSnapshot:
         rows = tuple(
             ChainRow(
                 strike=Decimal(k),
                 option_type=OptionType(ot),
-                key=InstrumentKey.option("NIFTY", exp, k, OptionType(ot)),
+                key=InstrumentKey.option(u, exp, k, OptionType(ot)),
                 bid=None,
                 ask=None,
                 ltp=None,
@@ -272,7 +272,7 @@ def test_chain_points_keep_only_the_traded_expiry_on_expiry_day(migrated_engine:
             for ot in ("CE", "PE")
         )
         return ChainSnapshot(
-            underlying="NIFTY",
+            underlying=u,
             expiry=exp,
             taken_at=ts,
             spot=Decimal("24000"),
@@ -291,6 +291,49 @@ def test_chain_points_keep_only_the_traded_expiry_on_expiry_day(migrated_engine:
     assert all(p.expiry_day for p in pts)  # next week's chain, flagged as Day0 (D134)
     skip = load_chain_points(migrated_engine, "NIFTY", TUE_EXPIRY, TUE_EXPIRY, "skip")
     assert {p.put_oi[24000.0] for p in skip} == {55_000_000}
+
+
+def test_chain_points_expiry_day_rules(migrated_engine: Engine) -> None:
+    """Codex on PR #78: next week's chain is NIFTY's policy only (BANKNIFTY trades its
+    expiring monthly), and the expiry-day flag holds even when the expiring contract's
+    snapshot failed that day, because it was recorded as expiring on earlier days."""
+    from app.adapters.base import ChainRow, ChainSnapshot
+    from app.core.types import InstrumentKey, OptionType
+    from app.services.recorder import store_snapshot
+
+    def snap(u: str, exp: dt.date, oi: int, ts: dt.datetime) -> ChainSnapshot:
+        rows = tuple(
+            ChainRow(
+                strike=Decimal(k),
+                option_type=OptionType(ot),
+                key=InstrumentKey.option(u, exp, k, OptionType(ot)),
+                bid=None,
+                ask=None,
+                ltp=None,
+                volume=None,
+                oi=oi,
+            )
+            for k in range(23850, 24200, 50)
+            for ot in ("CE", "PE")
+        )
+        return ChainSnapshot(
+            underlying=u, expiry=exp, taken_at=ts, spot=Decimal("24000"), india_vix=None, rows=rows
+        )
+
+    month_end, next_month = dt.date(2026, 12, 29), dt.date(2027, 1, 26)
+    ts = ist(month_end, 10, 0)
+    store_snapshot(migrated_engine, snap("BANKNIFTY", month_end, 7, ts))
+    store_snapshot(migrated_engine, snap("BANKNIFTY", next_month, 9, ts + dt.timedelta(seconds=1)))
+    bn = load_chain_points(migrated_engine, "BANKNIFTY", month_end, month_end, "next_weekly")
+    assert {p.put_oi[24000.0] for p in bn} == {7} and all(p.expiry_day for p in bn)
+
+    tue, nxt = dt.date(2026, 12, 15), dt.date(2026, 12, 22)
+    store_snapshot(migrated_engine, snap("NIFTY", tue, 5, ist(dt.date(2026, 12, 14), 10, 0)))
+    store_snapshot(migrated_engine, snap("NIFTY", nxt, 6, ist(tue, 10, 0)))  # expiring one failed
+    pts = load_chain_points(migrated_engine, "NIFTY", tue, tue)
+    assert len(pts) == 1 and pts[0].expiry == nxt and pts[0].expiry_day
+    wed = load_chain_points(migrated_engine, "NIFTY", dt.date(2026, 12, 16), dt.date(2026, 12, 16))
+    assert wed == []
 
 
 def test_weekly_loss_breaker(tmp_path: Path) -> None:
