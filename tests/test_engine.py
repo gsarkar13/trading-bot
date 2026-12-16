@@ -6,6 +6,7 @@ import asyncio
 import datetime as dt
 from pathlib import Path
 
+import pytest
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
@@ -347,3 +348,41 @@ def test_a_trailed_stop_applies_from_the_next_candle(
         assert not h.engine.positions or all(p.exit_sent for p in h.engine.positions.values())
 
     asyncio.run(go())
+
+
+def test_todays_chain_read_uses_the_time_index(migrated_engine: Engine) -> None:
+    """D146: with only (underlying, expiry) to go by, SQLite read every snapshot of the
+    underlying ever recorded and sorted them, twice a minute (20 s stalls on the server)."""
+    from sqlalchemy import text
+
+    q = (
+        "EXPLAIN QUERY PLAN SELECT snapshot_id, taken_at, expiry, spot, strike, option_type, "
+        "oi, ltp FROM option_chain_snapshots WHERE underlying = :u AND taken_at >= :a "
+        "AND taken_at < :b ORDER BY taken_at"
+    )
+    with migrated_engine.connect() as c:
+        plan = " ".join(str(r[3]) for r in c.execute(text(q), {"u": "NIFTY", "a": "x", "b": "y"}))
+    assert "ix_option_chain_snapshots_underlying_taken_at" in plan
+    assert "TEMP B-TREE" not in plan  # no sort of the whole history
+
+
+def test_oi_pulse_and_chain_strategies_share_one_read_a_minute(
+    migrated_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.engine import history as hist
+
+    calls: list[dt.date] = []
+
+    def fake(engine: object, u: str, a: dt.date, b: dt.date, policy: str) -> list[object]:
+        calls.append(a)
+        return []
+
+    monkeypatch.setattr(hist, "load_chain_points", fake)
+    h = hist.DbHistory(PlatformConfig(), migrated_engine)
+    t = ist(10, 0)
+    h.oi_pulse("NIFTY", t)
+    h.chain_series("NIFTY", t)  # the same minute: no second read
+    assert len(calls) == 1
+    h.oi_pulse("NIFTY", t + dt.timedelta(minutes=1))
+    h.chain_series("NIFTY", t + dt.timedelta(minutes=1))
+    assert len(calls) == 2  # one read per minute, not two

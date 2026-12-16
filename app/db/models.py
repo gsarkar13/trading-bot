@@ -148,8 +148,12 @@ class OptionChainSnapshot(Base):
     iv: Mapped[Decimal | None] = mapped_column(ExactDecimal)  # percent, as Fyers sends it
     delta: Mapped[Decimal | None] = mapped_column(ExactDecimal)
     source: Mapped[str] = mapped_column(String(20))
-    # D134: the expiry-day flag of chain points looks contracts up by expiry
-    __table_args__ = (Index("ix_option_chain_snapshots_underlying_expiry", "underlying", "expiry"),)
+    # D134: the expiry-day flag of chain points looks contracts up by expiry; D146: the
+    # engine reads today's snapshots of an underlying every minute
+    __table_args__ = (
+        Index("ix_option_chain_snapshots_underlying_expiry", "underlying", "expiry"),
+        Index("ix_option_chain_snapshots_underlying_taken_at", "underlying", "taken_at"),
+    )
 
 
 # ============================================================ strategies and config

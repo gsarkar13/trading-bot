@@ -20,7 +20,7 @@ from app.research.contracts import ExpiryCalendar, load_specs
 from app.research.dataset import Dataset, load_chain_points, load_dataset
 from app.strategies.base import MarketView, OIPulse
 from app.strategies.chain_features import ChainSeries
-from app.strategies.oi import OIPulseTracker
+from app.strategies.oi import ChainPoint, OIPulseTracker
 
 
 def _s1(cfg: PlatformConfig) -> Ema200HammerParams:
@@ -92,7 +92,7 @@ class DbHistory:
         self._trackers: dict[str, OIPulseTracker] = {}
         self._seen: dict[str, set[str]] = {}
         self._chains: dict[str, tuple[dt.date, ChainSeries]] = {}
-        self._chain_loaded: dict[str, dt.datetime] = {}
+        self._points: dict[str, tuple[dt.date, dt.datetime, list[ChainPoint]]] = {}
         self._reset: dict[str, set[dt.date]] = {}
         if ds is not None and today is not None:
             specs = load_specs(REPO_ROOT / "config" / "contracts.yaml")
@@ -127,12 +127,22 @@ class DbHistory:
             self._seen[u] = set()
         return t
 
+    def _today(self, underlying: str, now: dt.datetime) -> list[ChainPoint]:
+        """Today's snapshots of the traded contract, read at most once per 50 seconds and
+        shared by the OI pulse and the chain strategies (D146: both used to read the whole
+        day separately every minute)."""
+        d = to_ist(now).date()
+        got = self._points.get(underlying)
+        if got is None or got[0] != d or now - got[1] >= dt.timedelta(seconds=50):
+            pts = load_chain_points(
+                self.engine, underlying, d, d, self.cfg.contracts.nifty_expiry_day
+            )
+            got = self._points[underlying] = (d, now, pts)
+        return got[2]
+
     def oi_pulse(self, underlying: str, now: dt.datetime) -> OIPulse | None:
         t = self._tracker(underlying)
-        d = to_ist(now).date()
-        for p in load_chain_points(
-            self.engine, underlying, d, d, self.cfg.contracts.nifty_expiry_day
-        ):
+        for p in self._today(underlying, now):
             sid = p.taken_at.isoformat()
             if sid not in self._seen[underlying]:
                 self._seen[underlying].add(sid)
@@ -140,19 +150,14 @@ class DbHistory:
         return t.pulse_at(now)
 
     def chain_series(self, underlying: str, now: dt.datetime) -> ChainSeries:
-        """Today's snapshots of the traded contract (next week's on its expiry day, D134),
-        read again at most once a minute."""
+        """Today's snapshots of the traded contract (next week's on its expiry day, D134)."""
         d = to_ist(now).date()
         cur = self._chains.get(underlying)
         if cur is None or cur[0] != d:
             cur = self._chains[underlying] = (d, ChainSeries())
-            self._chain_loaded.pop(underlying, None)
-        last = self._chain_loaded.get(underlying)
-        if last is None or now - last >= dt.timedelta(seconds=50):
-            self._chain_loaded[underlying] = now
-            for p in load_chain_points(
-                self.engine, underlying, d, d, self.cfg.contracts.nifty_expiry_day
-            ):
+        last = cur[1].last_at
+        for p in self._today(underlying, now):
+            if last is None or p.taken_at > last:
                 cur[1].add(p)
         return cur[1]
 

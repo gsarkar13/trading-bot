@@ -224,6 +224,11 @@ class ChainSeries:
                 return c
         return None
 
+    @property
+    def last_at(self) -> dt.datetime | None:
+        """Time of the newest snapshot held (None when empty)."""
+        return self._times[-1] if self._times else None
+
     def __len__(self) -> int:
         return len(self._chains)
 
