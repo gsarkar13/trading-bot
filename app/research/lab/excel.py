@@ -170,7 +170,8 @@ def _rest(wb: Any, rank: list[StratResult], meta: dict[str, Any]) -> None:
         ("Older period (in-sample)", str(meta.get("in_sample"))),
         (
             "Unseen period (out-of-sample)",
-            f"{meta.get('out_of_sample')} - from {meta.get('out_of_sample_from')}, fixed before any data was studied (D39).",
+            f"{meta.get('out_of_sample')} - from {meta.get('out_of_sample_from')}, "
+            f"{meta.get('out_of_sample_note', 'fixed before any data was studied (D39)')}.",
         ),
         (
             "How it is ranked",

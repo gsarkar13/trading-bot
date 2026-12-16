@@ -251,3 +251,26 @@ def test_volume_source_is_chosen_per_day_and_gaps_stay_unknown() -> None:
     assert t2[0].futures_bar is not None and t2[27].futures_bar is None
     assert t2[0].volume_series_reset and w3[0].volume_series_reset  # source changed
     assert all(v.option_volume == 700 for v in w3) and not mon[0].volume_series_reset
+
+
+def test_lab_run_takes_an_unseen_start(monkeypatch: object) -> None:
+    import pytest
+
+    from app.tools import lab
+
+    seen: dict[str, object] = {}
+
+    def fake_run(*args: object) -> dict[str, object]:
+        seen["args"] = args
+        raise SystemExit(0)
+
+    mp = pytest.MonkeyPatch()
+    mp.setattr(lab, "run", fake_run)
+    try:
+        with pytest.raises(SystemExit):
+            lab.main(
+                ["run", "--ids", "chain", "--from", "2021-11-17", "--unseen-from", "2025-07-01"]
+            )
+    finally:
+        mp.undo()
+    assert seen["args"][-1] == dt.date(2025, 7, 1)  # type: ignore[index]

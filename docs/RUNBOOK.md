@@ -329,7 +329,7 @@ Edit `config/calendar/events.yaml` (date, name, optional from/to IST), then
    once, on the server outside market hours: `sudo algo-tool vix_import` (India VIX days
    before Nov 2022, checked against Fyers first; it refreshes the nightly copy). Then on the
    laptop: `deploy\windows_research_nightly.bat && .venv\Scripts\python -m app.tools.lab run
-   --ids all --from 2021-11-17 --half-spread 0.28` (about an hour; `--ids chain` for the
+   --ids all --from 2021-11-17 --half-spread 0.28 --unseen-from 2025-07-01` (about an hour; `--ids chain` for the
    chain strategies only). Results: the laptop app's Backtest tab and
    `reports\lab\lab_..._hs0.28_....xlsx`; its "Data" sheet says what the run had (futures
    volume vs the options' stand-in, VIX days, expiry days with next week's prices).
