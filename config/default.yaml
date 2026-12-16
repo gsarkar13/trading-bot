@@ -139,10 +139,10 @@ strategies:
     requested_mode: PAPER
     allow_semi: false
     params: {}          # defaults from ChainCwrite2LotTrailParams
-  # Combined chain score (D144): calls when all chain signals together are in the top 10%
-  # (the study's weights, config/models/chain_score.json). 1-lot form rides the
-  # average-price exit; the 2-lot form is two linked strategies (switch BOTH on): lot 1
-  # books at 1.5R, lot 2 moves its stop to entry at 1.5R and rides. No model file = no trades.
+  # Combined chain score (D144, D148): calls when all chain signals together are in the top
+  # 5% (the study's weights, config/models/chain_score.json), riding an ATR trailing stop.
+  # The 2-lot form is two linked strategies (switch BOTH on): lot 1 books at 2R, lot 2
+  # moves its stop to entry at 2R and rides. No model file = no trades.
   - id: chain_score_ce
     active: false
     requested_mode: PAPER

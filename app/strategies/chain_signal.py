@@ -363,7 +363,7 @@ class ChainScore(ChainSignal):
 
 @register
 class ChainScoreCe(ChainScore):
-    """1 lot, rides the average-price exit (the study's best 1-lot form)."""
+    """1 lot, rides the ATR trailing stop (the study's best 1-lot form, D148)."""
 
     id: ClassVar[str] = "chain_score_ce"
     params_model: ClassVar[type[BaseModel]] = ChainScoreParams
@@ -371,7 +371,7 @@ class ChainScoreCe(ChainScore):
 
 @register
 class ChainScore2LotBook(ChainScore):
-    """2-lot form, lot 1: books at 1.5R (with chain_score_2lot_trail = vwap+half1.5R)."""
+    """2-lot form, lot 1: books at 2R (with chain_score_2lot_trail = atr+half2R, D148)."""
 
     id: ClassVar[str] = "chain_score_2lot_book"
     params_model: ClassVar[type[BaseModel]] = ChainScore2LotBookParams
@@ -379,7 +379,7 @@ class ChainScore2LotBook(ChainScore):
 
 @register
 class ChainScore2LotTrail(ChainScore):
-    """2-lot form, lot 2: stop to entry at 1.5R, then rides the average-price exit."""
+    """2-lot form, lot 2: stop to entry at 2R, then rides the ATR trailing stop."""
 
     id: ClassVar[str] = "chain_score_2lot_trail"
     params_model: ClassVar[type[BaseModel]] = ChainScore2LotTrailParams
