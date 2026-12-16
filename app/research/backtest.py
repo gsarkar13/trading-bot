@@ -162,8 +162,11 @@ def build_views(
     D145 (5-year backtests): `history_chain` (`app.research.history_chain.HistoryChains`)
     serves the chain and the OI pulse from the option history instead of the recorded
     snapshots, as the studies read it; `option_volume` (epoch second -> traded volume of
-    the near-the-money options) stands in where no futures candle exists (before Dec
-    2025), with the volume lookback restarted where the source changes.
+    the near-the-money options) stands in on days without futures candles (before Dec
+    2025). The source is chosen per DAY (options when fewer than half its minutes have a
+    futures candle; that day's few futures candles are then left out), so no day mixes
+    the two; the volume lookback restarts where the source changes, and a minute the
+    option history lacks stays unknown (None), not 0.
     """
     tracker = OIPulseTracker(oi_window_min, oi_k, max_chain_age_s)
     for p in u.chain_points:
@@ -175,6 +178,16 @@ def build_views(
         chain = history_chain
     day_tracker: OIPulseTracker | None = None
     vol_src: str | None = None
+    options_days: set[dt.date] = set()
+    if option_volume is not None:
+        n_bars: Counter[dt.date] = Counter()
+        n_fut: Counter[dt.date] = Counter()
+        for x in u.bars:
+            xd = to_ist(x.ts).date()
+            n_bars[xd] += 1
+            if x.ts in u.futures:
+                n_fut[xd] += 1
+        options_days = {xd for xd, n in n_bars.items() if n_fut[xd] < 0.5 * n}
     reset_days = roll_reset_days(u.trading_days, cal, roll_days)
     out: list[tuple[MarketView, bool]] = []
     prev: Bar | None = None
@@ -186,13 +199,14 @@ def build_views(
         if new_session and vix_prior is not None:
             vix = vix_prior(d)  # D144: yesterday's India VIX close, as live
         reset = new_session and d in reset_days
-        fut = u.futures.get(b.ts)
+        on_options = d in options_days
+        fut = None if on_options else u.futures.get(b.ts)
         if new_session and history_chain is not None:
             day_tracker = OIPulseTracker(oi_window_min, oi_k, max_chain_age_s)
             for p in history_chain.points(d):
                 day_tracker.add(p)
         if new_session and option_volume is not None:
-            src = "futures" if fut is not None else "options"
+            src = "options" if on_options else "futures"
             reset = reset or (vol_src is not None and src != vol_src)
             vol_src = src
         gap = not new_session and prev is not None and b.ts - prev.ts != M
@@ -208,11 +222,7 @@ def build_views(
                     now=now,
                     bar=b,
                     futures_bar=fut,
-                    option_volume=(
-                        None
-                        if option_volume is None
-                        else int(option_volume.get(int(b.ts.timestamp()), 0))
-                    ),
+                    option_volume=_option_volume(option_volume, b.ts) if on_options else None,
                     prior_day=u.prior_day(d),
                     oi_pulse=pulse,
                     volume_series_reset=reset,
@@ -225,6 +235,14 @@ def build_views(
         )
         prev, prev_day = b, d
     return out
+
+
+def _option_volume(volume: dict[int, float] | None, ts: dt.datetime) -> int | None:
+    """The options' traded volume that minute; None (unknown) when the history lacks it."""
+    if volume is None:
+        return None
+    v = volume.get(int(ts.timestamp()))
+    return None if v is None else int(v)
 
 
 def _dhan_store(cfg: PlatformConfig) -> Any:

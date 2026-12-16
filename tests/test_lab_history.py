@@ -220,3 +220,34 @@ def test_single_minute_reads_equal_whole_day_reads(tmp_path: Path) -> None:
     assert one.at(ist(MON, 9, 15)) is None  # nothing has closed yet
     one.close()
     day.close()
+
+
+def test_volume_source_is_chosen_per_day_and_gaps_stay_unknown() -> None:
+    """Codex on PR #96: no day mixes futures and options volume, and a minute the option
+    history lacks is unknown (None), not 0."""
+    from app.config.loader import REPO_ROOT
+    from app.research.backtest import build_views
+    from app.research.contracts import ExpiryCalendar, load_specs
+    from app.research.dataset import UnderlyingData
+
+    tue, wed = MON + dt.timedelta(days=1), MON + dt.timedelta(days=2)
+    bars = [
+        Bar(ist(d, 9, 15 + j).astimezone(dt.UTC), 21500, 21505, 21495, 21500)
+        for d in (MON, tue, wed)
+        for j in range(30)
+    ]
+    by_day = {d: [b for b in bars if to_ist(b.ts).date() == d] for d in (MON, tue, wed)}
+    fut = {b.ts: b for b in by_day[MON][:10]}  # Monday: 10 of 30 minutes -> options day
+    fut |= {b.ts: b for b in by_day[tue][:25]}  # Tuesday: 25 of 30 -> futures day
+    vol = {int(b.ts.timestamp()): 700.0 for b in bars}
+    del vol[int(by_day[MON][12].ts.timestamp())]  # one minute missing in the history
+    u = UnderlyingData("NIFTY", bars, fut, {}, [MON, tue, wed], [])
+    spec = load_specs(REPO_ROOT / "config" / "contracts.yaml")["NIFTY"]
+    vs = [v for v, _ in build_views(u, ExpiryCalendar(spec, [MON]), 15, 1, 120, option_volume=vol)]
+    mon, t2, w3 = vs[:30], vs[30:60], vs[60:]
+    assert all(v.futures_bar is None for v in mon)  # its few futures candles left out
+    assert mon[0].option_volume == 700 and mon[12].option_volume is None
+    assert all(v.option_volume is None for v in t2)  # futures day: no stand-in at all
+    assert t2[0].futures_bar is not None and t2[27].futures_bar is None
+    assert t2[0].volume_series_reset and w3[0].volume_series_reset  # source changed
+    assert all(v.option_volume == 700 for v in w3) and not mon[0].volume_series_reset
