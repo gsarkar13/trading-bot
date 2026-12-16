@@ -347,7 +347,9 @@ class FlattradeBroker(BaseExecutionBroker):
         out = []
         for h in d if isinstance(d, list) else []:
             syms = h.get("exch_tsym") or []
-            nse = next((x for x in syms if x.get("exch") == "NSE"), syms[0] if syms else {})
+            nse: dict[str, Any] = next(
+                (x for x in syms if x.get("exch") == "NSE"), syms[0] if syms else {}
+            )
             tsym = str(nse.get("tsym") or "")
             out.append(
                 BrokerHolding(
