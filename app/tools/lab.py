@@ -11,9 +11,9 @@
     python -m app.tools.lab run --ids all --source flattrade   (only Flattrade's candles, D105;
                                                        `fyers` likewise; default: both brokers)
     python -m app.tools.lab run --ids chain        (the option-chain strategies, D145)
-    python -m app.tools.lab run --ids all --from 2021-11-17 --half-spread 0.28
-                                                      (5 years on the laptop at the measured
-                                                       spread, D143/D145)
+    python -m app.tools.lab run --ids all --from 2021-11-17 --half-spread 0.28 \
+        --unseen-from 2025-07-01                     (5 years on the laptop at the measured
+                                                       spread, unseen from Jul 2025, D147)
 
 With the trusted 5-year option history (server, laptop) the chain and OI come from it, the
 options' volume stands in before futures candles exist (Dec 2025), and with the Day0 store
@@ -88,6 +88,7 @@ def run(
     job: str = "",
     source: str = "all",
     half_spread: float | None = None,
+    unseen_from: dt.date | None = None,
 ) -> dict[str, Any]:
     from app.db.session import make_engine
     from app.research.dataset import BROKER_SOURCES
@@ -127,12 +128,16 @@ def run(
         state="running", job=job, done=0, total=len(defs), current="loading data", started=started
     )
     engine = make_engine(cfg.database.url, cfg.database.sqlite_busy_timeout_ms)
-    results, meta = run_lab(engine, cfg, defs, a, b, progress, BROKER_SOURCES[source], half_spread)
+    results, meta = run_lab(
+        engine, cfg, defs, a, b, progress, BROKER_SOURCES[source], half_spread, unseen_from
+    )
     meta["source"] = source
     stamp = dt.datetime.now(IST).strftime("%Y%m%d_%H%M")
     tag = "" if source == "all" else f"_{source}"
     if half_spread is not None:
         tag += f"_hs{half_spread:g}"
+    if unseen_from is not None:
+        tag += f"_unseen{unseen_from:%Y%m}"
     xlsx = OUT / f"lab_{meta['from']}_{meta['to']}{tag}_{stamp}.xlsx"
     write_report(xlsx, results, meta)
     summ = {
@@ -200,6 +205,13 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--to", dest="b", type=dt.date.fromisoformat, default=None)
     r.add_argument("--job", default="")
     r.add_argument("--source", choices=("all", "fyers", "flattrade"), default="all")
+    r.add_argument(
+        "--unseen-from",
+        type=dt.date.fromisoformat,
+        default=None,
+        help="start of the unseen (out-of-sample) period for this run; default: config "
+        "(5-year runs: 2025-07-01, as the studies, D147)",
+    )
     a = ap.parse_args(argv)
     if a.cmd == "run" and a.half_spread is not None and a.half_spread < 0:
         ap.error("--half-spread must be 0 or more")
@@ -218,6 +230,7 @@ def main(argv: list[str] | None = None) -> int:
             a.job,
             a.source,
             a.half_spread,
+            a.unseen_from,
         )
     except Exception as e:
         write_status(state="failed", job=a.job, error=f"{type(e).__name__}: {e}")

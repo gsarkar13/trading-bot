@@ -171,10 +171,12 @@ def run_lab(
     progress: Callable[[int, int, str], None] = lambda i, n, s: None,
     sources: tuple[str, ...] | None = None,
     half_spread: float | None = None,
+    unseen_from: dt.date | None = None,
 ) -> tuple[list[StratResult], dict[str, Any]]:
     from app.research.dataset import SOURCES
 
-    oos_cfg = cfg.research.out_of_sample_from
+    # D147: a 5-year run may start its unseen period earlier than the configured date
+    oos_cfg = unseen_from or cfg.research.out_of_sample_from
     ds = load_dataset(
         engine,
         ("NIFTY",),
@@ -251,6 +253,11 @@ def run_lab(
         if oos_days
         else "none",
         "out_of_sample_from": str(oos_from),
+        "out_of_sample_note": (
+            "set for this run (--unseen-from, D147)"
+            if unseen_from is not None
+            else "fixed before any data was studied (D39)"
+        ),
         "risk": cfg.risk.model_dump(mode="json"),
         "time_guards": cfg.time_guards.model_dump(mode="json"),
         "pricing_notes": dict(pricer.notes),
