@@ -368,29 +368,29 @@ SEED_ROWS: tuple[SeedRow, ...] = (
     SeedRow(
         33,
         "chain_score_ce",
-        "Option chain score: calls when all chain signals agree (top 10%), average-price exit",
+        "Option chain score: calls when all chain signals agree (top 5%), ATR trailing stop",
         Segment.OPTIONS,
         ("NIFTY",),
         StrategyStage.PAPER,
         CodeStatus.IMPLEMENTED,
-        "D143/D144: beat 20/20 luck runs at the measured spread (0.28/side): 460 trades "
-        "2021-26, Rs 368/trade, 40% win, PF 1.45, test Rs 194; every year positive",
+        "D148 (real VIX 2021-22): beat 20/20 luck runs at 0.28/side: 280 trades 2021-26, "
+        "Rs 354/trade, 40% win, PF 1.45, test (Jul 2025-) Rs 289 on 101; every year positive",
     ),
     SeedRow(
         34,
         "chain_score_2lot_book",
-        "Option chain score 2-lot, lot 1: same entry, books at 1.5R",
+        "Option chain score 2-lot, lot 1: same entry, books at 2R",
         Segment.OPTIONS,
         ("NIFTY",),
         StrategyStage.PAPER,
         CodeStatus.IMPLEMENTED,
-        "D144: with chain_score_2lot_trail = the study's 2-lot setup (vwap+half1.5R): 460 "
-        "trades, Rs 302/lot/trade, 47% win, PF 1.40, test Rs 264; switch both on for 2 lots",
+        "D148: with chain_score_2lot_trail = the study's 2-lot setup (atr+half2R): 280 "
+        "trades, Rs 330/lot/trade, 40% win, PF 1.42, test Rs 247; switch both on for 2 lots",
     ),
     SeedRow(
         35,
         "chain_score_2lot_trail",
-        "Option chain score 2-lot, lot 2: same entry, stop to entry at 1.5R, rides",
+        "Option chain score 2-lot, lot 2: same entry, stop to entry at 2R, rides",
         Segment.OPTIONS,
         ("NIFTY",),
         StrategyStage.PAPER,

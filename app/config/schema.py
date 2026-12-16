@@ -448,22 +448,23 @@ class ChainScoreParams(ChainSignalParams):
     study's model file (`mine --score` writes reports/miner/score_model.json)."""
 
     when: tuple[str, ...] = ()
-    exit: str = "vwap"
+    # D148: with the real 2021-22 VIX the survivor is the top 5% with the ATR trail
+    exit: str = "atr"
     days: tuple[str, ...] = ("Day0", "Day1", "Day2", "Day3", "Day4")
     model_file: str = "config/models/chain_score.json"
-    top: Literal[5, 10, 20] = 10
+    top: Literal[5, 10, 20] = 5
 
 
 class ChainScore2LotBookParams(ChainScoreParams):
-    """2-lot form, lot 1 (the study's vwap+half1.5R): also books at 1.5R."""
+    """2-lot form, lot 1 (the study's atr+half2R, D148): also books at 2R."""
 
-    target_r: Annotated[float, Field(gt=0)] | None = 1.5
+    target_r: Annotated[float, Field(gt=0)] | None = 2.0
 
 
 class ChainScore2LotTrailParams(ChainScoreParams):
-    """2-lot form, lot 2: at 1.5R its stop moves to the entry price and it rides."""
+    """2-lot form, lot 2: at 2R its stop moves to the entry price and it rides (D148)."""
 
-    breakeven_at_r: Annotated[float, Field(gt=0)] | None = 1.5
+    breakeven_at_r: Annotated[float, Field(gt=0)] | None = 2.0
 
 
 # Params model for each implemented strategy id. Placeholders have none.

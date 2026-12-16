@@ -107,7 +107,7 @@ def test_signals_when_the_score_reaches_the_top_cut(tmp_path: Path) -> None:
     path = _model(tmp_path, W, cut10=7.0)
     rich = series(DAY, EXP, put_vol=0.19)  # skew_hi
     vs = views(WARM, None) + views([DAY], rich)
-    p = ChainScoreCe(ChainScoreParams(model_file=str(path)), "h")
+    p = ChainScoreCe(ChainScoreParams(model_file=str(path), top=10, exit="vwap"), "h")
     sigs = run(p, _with_vix(vs, 20.0))  # 5 + 1 + 2 + 0.5 = 8.5 >= 7
     assert len(sigs) == 1
     at, s = sigs[0]
@@ -117,10 +117,10 @@ def test_signals_when_the_score_reaches_the_top_cut(tmp_path: Path) -> None:
     assert {"skew_hi", "Day1", "vix_high", "t_0945_1100"} <= set(ck["score_tags"])
     assert ck["model_sha"] == cf.load_score_model(path).sha
     # low VIX: 6.5 < 7 -> nothing; no skew: 3.5 -> nothing
-    p2 = ChainScoreCe(ChainScoreParams(model_file=str(path)), "h")
+    p2 = ChainScoreCe(ChainScoreParams(model_file=str(path), top=10, exit="vwap"), "h")
     assert run(p2, _with_vix(vs, 12.0)) == []
     flat = views(WARM, None) + views([DAY], series(DAY, EXP, put_vol=0.14))
-    p3 = ChainScoreCe(ChainScoreParams(model_file=str(path)), "h")
+    p3 = ChainScoreCe(ChainScoreParams(model_file=str(path), top=10, exit="vwap"), "h")
     assert run(p3, _with_vix(flat, 20.0)) == []
 
 
@@ -135,15 +135,16 @@ def test_two_lot_pair_shares_the_entry(tmp_path: Path) -> None:
     path = _model(tmp_path, W, cut10=7.0)
     rich = series(DAY, EXP, put_vol=0.19)
     vs = _with_vix(views(WARM, None) + views([DAY], rich), 20.0)
-    book = ChainScore2LotBook(ChainScore2LotBookParams(model_file=str(path)), "h")
-    trail = ChainScore2LotTrail(ChainScore2LotTrailParams(model_file=str(path)), "h")
+    book = ChainScore2LotBook(ChainScore2LotBookParams(model_file=str(path), top=10), "h")
+    trail = ChainScore2LotTrail(ChainScore2LotTrailParams(model_file=str(path), top=10), "h")
     (at_b, s_b), (at_t, s_t) = run(book, vs)[0], run(trail, vs)[0]
     assert at_b == at_t and s_b.stop_underlying == s_t.stop_underlying  # type: ignore[attr-defined]
     risk = float(s_b.reference_price - s_b.stop_underlying)  # type: ignore[attr-defined]
     target = float(s_b.target_underlying - s_b.reference_price)  # type: ignore[attr-defined]
-    assert target == pytest.approx(1.5 * risk, abs=0.02)
+    assert target == pytest.approx(2.0 * risk, abs=0.02)
     assert s_t.target_underlying is None  # type: ignore[attr-defined]
-    assert ChainScore2LotTrailParams().breakeven_at_r == 1.5
+    assert ChainScore2LotTrailParams().breakeven_at_r == 2.0
+    assert (ChainScoreParams().top, ChainScoreParams().exit) == (5, "atr")  # D148
     assert ChainScoreParams().days == ("Day0", "Day1", "Day2", "Day3", "Day4")
 
 
@@ -191,9 +192,11 @@ def test_committed_model_covers_every_tag_the_strategy_can_see() -> None:
     assert set(m.chain_cuts) == set(feats)
     tags = {f"{n}_{b}" for n in feats for b in ("lo", "mid", "hi")}
     tags |= {"t_0945_1100", "t_1100_1300", "t_1300_1430"}
-    tags |= {"vix_na", "vix_low", "vix_mid", "vix_high"}
+    tags |= {"vix_low", "vix_mid", "vix_high"}
     tags |= {f"Day{i}" for i in range(5)}
-    assert set(m.weights["CE"]) == tags and set(m.weights["PE"]) == tags
+    # vix_na only exists while some fitted day had no VIX (none since D145/D148)
+    for side in ("CE", "PE"):
+        assert set(m.weights[side]) - {"vix_na"} == tags
     assert m.discovery_end == "2024-06-30" and set(m.cuts["CE"]) == {5, 10, 20}
 
 
