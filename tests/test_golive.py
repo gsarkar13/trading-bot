@@ -191,3 +191,16 @@ def test_enable_refuses_in_market_hours(migrated_engine: Engine) -> None:
     said: list[str] = []
     rc = golive.enable(load_config(), migrated_engine, ist(11, 0), lambda _p: "", said.append)
     assert rc == 1 and "market hours" in said[0]
+
+
+def test_a_strategy_outside_the_live_list_stays_paper(
+    migrated_engine: Engine, tmp_path: Path
+) -> None:
+    h, live = live_harness(migrated_engine, tmp_path, real_risk())
+    h.engine.cfg = h.cfg.model_copy(
+        update={"modes": ModesConfig(global_ceiling=Mode.LIVE, live_strategies=("other",))}
+    )
+    assert run_one(h, live) == "OPENED PAPER PAPER"
+    slot = h.engine.slots[0]
+    _mode, why = h.engine._mode_for(slot, h.engine._row(slot.id), track=False)
+    assert "not in modes.live_strategies" in why
