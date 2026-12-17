@@ -99,6 +99,10 @@ class RiskConfig(_Strict):
     # config/default.yaml sets 20% (₹2 lakh x 20% = ₹40,000).
     strategy_capital_pct: Pct = 40
     cooldown_minutes_after_exit: Annotated[int, Field(ge=0)] = 10
+    # Cumulative stop for the book (D149): realized + open loss since the book started
+    # (or since the last typed reset). Tripped, it blocks new entries until a reset; it
+    # never resets by itself. None = off.
+    max_total_loss_inr: Decimal | None = None
     max_backstop_loss_multiple_of_risk: NonNegFloat = Field(
         default=1.5,
         description=(
@@ -167,6 +171,8 @@ class ExecutionMechanics(_Strict):
 
 class ModesConfig(_Strict):
     global_ceiling: Mode = Mode.PAPER
+    # Strategies `golive --enable` switches to LIVE (D149); the rest stay as they are.
+    live_strategies: tuple[str, ...] = ()
     semi_task_protective_stop_timeout_s: PosInt = 120
     semi_skip_mute_minutes: PosInt = 30
 
@@ -699,6 +705,8 @@ class PlatformConfig(_Strict):
     schema_version: Literal[1] = 1
     instance: InstanceConfig = InstanceConfig()
     risk: RiskConfig = RiskConfig()
+    # Limits for the REAL (real-money) book only (D149). None = the REAL book uses `risk`.
+    risk_real: RiskConfig | None = None
     time_guards: TimeGuards = TimeGuards()
     freshness: FreshnessGuards = FreshnessGuards()
     rate_limits: RateLimits = RateLimits()
@@ -716,6 +724,12 @@ class PlatformConfig(_Strict):
     dashboard: DashboardConfig = DashboardConfig()
     research: ResearchConfig = ResearchConfig()
     strategies: tuple[StrategyEntry, ...] = ()
+
+    def risk_for(self, book: str) -> RiskConfig:
+        """The REAL book has its own, smaller limits when `risk_real` is set (D149)."""
+        if book == "REAL" and self.risk_real is not None:
+            return self.risk_real
+        return self.risk
 
     @model_validator(mode="after")
     def _semantic_checks(self) -> PlatformConfig:
@@ -741,6 +755,10 @@ class PlatformConfig(_Strict):
             # requests for strategies that disallow it.
             if s.requested_mode is Mode.SEMI and not s.allow_semi:
                 raise ValueError(f"strategy {s.id}: SEMI requested but allow_semi=false")
+        configured = {s.id for s in self.strategies}
+        for sid in self.modes.live_strategies:
+            if sid not in configured:
+                raise ValueError(f"modes.live_strategies: {sid!r} is not a configured strategy")
         if self.risk.segment_allocation.enabled:
             alloc = self.risk.segment_allocation
             if alloc.options_inr + alloc.stock_inr > self.risk.capital_inr:

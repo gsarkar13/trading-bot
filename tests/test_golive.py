@@ -1,0 +1,193 @@
+"""Go-live (D149): the real book's own limits, the total-loss stop and the golive tool."""
+
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from sqlalchemy import Engine, select, update
+from sqlalchemy.orm import Session
+
+from app.brokers.paper import Depth, PaperBroker, PaperConfig
+from app.config.loader import load_config
+from app.config.schema import (
+    InstanceConfig,
+    LossLimit,
+    ModesConfig,
+    PlatformConfig,
+    RiskConfig,
+    StrategyEntry,
+)
+from app.core.types import InstanceRole, Mode
+from app.db.models import StrategyRow
+from app.db.seed import sync_strategies_table
+from app.engine.risk import Breakers
+from app.tools import golive
+from tests.engine_harness import OPT, Clock, Harness, activate, ist, smap
+
+D = Decimal
+SIG = ("LONG_CE", 24000, 23985, 24030)
+WIDE = LossLimit(pct_of_capital=100)
+
+
+def real_risk(**kw: object) -> RiskConfig:
+    base: dict[str, object] = {
+        "capital_inr": D("50000"),
+        "daily_loss": WIDE,
+        "weekly_loss": WIDE,
+        "monthly_loss": WIDE,
+        "max_total_loss_inr": D("10000"),
+        "max_trades_per_day": 4,
+        "max_consecutive_losses": 99,
+        "risk_per_trade_inr": D("4000"),
+        "max_concurrent_positions": 2,
+        "positions_per_underlying": "one_per_strategy",
+        "max_premium_pct_of_capital": 60,
+        "strategy_capital_pct": 40,
+    }
+    return RiskConfig.model_validate(base | kw)
+
+
+# ---------------------------------------------------------------- total stop
+def test_total_stop_spans_months_and_needs_a_typed_reset(migrated_engine: Engine) -> None:
+    b = Breakers(migrated_engine, real_risk(), "REAL", "AWS1")
+    days = [dt.date(2026, 11, 20), dt.date(2026, 12, 3), dt.date(2027, 1, 5)]
+    for d in days[:2]:
+        b.record_close(ist(11, 0, d=d), D("-4000"))
+    assert not b.check(ist(11, 1, d=days[1])).tripped  # -8,000: still allowed
+    st = b.check(ist(11, 1, d=days[1]), unrealized=D("-2500"))  # open loss counts too
+    assert st.tripped and "total loss" in st.reasons[0]
+    later = ist(10, 0, d=days[2])  # next month, after a restart: still stopped
+    assert Breakers(migrated_engine, real_risk(), "REAL", "AWS1").check(later).tripped
+    assert b.reset(later, Breakers.reset_phrase(later), "trader")
+    assert not b.check(later).tripped  # a fresh ₹10,000 after the review
+    b.record_close(later, D("-9000"))
+    assert not b.check(later).tripped
+
+
+def test_paper_books_have_no_total_stop(migrated_engine: Engine) -> None:
+    b = Breakers(migrated_engine, real_risk(max_total_loss_inr=None), "PAPER", "AWS1")
+    for m in (10, 11, 12):
+        b.record_close(ist(11, 0, d=dt.date(2026, m, 2)), D("-9000"))
+    assert not b.check(ist(11, 1, d=dt.date(2026, 12, 2))).tripped
+
+
+# ---------------------------------------------------------------- engine
+def live_harness(db: Engine, tmp: Path, risk_real: RiskConfig) -> tuple[Harness, PaperBroker]:
+    cfg = PlatformConfig(
+        strategies=(StrategyEntry(id="pdh_pdl_breakout", active=True),),
+        instance=InstanceConfig(
+            instance_role=InstanceRole.EXECUTION, registered_static_ip="13.200.1.1"
+        ),
+        modes=ModesConfig(global_ceiling=Mode.LIVE, live_strategies=("pdh_pdl_breakout",)),
+        risk_real=risk_real,
+    )
+    activate(db)
+    with Session(db) as s:
+        s.execute(
+            update(StrategyRow)
+            .where(StrategyRow.id == "pdh_pdl_breakout")
+            .values(requested_mode="LIVE", gate_status="overridden")
+        )
+        s.commit()
+    clock = Clock(ist(9, 59))
+    live = PaperBroker({OPT: smap().info(OPT)}, clock, PaperConfig(latency_s=0.0))
+    h = Harness(db, tmp, clock=clock, cfg=cfg, live=live)
+    h.health.static_ip_ok = h.health.exec_login = True
+    code = h.engine.arming.request(clock(), "test")
+    assert h.engine.arming.confirm(clock(), code, "test", {})
+    h.strategy.script[ist(10, 0).astimezone(dt.UTC)] = SIG
+    return h, live
+
+
+def run_one(h: Harness, live: PaperBroker) -> str:
+    async def go() -> None:
+        live.on_market(OPT, Depth(D("120.00"), D("120.50"), 650, 650, D("120.2"), h.clock()))
+        await h.minute(10, 0, 24000)
+
+    asyncio.run(go())
+    return str(h.engine.state.decisions[-1].outcome)
+
+
+def test_real_book_opens_with_its_own_limits(migrated_engine: Engine, tmp_path: Path) -> None:
+    h, live = live_harness(migrated_engine, tmp_path, real_risk())
+    assert run_one(h, live) == "OPENED REAL LIVE"
+    assert h.engine._breakers("REAL").cfg.capital_inr == D("50000")
+    assert h.engine._breakers("PAPER").cfg is h.cfg.risk
+
+
+def test_real_book_sizing_can_refuse_what_paper_allows(
+    migrated_engine: Engine, tmp_path: Path
+) -> None:
+    # ₹5,000 x 60% = ₹3,000 of premium: one lot at 120.50 is far more
+    h, live = live_harness(migrated_engine, tmp_path, real_risk(capital_inr=D("5000")))
+    out = run_one(h, live)
+    assert out.startswith("BLOCKED: real book:")
+    assert not [p for p in h.engine.positions.values() if p.book == "REAL"]
+
+
+# ---------------------------------------------------------------- config
+def test_default_config_goes_live_with_four_strategies_and_a_small_book() -> None:
+    cfg = load_config()
+    assert cfg.modes.global_ceiling is Mode.LIVE
+    assert set(cfg.modes.live_strategies) == {
+        "chain_score_ce",
+        "chain_skew_cwrite_ce",
+        "ema200_reversal_1m_avg3",
+        "supertrend_7_3_15m",
+    }
+    r = cfg.risk_for("REAL")
+    assert (r.capital_inr, r.max_lots, r.max_total_loss_inr) == (D("50000"), 1, D("10000"))
+    assert cfg.risk_for("PAPER").capital_inr == D("200000")
+
+
+def test_unknown_live_strategy_is_refused() -> None:
+    with pytest.raises(ValueError, match="live_strategies"):
+        PlatformConfig(modes=ModesConfig(live_strategies=("nope",)))
+
+
+# ---------------------------------------------------------------- golive tool
+EVENING = dt.datetime(2026, 12, 17, 19, 0, tzinfo=dt.UTC)  # 00:30 IST next day
+
+
+def seeded(db: Engine) -> None:
+    with Session(db) as s:
+        sync_strategies_table(s, EVENING)
+        s.commit()
+
+
+def test_enable_overrides_each_gate_with_the_typed_phrase(migrated_engine: Engine) -> None:
+    from app.engine.gate import override_phrase
+
+    cfg = load_config()
+    seeded(migrated_engine)
+    first = cfg.modes.live_strategies[0]
+
+    def ask(prompt: str) -> str:  # the trader skips the first one
+        sid = next(s for s in cfg.modes.live_strategies if s in prompt)
+        return "" if sid == first else override_phrase(sid, EVENING)
+
+    said: list[str] = []
+    assert golive.enable(cfg, migrated_engine, EVENING, ask, said.append) == 1
+    with Session(migrated_engine) as s:
+        rows = {r.id: r for r in s.scalars(select(StrategyRow))}
+    assert rows[first].requested_mode == "PAPER" and rows[first].gate_status == "not_run"
+    for sid in cfg.modes.live_strategies[1:]:
+        r = rows[sid]
+        assert (r.active, r.requested_mode, r.gate_status) == (True, "LIVE", "overridden")
+    lines, bad = golive.checklist(cfg, migrated_engine)
+    assert any(first in ln and "requests PAPER" in ln for ln in lines)
+    assert "this host is not the execution host" in bad  # the test config is a laptop
+    golive.disable(cfg, migrated_engine, EVENING, said.append)
+    with Session(migrated_engine) as s:
+        assert not s.scalars(select(StrategyRow).where(StrategyRow.requested_mode != "PAPER")).all()
+
+
+def test_enable_refuses_in_market_hours(migrated_engine: Engine) -> None:
+    seeded(migrated_engine)
+    said: list[str] = []
+    rc = golive.enable(load_config(), migrated_engine, ist(11, 0), lambda _p: "", said.append)
+    assert rc == 1 and "market hours" in said[0]

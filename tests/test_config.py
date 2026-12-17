@@ -52,7 +52,7 @@ def test_committed_default_loads_and_matches_section_22() -> None:
     assert cfg.telegram.login_reminder == dt.time(8, 45)
     assert cfg.routing.execution[0] == "flattrade"
     assert cfg.routing.live_ticks == ("flattrade", "fyers")  # D102: Fyers is the backup
-    assert cfg.modes.global_ceiling is Mode.PAPER
+    assert cfg.modes.global_ceiling is Mode.LIVE  # D149; restarts stay unarmed
     assert all(not s.allow_semi for s in cfg.strategies)  # SEMI off for options
     assert cfg.ai.slot1.provider == "gemini" and cfg.ai.slot2.provider == "anthropic"
     assert cfg.instance.instance_role is InstanceRole.RESEARCH  # safe default

@@ -27,6 +27,8 @@ from app.core.types import Product
 from app.db.models import EventLog, RiskState
 
 STREAK_START = dt.date(2000, 1, 1)  # the single "streak" row per book (Q7: spans days)
+# the single "total" row per book (D149): cumulative P&L since the start or the last reset
+TOTAL_START = STREAK_START
 
 
 # ---------------------------------------------------------------- time guards (inv 13)
@@ -132,6 +134,7 @@ class Breakers:
         d = to_ist(now).date()
         rows = {p: self._row(s, p, start, now) for p, start in period_starts(d).items()}
         rows["streak"] = self._row(s, "streak", STREAK_START, now)
+        rows["total"] = self._row(s, "total", TOTAL_START, now)
         return rows
 
     def auto_reset_streak(self, now: dt.datetime) -> str | None:
@@ -171,7 +174,7 @@ class Breakers:
     def record_close(self, now: dt.datetime, net_pnl: Decimal) -> None:
         with Session(self.engine) as s:
             r = self._rows(s, now)
-            for p in ("day", "week", "month"):
+            for p in ("day", "week", "month", "total"):
                 r[p].realized_pnl += net_pnl
                 r[p].updated_at = now
             st = r["streak"]
@@ -188,6 +191,8 @@ class Breakers:
             "week": _limit(self.cfg.weekly_loss, cap),
             "month": _limit(self.cfg.monthly_loss, cap),
         }
+        if self.cfg.max_total_loss_inr is not None:
+            limits["total"] = self.cfg.max_total_loss_inr
         reasons: list[str] = []
         with Session(self.engine) as s:
             r = self._rows(s, now)
@@ -236,6 +241,8 @@ class Breakers:
                     row.reset_override_by, row.reset_override_reason = by, typed
                     if row.period == "streak":
                         row.consecutive_losses = 0
+                    if row.period == "total":  # a fresh allowance after the review (D149)
+                        row.realized_pnl = Decimal(0)
                     if row.period == "day" and row.trades >= self.cfg.max_trades_per_day:
                         row.trades = self.cfg.max_trades_per_day - 1
             s.add(

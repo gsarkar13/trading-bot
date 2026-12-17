@@ -206,7 +206,7 @@ def create_app(ctx: ApiContext) -> FastAPI:
 
     # ------------------------------------------------------------ status
     def breakers(book: str) -> dict[str, Any]:
-        b = Breakers(db, cfg.risk, book, cfg.instance.instance_id)
+        b = Breakers(db, cfg.risk_for(book), book, cfg.instance.instance_id)
         st = b.check(eng.now(), eng._unrealized(book))
         with Session(db) as s:
             rows = list(s.scalars(select(RiskState).where(RiskState.book == book)))
@@ -372,7 +372,7 @@ def create_app(ctx: ApiContext) -> FastAPI:
         book: str, body: Phrase, request: Request, by: str = Depends(who)
     ) -> dict[str, Any]:
         fresh(request)
-        b = Breakers(db, cfg.risk, book, cfg.instance.instance_id)
+        b = Breakers(db, cfg.risk_for(book), book, cfg.instance.instance_id)
         if not b.reset(eng.now(), body.phrase, by):
             raise HTTPException(400, f"type exactly: {Breakers.reset_phrase(eng.now())}")
         return {"ok": True}
