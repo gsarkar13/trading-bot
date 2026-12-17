@@ -358,6 +358,30 @@ One address for everything, live during market hours and history/Lab/journal at 
    Every night at 20:30 the laptop updates its code and data by itself (only what
    changed) and sends its Lab reports to the server, where the phone app shows them.
 
+## 3.13 Going live with real money (D149)
+
+Real orders go only to the strategies in `modes.live_strategies` (config/default.yaml),
+1 lot each, through the REAL book's own limits (`risk_real`: ₹50,000 capital, ₹4,000 risk a
+trade, at most 2 open, 4 trades a day, ₹5,000 a day, and a **total stop of ₹10,000**: once
+real trading has lost that much in all, no new real entries until you review and type
+`RESET BREAKERS <date>` on the dashboard; that gives a fresh ₹10,000). Paper keeps running
+for every strategy as before.
+
+Once, after 15:45 (or before 08:30), on the server:
+
+    sudo algo-tool golive             # the checklist: what is still missing
+    sudo algo-tool golive --enable    # per strategy: type the gate override phrase it shows
+
+Every trading day: Flattrade logs in by itself at 07:00; when the arming summary arrives
+in Telegram, send `/arm` and the 4-digit code back. Without it the day stays paper. A
+restart always comes back unarmed.
+
+The first real session: watch it yourself (Flattrade app open). Stop at any time:
+`/disarm` or `/ceiling PAPER` (at once), `/flatten` (closes everything), or after hours
+`sudo algo-tool golive --disable` (all back to PAPER).
+
+Each evening compare the real fills with paper: the journal shows both books.
+
 ## 4. Start, stop, update
 
 - Status: `systemctl status algo-engine algo-watchdog`

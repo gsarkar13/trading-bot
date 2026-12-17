@@ -54,7 +54,7 @@ from app.adapters.fyers.symbols import SymbolMap
 from app.brokers.paper import Depth, PaperBroker
 from app.brokers.poller import OrderPoller
 from app.brokers.semi import SemiBroker, semi_mechanics
-from app.config.schema import PlatformConfig, StrategyEntry
+from app.config.schema import PlatformConfig, RiskConfig, StrategyEntry
 from app.core.ratelimit import RateLimiter
 from app.core.timeutil import in_session, to_ist
 from app.core.types import (
@@ -91,7 +91,7 @@ from app.engine.risk import (
     must_square_off,
 )
 from app.engine.router import OrderRouter
-from app.engine.sizing import size_lots
+from app.engine.sizing import SizeResult, size_lots
 from app.engine.store import DbOrderStore, PositionMeta
 from app.research.costs import ChargesTable
 from app.strategies.base import (
@@ -362,10 +362,13 @@ class TradingEngine:
             self.routers[name] = r
         return r
 
+    def _risk(self, book: str) -> RiskConfig:
+        return self.cfg.risk_for(book)
+
     def _breakers(self, book: str) -> Breakers:
         b = self.breakers.get(book)
         if b is None:
-            b = Breakers(self.db, self.cfg.risk, book, self.iid)
+            b = Breakers(self.db, self._risk(book), book, self.iid)
             self.breakers[book] = b
         return b
 
@@ -909,19 +912,23 @@ class TradingEngine:
             c.backstop_sl_pct_of_premium,
         )
         bs_mult = float(depth.ask - trigger) / prem_stop if prem_stop > 0 else 99.0
-        r = self.cfg.risk
-        size = size_lots(
-            risk_inr=float(r.risk_per_trade_inr),
-            stop_dist=prem_stop,
-            premium=float(depth.ask),
-            lot=info.lot_size,
-            capital=float(r.capital_inr),
-            max_premium_pct=r.max_premium_pct_of_capital,
-            max_lots=r.max_lots,
-            backstop_multiple=bs_mult,
-            max_backstop_loss_multiple=r.max_backstop_loss_multiple_of_risk,
-            freeze_qty=info.freeze_qty,
-        )
+        ask = depth.ask
+
+        def sized(r: RiskConfig) -> SizeResult:
+            return size_lots(
+                risk_inr=float(r.risk_per_trade_inr),
+                stop_dist=prem_stop,
+                premium=float(ask),
+                lot=info.lot_size,
+                capital=float(r.capital_inr),
+                max_premium_pct=r.max_premium_pct_of_capital,
+                max_lots=r.max_lots,
+                backstop_multiple=bs_mult,
+                max_backstop_loss_multiple=r.max_backstop_loss_multiple_of_risk,
+                freeze_qty=info.freeze_qty,
+            )
+
+        size = sized(self.cfg.risk)
         checklist.update(
             {
                 "delta": round(delta, 3),
@@ -966,10 +973,19 @@ class TradingEngine:
         checklist["mode"] = mode.value
         if why:
             checklist["mode_reasons"] = why
-        cost = depth.ask * size.lots * info.lot_size
-        block = self._portfolio_block(slot, book, u, now, cost)
+        lots = size.lots
+        block: str | None = None
+        if book == "REAL" and self.cfg.risk_real is not None:  # its own sizing (D149)
+            real = sized(self.cfg.risk_real)
+            lots = real.lots
+            checklist["real_lots"] = lots
+            if real.skip_reason:
+                block = f"BLOCKED: real book: {real.skip_reason}"
+        cost = depth.ask * lots * info.lot_size
         if block is None:
-            await self._open(book, mode, slot, sig, key, depth, size.lots, trigger, uid)
+            block = self._portfolio_block(slot, book, u, now, cost)
+        if block is None:
+            await self._open(book, mode, slot, sig, key, depth, lots, trigger, uid)
             outcome = f"OPENED {book} {mode.value}"
             opened = True
         else:
@@ -1012,7 +1028,7 @@ class TradingEngine:
     def _portfolio_block(
         self, slot: Slot, book: str, u: str, now: dt.datetime, cost: Decimal = Decimal(0)
     ) -> str | None:
-        r = self.cfg.risk
+        r = self._risk(book)
         if self.state.halted:
             return f"BLOCKED: entries halted ({self.state.halted})"
         if slot.live_lost:

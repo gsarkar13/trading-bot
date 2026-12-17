@@ -18,6 +18,24 @@ risk:
   max_premium_pct_of_capital: 40
   strategy_capital_pct: 20              # one strategy: at most ₹40,000 of premium (D96)
 
+# The REAL (real-money) book's own limits (D149, trader 2026-12-17): ₹50,000, 1 lot, and a
+# total stop: once real trading has lost ₹10,000 in all (closed + open), no new real
+# entries until the trader reviews and types RESET BREAKERS <date>. Paper uses `risk`.
+risk_real:
+  capital_inr: "50000"
+  daily_loss:   {pct_of_capital: 10}    # ₹5,000
+  weekly_loss:  {pct_of_capital: 16}    # ₹8,000
+  monthly_loss: {pct_of_capital: 20}    # ₹10,000
+  max_total_loss_inr: "10000"
+  max_trades_per_day: 4
+  max_consecutive_losses: 4
+  risk_per_trade_inr: "4000"
+  max_lots: 1
+  max_concurrent_positions: 2
+  positions_per_underlying: one_per_strategy
+  max_premium_pct_of_capital: 60        # ₹30,000 of premium at once
+  strategy_capital_pct: 40              # one strategy: at most ₹20,000
+
 time_guards:
   no_entry_start: "09:15:00"
   no_entry_end:   "09:30:00"
@@ -28,7 +46,11 @@ rate_limits:
   order_ops_per_second: 4
 
 modes:
-  global_ceiling: PAPER   # every restart is PAPER regardless (invariant 10)
+  # Decided by the trader 2026-12-17 (D149): real money allowed up to LIVE. Every restart
+  # still comes up unarmed (invariant 10): real orders need the gate override and /arm.
+  global_ceiling: LIVE
+  # Strategies `algo-tool golive --enable` switches to LIVE (the rest stay PAPER).
+  live_strategies: [chain_score_ce, chain_skew_cwrite_ce, ema200_reversal_1m_avg3, supertrend_7_3_15m]
 
 routing:
   # market data: Flattrade (logs in by itself at 07:00), Fyers as the backup (D102)
