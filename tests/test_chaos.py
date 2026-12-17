@@ -245,7 +245,7 @@ def test_static_ip_flips_mid_session_live_stops_entries_and_alerts(
         instance=InstanceConfig(
             instance_role=InstanceRole.EXECUTION, registered_static_ip="13.200.1.1"
         ),
-        modes=ModesConfig(global_ceiling=Mode.LIVE),
+        modes=ModesConfig(global_ceiling=Mode.LIVE, live_strategies=("pdh_pdl_breakout",)),
     )
     activate(migrated_engine)
     with Session(migrated_engine) as s:
