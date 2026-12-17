@@ -1093,6 +1093,9 @@ class TradingEngine:
             )
         )
         mode, reasons = res.mode, res.reasons
+        allow = self.cfg.modes.live_strategies
+        if mode.is_real_money and allow and slot.id not in allow:  # D149, Codex on PR #101
+            mode, reasons = Mode.PAPER, (*reasons, "not in modes.live_strategies")
         if mode is Mode.SEMI and self.semi is None:
             mode, reasons = Mode.PAPER, (*reasons, "no SEMI task channel running")
         if not track:
