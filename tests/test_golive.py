@@ -204,3 +204,9 @@ def test_a_strategy_outside_the_live_list_stays_paper(
     slot = h.engine.slots[0]
     _mode, why = h.engine._mode_for(slot, h.engine._row(slot.id), track=False)
     assert "not in modes.live_strategies" in why
+
+
+def test_an_empty_live_list_allows_no_real_money(migrated_engine: Engine, tmp_path: Path) -> None:
+    h, live = live_harness(migrated_engine, tmp_path, real_risk())
+    h.engine.cfg = h.cfg.model_copy(update={"modes": ModesConfig(global_ceiling=Mode.LIVE)})
+    assert run_one(h, live) == "OPENED PAPER PAPER"
