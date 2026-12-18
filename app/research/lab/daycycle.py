@@ -50,6 +50,7 @@ MIN_CELL_TRADES = 10
 MIN_CELL_PF = 1.1
 MIN_PLAN_TRADES = 15  # unseen trades a plan needs before it gets a verdict
 NEAR, NEXT = "near", "next"
+LABEL = {NEAR: "this week", NEXT: "next week"}
 
 
 @dataclass(frozen=True)
@@ -118,7 +119,7 @@ class Cell:
 class Plan:
     sid: str
     name: str
-    cells: list[tuple[int, str]] = field(default_factory=list)  # kept (day, side)
+    cells: list[tuple[int, str, str]] = field(default_factory=list)  # kept (day, contract, side)
     trades: list[Priced] = field(default_factory=list)
     oos: Cell = field(default_factory=Cell)
     older: Cell = field(default_factory=Cell)
@@ -261,10 +262,12 @@ def weekly_monthly_yearly(trades: Sequence[Priced]) -> dict[str, Any]:
 
 
 def make_plan(sid: str, name: str, priced: Sequence[Priced]) -> Plan:
-    cells: dict[tuple[int, str], Cell] = defaultdict(Cell)
+    # keyed by the contract too: a holiday-shortened week can make next week's contract
+    # Day6 (Codex on PR #106), which must not mix with the nearest contract's Day6
+    cells: dict[tuple[int, str, str], Cell] = defaultdict(Cell)
     for p in priced:
         if not p.oos:
-            cells[(p.day, p.side)].add(p.net)
+            cells[(p.day, p.contract, p.side)].add(p.net)
     kept = {
         k: c
         for k, c in cells.items()
@@ -273,11 +276,11 @@ def make_plan(sid: str, name: str, priced: Sequence[Priced]) -> Plan:
     plan = Plan(sid, name, sorted(kept))
     best: dict[int, Priced] = {}  # one trade per signal: the better older-period cell
     for p in priced:
-        c = kept.get((p.day, p.side))
+        c = kept.get((p.day, p.contract, p.side))
         if c is None:
             continue
         cur = best.get(p.signal)
-        if cur is None or (c.exp or 0) > (kept[(cur.day, cur.side)].exp or 0):
+        if cur is None or (c.exp or 0) > (kept[(cur.day, cur.contract, cur.side)].exp or 0):
             best[p.signal] = p
     plan.trades = sorted(best.values(), key=lambda p: p.at)
     for p in plan.trades:
@@ -336,6 +339,15 @@ def run(
         raise ValueError("the trusted 5-year option history is needed (dhan_check)")
     nxt = d0.open_next()
     next_stores = [s for s in (nxt, hist.day0) if s is not None]
+    chain = hist.chain
+    if nxt is not None and chain is not None:
+        # expiry-day chains from the next-week store, which holds every day the Day0 store
+        # does and more (Codex on PR #106); other days keep the 5-year history's chain
+        from app.research import dhan_options as dh
+        from app.research.history_chain import HistoryChains
+
+        chain.close()
+        chain = HistoryChains(dh.DB_PATH, d0.NEXT_PATH, list(hist.dhan.expiries()))
     ds = load_dataset(
         engine,
         ("NIFTY",),
@@ -361,7 +373,7 @@ def run(
             cfg.freshness.max_chain_age_s,
             s1.futures_roll_days_before_expiry,
             vix_prior=ds.vix_prior_close,
-            history_chain=hist.chain,
+            history_chain=chain,
             option_volume=hist.volume,
         )
     }
@@ -375,7 +387,7 @@ def run(
     missing: dict[str, int] = defaultdict(int)
     plans: list[Plan] = []
     cell_rows: list[dict[str, Any]] = []
-    pooled: dict[tuple[int, str, bool, bool], Cell] = defaultdict(Cell)
+    pooled: dict[tuple[int, str, str, bool, bool], Cell] = defaultdict(Cell)
     for k, sd in enumerate(defs):
         progress(k, len(defs), sd.name)
         [res] = simulate(cfg, ds, [BookSpec(sd.id, sd.id, sd.make)], views, pricer, a, b)
@@ -391,19 +403,20 @@ def run(
             unseen_from,
             missing,
         )
-        cells: dict[tuple[int, str], tuple[Cell, Cell, int]] = {}
+        cells: dict[tuple[int, str, str], tuple[Cell, Cell, int]] = {}
         for p in priced:
-            older, unseen, mon = cells.get((p.day, p.side), (Cell(), Cell(), 0))
+            key = (p.day, p.contract, p.side)
+            older, unseen, mon = cells.get(key, (Cell(), Cell(), 0))
             (unseen if p.oos else older).add(p.net)
-            cells[(p.day, p.side)] = (older, unseen, mon + (1 if p.monthly else 0))
-            pooled[(p.day, p.side, p.monthly, p.oos)].add(p.net)
-        for (day, side), (older, unseen, mon) in sorted(cells.items()):
+            cells[key] = (older, unseen, mon + (1 if p.monthly else 0))
+            pooled[(p.day, p.contract, p.side, p.monthly, p.oos)].add(p.net)
+        for (day, contract, side), (older, unseen, mon) in sorted(cells.items()):
             cell_rows.append(
                 {
                     "Strategy": sd.name,
                     "id": sd.id,
                     "Day": day,
-                    "Contract": "next week" if day <= 5 else "this week",
+                    "Contract": LABEL[contract],
                     "Side": side,
                     "Monthly-expiry trades": mon,
                     **older.row("Older"),
@@ -413,22 +426,21 @@ def run(
         plans.append(make_plan(sd.id, sd.name, priced))
     progress(len(defs), len(defs), "done")
     day_rows = []
-    for day in range(1, 11):
-        for side in ("CE", "PE"):
-            for mon in (False, True):
-                o, u = pooled.get((day, side, mon, False)), pooled.get((day, side, mon, True))
-                if o is None and u is None:
-                    continue
-                day_rows.append(
-                    {
-                        "Day": day,
-                        "Contract": "next week" if day <= 5 else "this week",
-                        "Side": side,
-                        "Expiry": "monthly" if mon else "weekly",
-                        **(o or Cell()).row("Older"),
-                        **(u or Cell()).row("Unseen"),
-                    }
-                )
+    for day, contract, side, mon in sorted({k[:4] for k in pooled}):
+        o, u = (
+            pooled.get((day, contract, side, mon, False)),
+            pooled.get((day, contract, side, mon, True)),
+        )
+        day_rows.append(
+            {
+                "Day": day,
+                "Contract": LABEL[contract],
+                "Side": side,
+                "Expiry": "monthly" if mon else "weekly",
+                **(o or Cell()).row("Older"),
+                **(u or Cell()).row("Unseen"),
+            }
+        )
     order = {"Candidate": 0, "Marginal": 1, "Collapsed": 2, "Not enough trades": 3}
     plans.sort(key=lambda p: (order.get(p.verdict, 9), -(p.oos.exp or -1e9)))
     days = sorted(d.trading_days)
@@ -448,9 +460,16 @@ def run(
             "PF >= 1.2",
         },
     }
-    if hist.chain is not None:
-        hist.chain.close()
+    if chain is not None:
+        chain.close()
     return Result(plans, cell_rows, day_rows, meta)
+
+
+def cell_label(day: int, contract: str, side: str) -> str:
+    """ "D7 CE"; the contract is named only where it is not the usual one for that day
+    (a holiday-shortened week)."""
+    usual = NEXT if day <= 5 else NEAR
+    return f"D{day} {side}" + ("" if contract == usual else f" ({LABEL[contract]})")
 
 
 def plan_row(i: int, p: Plan) -> dict[str, Any]:
@@ -460,7 +479,7 @@ def plan_row(i: int, p: Plan) -> dict[str, Any]:
         "Verdict": p.verdict,
         "Strategy": p.name,
         "id": p.sid,
-        "Days (side)": ", ".join(f"D{d} {s}" for d, s in p.cells),
+        "Days (side)": ", ".join(cell_label(d, c, s) for d, c, s in p.cells),
         "Why": "; ".join(p.why),
         **p.older.row("Older"),
         **p.oos.row("Unseen"),

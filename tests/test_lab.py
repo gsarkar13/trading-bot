@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import random
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from fastapi.testclient import TestClient
@@ -336,3 +336,48 @@ def test_daycycle_runs_end_to_end(history: Engine, monkeypatch: pytest.MonkeyPat
     assert {r["Side"] for r in res.days} <= {"CE", "PE"}
     assert any(r["Expiry"] == "monthly" for r in res.days)  # 30 Jun, 28 Jul, 25 Aug
     assert res.meta["not_priced"].get("near_no_real_prices", 0) == 0
+
+
+def test_daycycle_reads_expiry_day_chains_from_the_next_week_store(
+    history: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex on PR #106: expiry days the next-week store holds get their chain from it."""
+    from app.research import day0_options as d0
+    from app.research import history_chain as hc
+    from app.research.lab import daycycle as dc
+    from app.research.lab import runner as R
+    from app.research.lab.catalog import custom_defs
+
+    class Chain:
+        made: ClassVar[list[Any]] = []
+
+        def __init__(self, *a: Any) -> None:
+            Chain.made.append(a)
+            self.closed = False
+
+        def points(self, d: dt.date) -> list[Any]:
+            return []
+
+        def close(self) -> None:
+            self.closed = True
+
+        def __getattr__(self, name: str) -> Any:
+            return lambda *a, **k: None
+
+    exps = [dt.date(2026, 6, 2) + dt.timedelta(days=7 * i) for i in range(16)]
+    old = Chain()
+    hist = R.HistoryInputs(_FakeOptions(100.0, exps), None, old, None)
+    monkeypatch.setattr(dc, "history_inputs", lambda cfg: hist)
+    monkeypatch.setattr(d0, "open_next", lambda path=None: _FakeOptions(150.0, exps))
+    monkeypatch.setattr(d0, "stored_days", lambda path=None: {})
+    monkeypatch.setattr(hc, "HistoryChains", Chain)
+    defs = [d for d in custom_defs() if d.id == "str_p02_r2"]
+    dc.run(
+        history,
+        load_config(),
+        defs,
+        dt.date(2026, 6, 1),
+        dt.date(2026, 6, 30),
+        dt.date(2026, 6, 15),
+    )
+    assert old.closed and Chain.made[-1][1] == d0.NEXT_PATH

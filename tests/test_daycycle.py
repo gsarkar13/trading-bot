@@ -139,7 +139,7 @@ def test_day_plan_is_chosen_on_older_data_and_judged_unseen() -> None:
         sig += 1
         rows.append(P(3, "CE", 900.0, True, sig, new + dt.timedelta(7 * i)))
     plan = dc.make_plan("s", "S", rows)
-    assert plan.cells == [(7, "CE")]
+    assert plan.cells == [(7, dc.NEAR, "CE")]
     assert plan.oos.n == 20 and plan.verdict == "Candidate"  # one trade per signal
     c = plan.consistency
     assert c["weeks_traded"] == 20 and c["months_profitable"] == c["months_traded"]
@@ -153,6 +153,7 @@ def test_plan_row_and_summary_are_plain_values(tmp_path: Any) -> None:
     res = dc.Result([plan], [], [], {"from": "x"})
     s = dc.summary(res)
     assert s["plans"][0]["Days (side)"] == "D8 PE" and s["verdicts"] == {"Candidate": 1}
+    assert dc.cell_label(6, dc.NEXT, "CE") == "D6 CE (next week)"  # holiday-shortened week
     p = dc.write_excel(tmp_path / "d.xlsx", res)
     from openpyxl import load_workbook
 
@@ -163,3 +164,16 @@ def test_plan_row_and_summary_are_plain_values(tmp_path: Any) -> None:
         "Plan by year",
         "Read me",
     ]
+
+
+def test_a_short_week_keeps_next_weeks_day6_apart() -> None:
+    old = D(2024, 1, 3)
+    rows = [P(6, "CE", 300.0, False, i, old) for i in range(12)]  # nearest contract
+    rows += [
+        dc.Priced(
+            "s", at(old, 10, 0), 6, "CE", dc.NEXT, D(2024, 1, 9), False, -500.0, False, 100 + i
+        )
+        for i in range(12)
+    ]  # next week's contract that is only 4 sessions away (holiday-moved expiry)
+    plan = dc.make_plan("s", "S", rows)
+    assert plan.cells == [(6, dc.NEAR, "CE")]  # the losing next-week Day6 is not mixed in
