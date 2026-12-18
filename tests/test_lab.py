@@ -251,3 +251,20 @@ def test_service_queues_in_market_hours_and_serves_reports(
     assert c.get("/api/lab/file/lab_x.xlsx").content == b"PK"
     assert c.get("/api/lab/file/..%2Fstatus.json").status_code == 404
     assert c.post("/api/lab/run", json={"ids": []}, headers={"X-Algo": "1"}).status_code == 400
+
+
+def test_custom_strategies_run_and_fire(history: Engine) -> None:
+    from app.research.lab.catalog import custom_defs
+
+    cfg = load_config()
+    defs = custom_defs()
+    assert len(defs) == 20 and {d.bucket for d in defs} == {"custom"}
+    assert sum("trader's best" in d.name for d in defs) == 5
+    res, _meta = run_lab(
+        history, cfg, defs, dt.date(2026, 6, 1), dt.date(2026, 8, 31), lambda i, n, s: None
+    )
+    fired = {r.sdef.id.rsplit("_r", 1)[0]: r.all_.trades for r in res if r.all_.trades}
+    assert set(fired) == {"str_p01", "str_p02", "str_p03", "str_p04", "str_p09"}
+    for r in res:  # P01, P03 and P09 are long only
+        if r.sdef.id.startswith(("str_p01", "str_p03", "str_p09")):
+            assert all(t.direction == "LONG_CE" for t in r.trades)

@@ -11,6 +11,7 @@
     python -m app.tools.lab run --ids all --source flattrade   (only Flattrade's candles, D105;
                                                        `fyers` likewise; default: both brokers)
     python -m app.tools.lab run --ids chain        (the option-chain strategies, D145)
+    python -m app.tools.lab run --ids custom       (the trader's STR_P01-P04, P09, D150)
     python -m app.tools.lab run --ids all --from 2021-11-17 --half-spread 0.28 \
         --unseen-from 2025-07-01                     (5 years on the laptop at the measured
                                                        spread, unseen from Jul 2025, D147)
@@ -101,7 +102,8 @@ def run(
     groups = {
         "all": cat,
         **{
-            b: [d for d in cat if d.bucket == b] for b in ("paper", "research", "sideways", "chain")
+            b: [d for d in cat if d.bucket == b]
+            for b in ("paper", "research", "sideways", "chain", "custom")
         },
         "priceaction": [d for d in cat if d.id in pa_ids],  # candle + volume ideas (D108)
     }
@@ -163,6 +165,10 @@ def run(
             _row(i, r)
             for i, r in enumerate([r for r in ranked(results) if r.sdef.bucket == "chain"], 1)
         ],
+        "custom": [
+            _row(i, r)
+            for i, r in enumerate([r for r in ranked(results) if r.sdef.bucket == "custom"], 1)
+        ],
         "rows": [_row(i, r) for i, r in enumerate(ranked(results), start=1)],
         "finished": dt.datetime.now(IST).isoformat(timespec="seconds"),
         "elapsed_s": round(time.monotonic() - t0),
@@ -191,7 +197,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument(
         "--ids",
         default="all",
-        help="'all', 'paper', 'chain', 'research', 'sideways', 'priceaction' or "
+        help="'all', 'paper', 'chain', 'custom', 'research', 'sideways', 'priceaction' or "
         "comma-separated ids",
     )
     r.add_argument(
@@ -237,12 +243,20 @@ def main(argv: list[str] | None = None) -> int:
         raise
     print(
         json.dumps(
-            {k: v for k, v in s.items() if k not in ("top", "rows", "chain")}, default=str, indent=1
+            {k: v for k, v in s.items() if k not in ("top", "rows", "chain", "custom")},
+            default=str,
+            indent=1,
         )
     )
     for row in s.get("chain", []):
         print(
             f"  chain {row['verdict']:<18} {row['name']}  "
+            f"(unseen ₹{row['oos_expectancy']}/trade, {row['oos_trades']} trades; "
+            f"all {row['all_trades']} trades, ₹{row['all_net']})"
+        )
+    for row in s.get("custom", []):
+        print(
+            f"  custom {row['verdict']:<18} {row['name']}  "
             f"(unseen ₹{row['oos_expectancy']}/trade, {row['oos_trades']} trades; "
             f"all {row['all_trades']} trades, ₹{row['all_net']})"
         )
