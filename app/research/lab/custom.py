@@ -64,7 +64,8 @@ class _ST:
 
 
 class StrP02(LabStrategy):
-    """4H Supertrend(10,3) bias + 30m MACD crossover beyond zero + VWAP; both sides."""
+    """4H Supertrend(10,3) bias + 30m MACD crossover beyond zero + VWAP; both sides, or
+    puts only with `sides="puts"` (D151)."""
 
     family = "STR_P02 4H Supertrend + 30m MACD + VWAP"
 
@@ -89,7 +90,8 @@ class StrP02(LabStrategy):
         (pl, ps), (line, sig) = prev, cur
         k = float(getattr(self.p, "atr_mult", 1.0)) * self.a
         note = {"st4h": self.st4.dir, "macd": round(line, 2), "vwap": round(vw, 2)}
-        if self.st4.dir == 1 and line > sig and pl <= ps and line > 0 and b.close > vw:
+        calls = str(getattr(self.p, "sides", "both")) != "puts"
+        if calls and self.st4.dir == 1 and line > sig and pl <= ps and line > 0 and b.close > vw:
             return Entry("LONG_CE", b.close - k, note)
         if self.st4.dir == -1 and line < sig and pl >= ps and line < 0 and b.close < vw:
             return Entry("LONG_PE", b.close + k, note)

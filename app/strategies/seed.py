@@ -397,6 +397,50 @@ SEED_ROWS: tuple[SeedRow, ...] = (
         CodeStatus.IMPLEMENTED,
         "D144: lot 2 of the 2-lot setup; see chain_score_2lot_book",
     ),
+    SeedRow(
+        36,
+        "str_p02",
+        "STR_P02 4H Supertrend + 30m MACD zero-line + VWAP, 1:4",
+        Segment.OPTIONS,
+        ("NIFTY",),
+        StrategyStage.PAPER,
+        CodeStatus.IMPLEMENTED,
+        "D151 (trader's own): 187 trades 2021-26, unseen (Jul 2025-) Rs 434/trade on 50, PF "
+        "1.44; older period only Rs 12/trade; calls lost Rs 20.5k, puts made Rs 44k",
+    ),
+    SeedRow(
+        37,
+        "str_p02_pe",
+        "STR_P02 puts only, 1:4",
+        Segment.OPTIONS,
+        ("NIFTY",),
+        StrategyStage.PAPER,
+        CodeStatus.IMPLEMENTED,
+        "D151: STR_P02 without calls (79 put trades, Rs 44k); chosen after seeing the data, "
+        "so a hypothesis that paper has to confirm",
+    ),
+    SeedRow(
+        38,
+        "str_p04",
+        "STR_P04 Daily EMA9/21 + 1H Supertrend flip + VWAP, 1:4",
+        Segment.OPTIONS,
+        ("NIFTY",),
+        StrategyStage.PAPER,
+        CodeStatus.IMPLEMENTED,
+        "D151 (trader's own): 96 trades 2021-26, unseen Rs 462/trade on 30, PF 1.41, older "
+        "Rs 166/trade; 2022-23 lost Rs 13k",
+    ),
+    SeedRow(
+        39,
+        "str_p01",
+        "STR_P01 30m BB breakout + ADX + 15m EMA/volume/VWAP, 1:2",
+        Segment.OPTIONS,
+        ("NIFTY",),
+        StrategyStage.PAPER,
+        CodeStatus.IMPLEMENTED,
+        "D151 (trader's own): 163 trades 2021-26, unseen Rs 254/trade on 44, PF 1.3, older "
+        "Rs 70/trade; 3 of 6 years negative",
+    ),
 )
 
 SEED_IDS = frozenset(r.id for r in SEED_ROWS)

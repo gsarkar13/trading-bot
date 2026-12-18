@@ -35,11 +35,16 @@ from app.config.schema import (
     PdhPdlReversalPullbackParams,
     PinBarVwapParams,
     PivotR1S1Params,
+    StrP01Params,
+    StrP02Params,
+    StrP02PeParams,
+    StrP04Params,
     SupertrendParams,
     VolEngulf5Params,
     VolEngulfParams,
 )
 from app.core.types import Segment
+from app.research.lab import custom as C
 from app.research.lab import families as F
 from app.research.lab import price_action as PA
 from app.research.lab.base import LabParams, LabStrategy
@@ -352,3 +357,64 @@ class VolEngulf15(_VolEngulfBase):
 class VolEngulf5(_VolEngulfBase):
     id: ClassVar[str] = "vol_engulf_5m"
     params_model: ClassVar[type[BaseModel]] = VolEngulf5Params
+
+
+# ------------------------------------------------------------------ the trader's own (D151)
+class _Custom(LabLive):
+    """The trader's STR_P strategies, run through the Lab's own classes (D150)."""
+
+    uses_volume = True  # VWAP (and P01's volume rule)
+
+
+@register
+class StrP02(_Custom):
+    id: ClassVar[str] = "str_p02"
+    params_model: ClassVar[type[BaseModel]] = StrP02Params
+    family_cls = C.StrP02
+
+    @classmethod
+    def lab_params(cls, params: BaseModel) -> list[LabParams]:
+        assert isinstance(params, StrP02Params)
+        return [_lp(tf=30, rr=params.rr, atr_mult=params.atr_mult, sides=params.sides)]
+
+    @classmethod
+    def warm_minutes(cls, params: BaseModel) -> int:
+        return 10 * DAY  # 4H Supertrend(10) and 30m MACD(26, 9)
+
+
+@register
+class StrP02Pe(StrP02):
+    id: ClassVar[str] = "str_p02_pe"
+    params_model: ClassVar[type[BaseModel]] = StrP02PeParams
+
+
+@register
+class StrP04(_Custom):
+    id: ClassVar[str] = "str_p04"
+    params_model: ClassVar[type[BaseModel]] = StrP04Params
+    family_cls = C.StrP04
+
+    @classmethod
+    def lab_params(cls, params: BaseModel) -> list[LabParams]:
+        assert isinstance(params, StrP04Params)
+        return [_lp(tf=30, rr=params.rr, atr_mult=params.atr_mult)]
+
+    @classmethod
+    def warm_minutes(cls, params: BaseModel) -> int:
+        return 25 * DAY  # the daily EMA(21) needs 21 completed days
+
+
+@register
+class StrP01(_Custom):
+    id: ClassVar[str] = "str_p01"
+    params_model: ClassVar[type[BaseModel]] = StrP01Params
+    family_cls = C.StrBBBreak
+
+    @classmethod
+    def lab_params(cls, params: BaseModel) -> list[LabParams]:
+        assert isinstance(params, StrP01Params)
+        return [_lp(tf=5, rr=params.rr, atr_mult=params.atr_mult, vwap=True)]
+
+    @classmethod
+    def warm_minutes(cls, params: BaseModel) -> int:
+        return 6 * DAY  # 30m Bollinger(20) and ADX(14), 15m EMA(21), volume average(20)

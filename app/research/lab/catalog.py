@@ -749,7 +749,14 @@ def chain_defs(cfg: Any) -> list[StrategyDef]:
     return out
 
 
-CUSTOM_BEST_RR = {"str_p02": 4, "str_p01": 5, "str_p03": 2, "str_p04": 4, "str_p09": 5}
+CUSTOM_BEST_RR = {
+    "str_p02": 4,
+    "str_p02_pe": 4,
+    "str_p01": 5,
+    "str_p03": 2,
+    "str_p04": 4,
+    "str_p09": 5,
+}
 
 
 def custom_defs() -> list[StrategyDef]:
@@ -765,6 +772,13 @@ def custom_defs() -> list[StrategyDef]:
             "4H Supertrend(10,3) bias; 30m MACD crosses its signal beyond zero; 30m close "
             "beyond VWAP; both sides; stop 1 x 30m ATR.",
             {"tf": 30, "atr_mult": 1.0},
+        ),
+        (
+            C.StrP02,
+            "str_p02_pe",
+            "STR_P02 puts only",
+            "STR_P02 without the call side (D151: its calls lost money 2021-26).",
+            {"tf": 30, "atr_mult": 1.0, "sides": "puts"},
         ),
         (
             C.StrBBBreak,

@@ -258,13 +258,15 @@ def test_custom_strategies_run_and_fire(history: Engine) -> None:
 
     cfg = load_config()
     defs = custom_defs()
-    assert len(defs) == 20 and {d.bucket for d in defs} == {"custom"}
-    assert sum("trader's best" in d.name for d in defs) == 5
+    assert len(defs) == 24 and {d.bucket for d in defs} == {"custom"}
+    assert sum("trader's best" in d.name for d in defs) == 6
     res, _meta = run_lab(
         history, cfg, defs, dt.date(2026, 6, 1), dt.date(2026, 8, 31), lambda i, n, s: None
     )
     fired = {r.sdef.id.rsplit("_r", 1)[0]: r.all_.trades for r in res if r.all_.trades}
-    assert set(fired) == {"str_p01", "str_p02", "str_p03", "str_p04", "str_p09"}
-    for r in res:  # P01, P03 and P09 are long only
+    assert {"str_p01", "str_p02", "str_p03", "str_p04", "str_p09"} <= set(fired)
+    for r in res:  # P01, P03 and P09 are long only; str_p02_pe buys puts only
         if r.sdef.id.startswith(("str_p01", "str_p03", "str_p09")):
             assert all(t.direction == "LONG_CE" for t in r.trades)
+        if r.sdef.id.startswith("str_p02_pe"):
+            assert all(t.direction == "LONG_PE" for t in r.trades)

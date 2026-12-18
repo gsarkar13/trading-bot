@@ -180,6 +180,27 @@ strategies:
     requested_mode: PAPER
     allow_semi: false
     params: {}          # defaults from ChainScore2LotTrailParams
+  # The trader's own strategies that passed the Lab (D150, D151), paper only.
+  - id: str_p02
+    active: false
+    requested_mode: PAPER
+    allow_semi: false
+    params: {}          # 1:4, both sides (StrP02Params)
+  - id: str_p02_pe
+    active: false
+    requested_mode: PAPER
+    allow_semi: false
+    params: {}          # the same, puts only
+  - id: str_p04
+    active: false
+    requested_mode: PAPER
+    allow_semi: false
+    params: {}          # 1:4 (StrP04Params)
+  - id: str_p01
+    active: false
+    requested_mode: PAPER
+    allow_semi: false
+    params: {}          # 1:2 (StrP01Params)
   # Not a strategy (D89): signals every 30 minutes so the live paths get exercised every
   # day. TEST book only: never real money, no gate, no limits, not in P&L or Telegram.
   # Switch it on in the Strategies tab like the others.

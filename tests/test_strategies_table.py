@@ -22,8 +22,8 @@ from app.strategies.base import (
 
 def test_seed_rows_match_brief_section_6_3() -> None:
     rows = registry.SEED_ROWS
-    assert [r.priority for r in rows] == list(range(1, 36))
-    assert len({r.id for r in rows}) == 35
+    assert [r.priority for r in rows] == list(range(1, 40))
+    assert len({r.id for r in rows}) == 39
     assert rows[0].id == "ema200_hammer_rvol_oi" and rows[1].id == "pdh_pdl_breakout"
     implemented = {r.id for r in rows if r.target_code_status is CodeStatus.IMPLEMENTED}
     # the brief's two + the nine paper strategies (D77-D81)
@@ -49,10 +49,14 @@ def test_seed_rows_match_brief_section_6_3() -> None:
         "chain_score_ce",  # D144: combined chain score
         "chain_score_2lot_book",
         "chain_score_2lot_trail",
+        "str_p02",  # D151: the trader's own, from the Lab
+        "str_p02_pe",
+        "str_p04",
+        "str_p01",
     }
     paper = [r for r in rows if r.id in implemented and r.stage is StrategyStage.PAPER]
     paper = [r for r in paper if r.id != "test_pilot"]
-    assert len(paper) == 18
+    assert len(paper) == 22
     assert all(r.underlyings == ("NIFTY",) and r.stage is StrategyStage.PAPER for r in paper)
     for sid in ("ema200_reversal", "ema200_reversal_1m", "pdh_pdl_reversal_15m"):
         dropped = next(r for r in rows if r.id == sid)
