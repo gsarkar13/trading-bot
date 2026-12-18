@@ -41,6 +41,8 @@ from typing import Any
 from app.research import dhan_options as dh
 
 DB_PATH = Path("data") / "options_day0.db"
+# D152: next week's contract on EVERY trading day (Day1-Day5 of the day-cycle study)
+NEXT_PATH = Path("data") / "options_next.db"
 CACHE = Path("data") / "day0_cache"
 MANIFEST = Path(__file__).with_name("day0_manifest.json")
 HF = "https://huggingface.co/datasets"
@@ -85,15 +87,34 @@ def ist_day(ts: int) -> str:
     return dh.ist_day(ts)
 
 
-def plan(store: sqlite3.Connection) -> list[Plan]:
+def plan(store: sqlite3.Connection, every_day: bool = False) -> list[Plan]:
     """Every expiry day of the trusted history whose next trading day holds next week's
-    contract as the nearest (so a source's candles can be checked against it)."""
+    contract as the nearest (so a source's candles can be checked against it). With
+    `every_day` (D152): every trading day, each with the week after its nearest
+    contract, checked on the first day that contract is the nearest."""
     days = {d: e for d, e in store.execute("SELECT day, expiry FROM days") if e}
     exps = sorted({r[0] for r in store.execute("SELECT expiry FROM expiries")} | set(days.values()))
     monthly = {max(e for e in exps if e[:7] == m) for m in {e[:7] for e in exps}}
     order = sorted(days)
     nxt_day = {d: order[i + 1] for i, d in enumerate(order[:-1])}
+    first_near: dict[str, str] = {}
+    for d in order:
+        first_near.setdefault(days[d], d)
+    idx = {e: i for i, e in enumerate(exps)}
     out: list[Plan] = []
+    if every_day:
+        for d in order:
+            e = days[d]
+            i = idx.get(e)
+            if i is None or i + 1 >= len(exps):
+                continue
+            n = exps[i + 1]
+            c = first_near.get(n)
+            if c is None or c <= d:
+                continue
+            kind = "WEEK" if e in monthly else "MONTH" if n in monthly else None
+            out.append(Plan(d, n, c, kind))
+        return out
     for i, d in enumerate(exps):
         if days.get(d) != d or i + 1 >= len(exps) or d not in nxt_day:
             continue
@@ -309,11 +330,11 @@ def check(
     ours = trusted_closes(store, p.check_day)
     both = [k for k in theirs if k in ours and theirs[k] is not None]
     if len(both) < MIN_COMPARED:
-        return False, f"next day {p.check_day}: only {len(both)} minutes to compare", 0
+        return False, f"check day {p.check_day}: only {len(both)} minutes to compare", 0
     same = sum(_same(theirs[k], ours[k], exact) for k in both) / len(both)
     need = SAME_VENDOR if exact else OTHER_VENDOR
     if same < need:
-        return False, f"next day {p.check_day}: {same:.1%} of minutes match (< {need:.0%})", 0
+        return False, f"check day {p.check_day}: {same:.1%} of minutes match (< {need:.0%})", 0
     day_rows = {
         (k, ot, ts): c
         for k, ot, ts, c in db.execute(
@@ -322,14 +343,14 @@ def check(
     }
     minutes = len({k[2] for k in day_rows})
     if minutes < MIN_MINUTES:
-        return False, f"only {minutes} minutes on the expiry day", minutes
+        return False, f"only {minutes} minutes on {p.day}", minutes
     expiring = trusted_closes(store, p.day)
     shared = [k for k in day_rows if k in expiring and day_rows[k] is not None]
     if shared:
         eq = sum(day_rows[k] == expiring[k] for k in shared) / len(shared)
         if eq > EXPIRING_MAX:
-            return False, f"{eq:.0%} of the expiry day equals the EXPIRING contract", minutes
-    return True, f"{same:.1%} of {len(both)} next-day minutes match", minutes
+            return False, f"{eq:.0%} of {p.day} equals the NEAREST contract", minutes
+    return True, f"{same:.1%} of {len(both)} check-day minutes match", minutes
 
 
 def accept(db: sqlite3.Connection, src: int, p: Plan, minutes: int) -> None:
@@ -381,16 +402,20 @@ def run(
     keep: bool = False,
     log: Callable[[str], None] = print,
     man: dict[str, Any] | None = None,
+    every_day: bool = False,
 ) -> dict[str, Any]:
+    """`every_day` (D152): next week's contract on every trading day, into
+    `options_next.db` unless another path is given."""
     man = man or manifest()
     cache = cache or CACHE
     store = sqlite3.connect(f"file:{store_path}?mode=ro", uri=True, timeout=30)
-    db = connect(day0_path)
+    db = connect(day0_path or (NEXT_PATH if every_day else DB_PATH))
     db.execute("DELETE FROM stage")
-    plans = plan(store)
+    plans = plan(store, every_day)
     done = {r[0] for r in db.execute("SELECT day FROM days")}
     out = Outcome()
-    log(f"Expiry days in the trusted history: {len(plans)} ({len(done)} already stored)")
+    what = "Trading days" if every_day else "Expiry days"
+    log(f"{what} in the trusted history: {len(plans)} ({len(done)} already stored)")
 
     # 1. Dhan WEEK / MONTH files
     by_kind: dict[str, list[Plan]] = {}
@@ -402,7 +427,7 @@ def run(
     for kind, ps in by_kind.items():
         want = {p.day for p in ps} | {p.check_day for p in ps}
         files = [f for f in dm["files"] if f.split("/")[1] == kind]
-        log(f"Dhan {kind}: {len(ps)} expiry days, reading {len(files)} files ...")
+        log(f"Dhan {kind}: {len(ps)} days, reading {len(files)} files ...")
         for n, f in enumerate(files, 1):
             halves, size = dm["files"][f]
             path = fetch(dm["repo"], dm["revision"], f, "".join(halves), size, cache, get)
@@ -427,7 +452,7 @@ def run(
         uwant = {(p.day, p.expiry) for p in rest} | {(p.check_day, p.expiry) for p in rest}
         f = next(iter(um["files"]))
         halves, size = um["files"][f]
-        log(f"Upstox: looking for {len(rest)} more expiry days ...")
+        log(f"Upstox: looking for {len(rest)} more days ...")
         path = fetch(um["repo"], um["revision"], f, "".join(halves), size, cache, get)
         for rows in read_upstox(path, uwant):
             stage(db, SRC_UPSTOX, rows)
@@ -477,6 +502,11 @@ def open_day0(path: Path | None = None) -> dh.DhanOptions | None:
         except sqlite3.Error:
             return None
     return dh.DhanOptions(path) if n else None
+
+
+def open_next(path: Path | None = None) -> dh.DhanOptions | None:
+    """Next week's contract on every stored day (D152), or None."""
+    return open_day0(path or NEXT_PATH)
 
 
 def stored_days(path: Path | None = None) -> dict[str, str]:

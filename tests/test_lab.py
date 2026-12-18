@@ -270,3 +270,69 @@ def test_custom_strategies_run_and_fire(history: Engine) -> None:
             assert all(t.direction == "LONG_CE" for t in r.trades)
         if r.sdef.id.startswith("str_p02_pe"):
             assert all(t.direction == "LONG_PE" for t in r.trades)
+
+
+class _AnyMinute:
+    """Fake option candles: a price at every minute, moving with the minute."""
+
+    def __init__(self, base: float) -> None:
+        self.base = base
+
+    def __contains__(self, k: object) -> bool:
+        return isinstance(k, dt.datetime)
+
+    def __len__(self) -> int:
+        return 1
+
+    def __getitem__(self, k: dt.datetime) -> Bar:
+        p = self.base + (k.minute % 30)
+        return Bar(k, p, p, p, p)
+
+    def get(self, k: dt.datetime, default: Any = None) -> Bar:
+        return self[k]
+
+
+class _FakeOptions:
+    def __init__(self, base: float, exps: list[dt.date]) -> None:
+        self.base, self.exps = base, exps
+
+    def first_day(self) -> dt.date:
+        return dt.date(2026, 1, 1)
+
+    def expiries(self) -> list[dt.date]:
+        return self.exps
+
+    def expiry_for(self, d: dt.date, nxt: bool) -> dt.date | None:
+        future = [e for e in self.exps if e >= d]
+        if not future:
+            return None
+        return future[1] if future[0] == d and nxt and len(future) > 1 else future[0]
+
+    def atm_iv(self, at: dt.datetime) -> None:
+        return None
+
+    def contract(self, exp: dt.date, strike: float, ot: str) -> Any:
+        return _AnyMinute(self.base)
+
+
+def test_daycycle_runs_end_to_end(history: Engine, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.research import day0_options as d0
+    from app.research.lab import daycycle as dc
+    from app.research.lab import runner as R
+    from app.research.lab.catalog import custom_defs
+
+    exps = [dt.date(2026, 6, 2) + dt.timedelta(days=7 * i) for i in range(16)]
+    near, nxt = _FakeOptions(100.0, exps), _FakeOptions(150.0, exps)
+    monkeypatch.setattr(dc, "history_inputs", lambda cfg: R.HistoryInputs(near, None, None, None))
+    monkeypatch.setattr(d0, "open_next", lambda path=None: nxt)
+    monkeypatch.setattr(d0, "stored_days", lambda path=None: {})
+    defs = [d for d in custom_defs() if d.id.endswith("_r2")]
+    res = dc.run(
+        history, load_config(), defs, dt.date(2026, 6, 1), dt.date(2026, 8, 31), dt.date(2026, 8, 1)
+    )
+    assert len(res.plans) == len(defs)
+    days = {r["Day"] for r in res.cells}
+    assert days & set(range(1, 6)) and days & set(range(6, 11))  # both contracts priced
+    assert {r["Side"] for r in res.days} <= {"CE", "PE"}
+    assert any(r["Expiry"] == "monthly" for r in res.days)  # 30 Jun, 28 Jul, 25 Aug
+    assert res.meta["not_priced"].get("near_no_real_prices", 0) == 0
