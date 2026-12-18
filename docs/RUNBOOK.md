@@ -338,6 +338,10 @@ Edit `config/calendar/events.yaml` (date, name, optional from/to IST), then
     run --ids custom --from 2021-11-17 --half-spread 0.28 --unseen-from 2025-07-01` (each at
     1:2 to 1:5; the `custom` lines at the end list them).
 
+19. Day1-Day10 study (D152), laptop: once `.venv\Scripts\python -m app.tools.day0_import
+    --next-week` (next week's real prices, a few GB downloaded), then `.venv\Scripts\python
+    -m app.tools.daycycle --ids all --half-spread 0.28` (5 years, unseen from Jul 2025).
+
 ## 3.11 The app on your phone and laptop (D120)
 
 One address for everything, live during market hours and history/Lab/journal at any time:

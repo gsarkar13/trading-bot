@@ -234,3 +234,30 @@ def test_retries_when_rate_limited() -> None:
     finally:
         d0.urllib.request.urlopen = real  # type: ignore[assignment]
     assert calls == [15.0, 30.0]
+
+
+def test_next_week_on_every_day(setup: dict[str, Any]) -> None:
+    import sqlite3
+
+    tmp = setup["tmp"]
+    ps = {p.day: p for p in d0.plan(sqlite3.connect(tmp / "main.db"), every_day=True)}
+    # every trading day gets the week after its nearest contract, checked on the first
+    # day that contract is the nearest (D152)
+    assert (ps["2025-01-10"].expiry, ps["2025-01-10"].check_day) == ("2025-01-23", "2025-01-17")
+    assert (ps["2025-01-17"].expiry, ps["2025-01-17"].kind) == ("2025-01-30", "MONTH")
+    assert (ps["2025-01-24"].expiry, ps["2025-01-24"].kind) == ("2025-02-06", "WEEK")
+    assert len(ps) == 7 and "2025-01-31" not in ps  # nothing after 6 Feb to check against
+    out = d0.run(
+        tmp / "main.db",
+        tmp / "next.db",
+        tmp / "cache",
+        setup["get"],
+        log=lambda s: None,
+        man=setup["man"],
+        every_day=True,
+    )
+    assert out["new"] == {"2025-01-23": "dhan-month", "2025-01-09": "upstox"}
+    assert "minutes" in out["rejected"]["2025-01-17"]  # no candles that day in the file
+    assert out["expiry_days"] == 7 and out["stored"] == 2
+    nxt = d0.open_next(tmp / "next.db")
+    assert nxt is not None and len(nxt.contract(dt.date(2025, 1, 30), K, "CE")) == MINUTES

@@ -82,6 +82,27 @@ def _row(i: int, r: StratResult) -> dict[str, Any]:
     }
 
 
+def select_defs(cfg: Any, ids: list[str]) -> list[Any]:
+    """Catalog entries for ids and group names ('all', 'paper', 'custom', ...)."""
+    from app.research.lab.catalog import price_action_defs
+
+    cat = full_catalog(cfg)
+    pa_ids = {d.id for d in price_action_defs()}
+    groups = {
+        "all": cat,
+        **{
+            b: [d for d in cat if d.bucket == b]
+            for b in ("paper", "research", "sideways", "chain", "custom")
+        },
+        "priceaction": [d for d in cat if d.id in pa_ids],  # candle + volume ideas (D108)
+    }
+    want = {d.id for g in ids if g in groups for d in groups[g]} | set(ids)
+    unknown = set(ids) - {d.id for d in cat} - set(groups)
+    if unknown:
+        raise SystemExit(f"unknown strategy ids: {', '.join(sorted(unknown))}")
+    return [d for d in cat if d.id in want]
+
+
 def run(
     ids: list[str],
     a: dt.date,
@@ -95,23 +116,7 @@ def run(
     from app.research.dataset import BROKER_SOURCES
 
     cfg = load_config()
-    cat = full_catalog(cfg)
-    from app.research.lab.catalog import price_action_defs
-
-    pa_ids = {d.id for d in price_action_defs()}
-    groups = {
-        "all": cat,
-        **{
-            b: [d for d in cat if d.bucket == b]
-            for b in ("paper", "research", "sideways", "chain", "custom")
-        },
-        "priceaction": [d for d in cat if d.id in pa_ids],  # candle + volume ideas (D108)
-    }
-    want = {d.id for g in ids if g in groups for d in groups[g]} | set(ids)
-    defs = [d for d in cat if d.id in want]
-    unknown = set(ids) - {d.id for d in cat} - set(groups)
-    if unknown:
-        raise SystemExit(f"unknown strategy ids: {', '.join(sorted(unknown))}")
+    defs = select_defs(cfg, ids)
     t0 = time.monotonic()
     started = dt.datetime.now(IST).isoformat(timespec="seconds")
 
