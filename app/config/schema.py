@@ -337,6 +337,37 @@ class SupertrendParams(_Strict):
     mult: Annotated[float, Field(gt=0)] = 3.0
 
 
+class StrP02Params(_Strict):
+    """The trader's STR_P02 (D150, D151): 4H Supertrend + 30m MACD + VWAP, 1 x 30m ATR."""
+
+    underlyings: tuple[str, ...] = ("NIFTY",)
+    rr: Annotated[float, Field(gt=0)] = 4.0
+    atr_mult: Annotated[float, Field(gt=0)] = 1.0
+    sides: Literal["both", "puts"] = "both"
+
+
+class StrP02PeParams(StrP02Params):
+    """STR_P02, puts only (D151)."""
+
+    sides: Literal["both", "puts"] = "puts"
+
+
+class StrP04Params(_Strict):
+    """The trader's STR_P04 (D150, D151): daily EMA9/21 + 1H Supertrend flip + VWAP."""
+
+    underlyings: tuple[str, ...] = ("NIFTY",)
+    rr: Annotated[float, Field(gt=0)] = 4.0
+    atr_mult: Annotated[float, Field(gt=0)] = 1.0
+
+
+class StrP01Params(_Strict):
+    """The trader's STR_P01 (D150, D151): 30m BB breakout + ADX + 15m EMA/volume/VWAP."""
+
+    underlyings: tuple[str, ...] = ("NIFTY",)
+    rr: Annotated[float, Field(gt=0)] = 2.0
+    atr_mult: Annotated[float, Field(gt=0)] = 1.5
+
+
 class Nr7Params(_Strict):
     """Yesterday was the narrowest range of 7 days: trade its breakout (Lab pick)."""
 
@@ -507,6 +538,10 @@ STRATEGY_PARAMS: dict[str, type[BaseModel]] = {
     "chain_score_ce": ChainScoreParams,
     "chain_score_2lot_book": ChainScore2LotBookParams,
     "chain_score_2lot_trail": ChainScore2LotTrailParams,
+    "str_p02": StrP02Params,
+    "str_p02_pe": StrP02PeParams,
+    "str_p04": StrP04Params,
+    "str_p01": StrP01Params,
 }
 
 

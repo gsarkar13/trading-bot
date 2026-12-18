@@ -16,17 +16,17 @@ REPO = __import__("pathlib").Path(__file__).resolve().parents[1]
 
 def test_seed_inserts_all_rows_once(migrated_engine: Engine) -> None:
     with Session(migrated_engine) as s:
-        assert len(sync_strategies_table(s, NOW)) == len(SEED_ROWS) == 35
+        assert len(sync_strategies_table(s, NOW)) == len(SEED_ROWS) == 39
         s.commit()
         assert sync_strategies_table(s, NOW) == []  # idempotent
         rows = s.scalars(select(StrategyRow).order_by(StrategyRow.priority)).all()
-        assert [r.priority for r in rows] == list(range(1, 36))
+        assert [r.priority for r in rows] == list(range(1, 40))
         assert all(r.requested_mode == "PAPER" for r in rows)
         # D110: the 11 paper strategies start ON, everything else (test pilot too) OFF
         on = {r.id for r in rows if r.active}
-        assert on == {r.id for r in SEED_ROWS if r.default_active} and len(on) == 18
+        assert on == {r.id for r in SEED_ROWS if r.default_active} and len(on) == 22
         assert "test_pilot" not in on and "vol_engulf_15m" in on and "pivot_r1s1_15m" in on
-        assert len(s.scalars(select(StrategyHistory)).all()) == 35
+        assert len(s.scalars(select(StrategyHistory)).all()) == 39
 
 
 def test_untouched_paper_rows_switch_on_once_but_trader_choices_stay(
@@ -89,4 +89,4 @@ def test_update_sh_path_keeps_strategies_on(migrated_engine: Engine) -> None:
     with Session(migrated_engine) as s:
         on = {r.id for r in s.scalars(select(StrategyRow)) if r.active}
         impl = {r.id for r in s.scalars(select(StrategyRow)) if r.code_status == "implemented"}
-    assert len(on) == 18 and "pivot_r1s1_15m" in impl and "chain_skew_res_ce" in on
+    assert len(on) == 22 and "pivot_r1s1_15m" in impl and "chain_skew_res_ce" in on
