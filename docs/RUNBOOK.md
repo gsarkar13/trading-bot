@@ -334,6 +334,10 @@ Edit `config/calendar/events.yaml` (date, name, optional from/to IST), then
    `reports\lab\lab_..._hs0.28_....xlsx`; its "Data" sheet says what the run had (futures
    volume vs the options' stand-in, VIX days, expiry days with next week's prices).
 
+18. Your own strategies STR_P01-P04, P09 (D150), laptop: `.venv\Scripts\python -m app.tools.lab
+    run --ids custom --from 2021-11-17 --half-spread 0.28 --unseen-from 2025-07-01` (each at
+    1:2 to 1:5; the `custom` lines at the end list them).
+
 ## 3.11 The app on your phone and laptop (D120)
 
 One address for everything, live during market hours and history/Lab/journal at any time:

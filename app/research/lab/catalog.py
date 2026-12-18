@@ -6,7 +6,7 @@ tuned on data (the settings are the textbook / most-quoted ones)."""
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from app.research.lab import families as F
@@ -749,6 +749,64 @@ def chain_defs(cfg: Any) -> list[StrategyDef]:
     return out
 
 
+CUSTOM_BEST_RR = {"str_p02": 4, "str_p01": 5, "str_p03": 2, "str_p04": 4, "str_p09": 5}
+
+
+def custom_defs() -> list[StrategyDef]:
+    """The trader's own multi-timeframe strategies (D150), each at targets of 2-5R; the
+    name marks the trader's stated best target. Bucket "custom" (`--ids custom`)."""
+    from app.research.lab import custom as C
+
+    rows: list[tuple[type[LabStrategy], str, str, str, dict[str, Any]]] = [
+        (
+            C.StrP02,
+            "str_p02",
+            "STR_P02 4H Supertrend + 30m MACD zero-line + VWAP",
+            "4H Supertrend(10,3) bias; 30m MACD crosses its signal beyond zero; 30m close "
+            "beyond VWAP; both sides; stop 1 x 30m ATR.",
+            {"tf": 30, "atr_mult": 1.0},
+        ),
+        (
+            C.StrBBBreak,
+            "str_p01",
+            "STR_P01 30m BB breakout + ADX + 15m EMA/volume/VWAP",
+            "30m close > BB(20,2) upper, 30m ADX >= 18, 15m EMA9 > EMA21, 15m volume >= "
+            "1.15 x avg(20), 15m close > VWAP; long only; stop 1.5 x 5m ATR.",
+            {"tf": 5, "atr_mult": 1.5, "vwap": True},
+        ),
+        (
+            C.StrP03,
+            "str_p03",
+            "STR_P03 Daily EMA21 bull + 30m Supertrend flip",
+            "Prior daily close > daily EMA(21); 30m Supertrend(10,3) flips up; 30m close > "
+            "VWAP; long only; stop 1 x 30m ATR.",
+            {"tf": 30, "atr_mult": 1.0},
+        ),
+        (
+            C.StrP04,
+            "str_p04",
+            "STR_P04 Daily EMA9/21 + 1H Supertrend flip + VWAP",
+            "Prior day's EMA9 vs EMA21 bias; 1H Supertrend(10,3) flips that way; 1H close "
+            "beyond VWAP; both sides; stop 1 x 30m ATR.",
+            {"tf": 30, "atr_mult": 1.0},
+        ),
+        (
+            C.StrBBBreak,
+            "str_p09",
+            "STR_P09 30m BB breakout + ADX + 15m EMA/volume, 15m ATR stop",
+            "STR_P01 without the VWAP filter, stop 1.2 x 15m ATR; long only.",
+            {"tf": 15, "atr_mult": 1.2, "vwap": False},
+        ),
+    ]
+    out = []
+    for cls, base, name, desc, params in rows:
+        for rr in (2, 3, 4, 5):
+            best = " (trader's best)" if CUSTOM_BEST_RR[base] == rr else ""
+            d = _lab(cls, f"{base}_r{rr}", f"{name}, 1:{rr}{best}", desc, rr=float(rr), **params)
+            out.append(replace(d, bucket="custom"))
+    return out
+
+
 def full_catalog(cfg: Any) -> list[StrategyDef]:
     import app.strategies.plugins  # noqa: F401  (registers the plugins)
 
@@ -758,6 +816,7 @@ def full_catalog(cfg: Any) -> list[StrategyDef]:
         *production_defs(cfg),
         *paper,
         *chain_defs(cfg),
+        *custom_defs(),
         *sideways_defs(paper),
         *(d for d in build_catalog() if d.id not in ids),
     ]
