@@ -10,7 +10,8 @@ taskkill /FI "WINDOWTITLE eq Algo Lab*" /T /F >nul 2>&1
 timeout /t 3 /nobreak >nul
 git pull --ff-only >> logs\research_nightly.log 2>&1
 call .venv\Scripts\activate.bat
-pip install -q -e . >> logs\research_nightly.log 2>&1
+REM packages only when pyproject.toml changed (D153: faster nightly run)
+fc /b pyproject.toml .venv\pyproject.installed >nul 2>&1 || (pip install -q -e . >> logs\research_nightly.log 2>&1 && copy /y pyproject.toml .venv\pyproject.installed >nul)
 python -m app.tools.sync_pull >> logs\research_nightly.log 2>&1
 python -m app.tools.init_db >> logs\research_nightly.log 2>&1
 call deploy\windows_research_lab.bat

@@ -118,3 +118,37 @@ def test_gateway_keeps_sync_local() -> None:
     from app.api.gateway import forwarded
 
     assert not forwarded("/api/sync/manifest")
+
+
+def test_unchanged_copy_is_not_read_again_and_a_cut_off_sync_repairs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D153: no nightly full copy or re-read when nothing changed; an interrupted run
+    leaves a marker and the next run re-reads the file and fixes it."""
+    blk = sy.BLOCK
+    remote = bytes(range(256)) * (blk // 256) + b"x" * (blk // 2)  # 1.5 blocks
+    hashes = sy.block_hashes_of(remote)
+    dest = tmp_path / "data" / "options_dhan.db"
+
+    def fetch(i: int) -> bytes:
+        return remote[i * blk : (i + 1) * blk]
+
+    assert sy.apply_blocks(dest, len(remote), hashes, fetch) == 2
+    assert dest.read_bytes() == remote
+    # second run: the remembered hashes are used, the file is not read at all
+    monkeypatch.setattr(sy, "block_hashes", lambda p: pytest.fail("re-read"))
+    assert sy.apply_blocks(dest, len(remote), hashes, fetch) == 0
+    monkeypatch.undo()
+    # a run cut off halfway: damaged bytes and the marker left behind
+    with dest.open("r+b") as f:
+        f.write(b"\0" * 10)
+    dest.with_name(dest.name + ".syncing").write_text("x")
+    assert sy.apply_blocks(dest, len(remote), hashes, fetch) == 1
+    assert dest.read_bytes() == remote and not dest.with_name(dest.name + ".syncing").exists()
+    # changed behind sync's back (size/time differ): read again, fixed
+    with dest.open("r+b") as f:
+        f.seek(blk)
+        f.write(b"y")
+    os.utime(dest, (1_000_000_000, 1_000_000_000))
+    assert sy.apply_blocks(dest, len(remote), hashes, fetch) == 1
+    assert dest.read_bytes() == remote

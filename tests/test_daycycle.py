@@ -1,4 +1,4 @@
-"""Day1-Day10 study (D152): day numbers, real-price legs, day plans chosen on older data."""
+"""Weekday study (D152, D153): current vs next week's contract, calls and puts apart."""
 
 from __future__ import annotations
 
@@ -8,10 +8,11 @@ from typing import Any
 from app.config.loader import REPO_ROOT, load_config
 from app.core.timeutil import IST
 from app.data.bars import Bar
-from app.research.backtest import Pricer, Trade
+from app.research.backtest import Leg, Pricer, Trade
 from app.research.contracts import load_specs
 from app.research.costs import ChargesTable
 from app.research.lab import daycycle as dc
+from app.research.lab.catalog import StrategyDef
 
 D = dt.date
 # Tuesday expiries; 24 Feb 2026 is the last of February (monthly)
@@ -24,18 +25,18 @@ def at(d: dt.date, h: int, m: int) -> dt.datetime:
     return dt.datetime.combine(d, dt.time(h, m), IST).astimezone(dt.UTC)
 
 
-def test_day_numbers_count_back_from_expiry() -> None:
+def test_current_and_next_week_contracts() -> None:
+    # the user's example: in the week of the 16 Dec expiry, current = 16 Dec, next = 23 Dec
+    dec = [D(2026, 12, 9), D(2026, 12, 16), D(2026, 12, 23), D(2026, 12, 30)]
+    assert dc.contracts_for(D(2026, 12, 11), dec) == (D(2026, 12, 16), D(2026, 12, 23))
+    # on the expiry day itself: the expiring contract is the current week's
+    assert dc.contracts_for(D(2026, 12, 16), dec) == (D(2026, 12, 16), D(2026, 12, 23))
     c = dc.DayCounter(DAYS)
-    near, nxt = dc.contracts_for(D(2026, 2, 11), EXP) or (None, None)
-    assert (near, nxt) == (D(2026, 2, 17), D(2026, 2, 24))
-    assert 10 - c.between(D(2026, 2, 11), near) == 6  # Wednesday after an expiry: Day6
-    assert 10 - c.between(D(2026, 2, 11), nxt) == 1  # ... and Day1 of next week's
-    assert 10 - c.between(D(2026, 2, 17), D(2026, 2, 17)) == 10  # expiry day: Day10
-    assert 10 - c.between(D(2026, 2, 17), D(2026, 2, 24)) == 5  # its next week: Day5
-    # the holiday week (26 Feb) has no Day6: Wednesday 25 Feb is Day7
-    assert 10 - c.between(D(2026, 2, 25), D(2026, 3, 3)) == 7
+    assert c.between(D(2026, 2, 11), D(2026, 2, 17)) == 4
+    assert c.between(D(2026, 2, 17), D(2026, 2, 17)) == 0
+    assert c.between(D(2026, 2, 25), D(2026, 3, 3)) == 3  # holiday Thursday skipped
     assert dc.monthly_set(EXP) == {D(2026, 2, 24), D(2026, 3, 10)}
-    assert dc.contracts_for(D(2026, 3, 4), EXP) is None  # no week after 10 Mar
+    assert dc.contracts_for(D(2026, 3, 4), EXP) is None
 
 
 class Store:
@@ -73,107 +74,74 @@ def pricer() -> Pricer:
     return Pricer(cfg, None, specs, {}, charges, object(), None, 0.25)  # type: ignore[arg-type]
 
 
-def test_both_contracts_priced_from_real_candles_only() -> None:
-    d = D(2026, 2, 11)
-    t = trade(d)
-    near = Store(
-        {
-            (D(2026, 2, 17), "CE"): {
-                at(d, 10, 0): Bar(at(d, 10, 0), 100, 100, 100, 100),
-                at(d, 11, 0): Bar(at(d, 11, 0), 120, 120, 120, 120),
-            }
-        }
-    )
-    nxt = Store({})  # next week's real candles missing that day: not tested
-    missing: dict[str, int] = {
-        "day_outside_1_10": 0,
-        "near_no_real_prices": 0,
-        "next_no_real_prices": 0,
+def bars(d: dt.date, a: float, b: float) -> dict[dt.datetime, Bar]:
+    return {
+        at(d, 10, 0): Bar(at(d, 10, 0), a, a, a, a),
+        at(d, 11, 0): Bar(at(d, 11, 0), b, b, b, b),
     }
+
+
+def test_both_contracts_priced_from_real_candles_and_checked_against_the_lab() -> None:
+    wed = D(2026, 2, 11)
+    t = trade(wed)
+    cur = Store({(D(2026, 2, 17), "CE"): bars(wed, 100, 120)})
+    nxt = Store({(D(2026, 2, 24), "CE"): bars(wed, 150, 165)})
+    pr = pricer()
+    lab_net = dc.real_leg(pr, t, D(2026, 2, 17), cur, 50)
+    assert lab_net is not None
+    t.real = Leg(25000, D(2026, 2, 17), "CE", 65, 100, 120, None, 1, None, lab_net, 0, 0, 0)
+    missing: dict[str, int] = {"cur_priced": 0, "next_priced": 0}
+    chk = dc.Check()
     out = dc.price_both(
-        "s",
-        [t],
-        pricer(),
-        near,
-        [nxt],
-        EXP,
-        dc.monthly_set(EXP),
-        dc.DayCounter(DAYS),
-        D(2026, 2, 1),
-        missing,
+        "s", [t], pr, cur, [nxt], EXP, dc.monthly_set(EXP), dc.DayCounter(DAYS), missing, chk
     )
-    assert [(p.day, p.contract, p.side, p.oos) for p in out] == [(6, dc.NEAR, "CE", True)]
-    assert missing["next_no_real_prices"] == 1
-    lot = 65
-    assert 0 < out[0].net < (120 - 100) * lot  # spread, slippage and charges come off
+    got = {p.contract: p for p in out}
+    assert got[dc.CUR].weekday == 2 and got[dc.CUR].dte == 4 and got[dc.CUR].side == "CE"
+    assert got[dc.NXT].expiry == D(2026, 2, 24) and got[dc.NXT].monthly
+    assert 0 < got[dc.CUR].net < 20 * 65 and 0 < got[dc.NXT].net < 15 * 65
+    assert (chk.compared, chk.differ) == (1, 0)  # same price as the Lab's own
+    t.real = Leg(25000, D(2026, 2, 17), "CE", 65, 100, 120, None, 1, None, 999.0, 0, 0, 0)
+    chk2 = dc.Check()
+    dc.price_both("s", [t], pr, cur, [Store({})], EXP, set(), dc.DayCounter(DAYS), missing, chk2)
+    assert chk2.differ == 1 and missing["next_no_real_prices"] == 1
 
 
-def P(day: int, side: str, net: float, oos: bool, sig: int, d: dt.date) -> dc.Priced:
-    return dc.Priced(
-        "s",
-        at(d, 10, 0),
-        day,
-        side,
-        dc.NEAR if day > 5 else dc.NEXT,
-        D(2026, 3, 3),
-        False,
-        net,
-        oos,
-        sig,
-    )
+def P(d: dt.date, side: str, contract: str, net: float) -> dc.Priced:
+    return dc.Priced("s", at(d, 10, 0), side, contract, D(2026, 3, 3), False, net, d.weekday(), 2)
 
 
-def test_day_plan_is_chosen_on_older_data_and_judged_unseen() -> None:
-    old, new = D(2024, 1, 3), D(2026, 1, 7)
-    rows: list[dc.Priced] = []
-    sig = 0
-    for i in range(12):  # Day7 calls win on older data; Day3 calls lose
-        sig += 1
-        rows.append(P(7, "CE", 500.0 if i % 3 else -300.0, False, sig, old + dt.timedelta(i)))
-        sig += 1
-        rows.append(P(3, "CE", -200.0, False, sig, old + dt.timedelta(i)))
-    for i in range(20):  # unseen: Day7 keeps winning, Day3 would have won (not chosen)
-        sig += 1
-        rows.append(P(7, "CE", 400.0 if i % 4 else -200.0, True, sig, new + dt.timedelta(7 * i)))
-        rows.append(P(2, "CE", 50.0, True, sig, new + dt.timedelta(7 * i)))  # same signal
-        sig += 1
-        rows.append(P(3, "CE", 900.0, True, sig, new + dt.timedelta(7 * i)))
-    plan = dc.make_plan("s", "S", rows)
-    assert plan.cells == [(7, dc.NEAR, "CE")]
-    assert plan.oos.n == 20 and plan.verdict == "Candidate"  # one trade per signal
-    c = plan.consistency
-    assert c["weeks_traded"] == 20 and c["months_profitable"] == c["months_traded"]
-    none = dc.make_plan("s", "S", [P(7, "PE", -1.0, False, i, old) for i in range(12)])
-    assert none.verdict == "No day plan"
-
-
-def test_plan_row_and_summary_are_plain_values(tmp_path: Any) -> None:
-    rows = [P(8, "PE", 300.0, i >= 12, i, D(2025, 1, 1) + dt.timedelta(7 * i)) for i in range(40)]
-    plan = dc.make_plan("s", "S", rows)
-    res = dc.Result([plan], [], [], {"from": "x"})
-    s = dc.summary(res)
-    assert s["plans"][0]["Days (side)"] == "D8 PE" and s["verdicts"] == {"Candidate": 1}
-    assert dc.cell_label(6, dc.NEXT, "CE") == "D6 CE (next week)"  # holiday-shortened week
+def test_tables_split_weekday_contract_side_and_expiry_era(tmp_path: Any) -> None:
+    mon_old, mon_new = D(2024, 1, 1), D(2026, 1, 5)
+    rows = [
+        P(mon_old, "PE", dc.CUR, 500.0),
+        P(mon_new, "PE", dc.CUR, -100.0),
+        P(mon_new, "CE", dc.NXT, 300.0),
+        P(mon_new + dt.timedelta(1), "CE", dc.NXT, -50.0),
+    ]
+    sd = StrategyDef("s", "S", "f", "d", lambda: None, {}, False, "custom")  # type: ignore[arg-type,return-value]
+    tab = dc.build_table(sd, 3, rows)
+    assert tab.cell(dc.CUR, "PE", 0, "thu").exp == 500.0  # Thursday-expiry years
+    assert tab.cell(dc.CUR, "PE", 0, "tue").exp == -100.0  # from Sep 2025
+    assert tab.cell(dc.CUR, "PE").n == 2 and tab.cell(dc.NXT, "CE").exp == 125.0
+    r = dc.summary_row(tab)
+    assert r["Next CE ₹/trade"] == 125.0 and r["Cur PE ₹/trade"] == 200.0
+    assert dc.summary_row(tab)["Next best day (tue)"] == "-"  # fewer than 5 trades a cell
+    wd = dc.weekday_rows(tab)
+    assert {(x["Contract"], x["Side"], x["Weekday"]) for x in wd} >= {
+        ("current week", "PE", "Mon"),
+        ("next week", "CE", "Tue"),
+        ("next week", "CE", "All days"),
+    }
+    res = dc.Result([tab], dc.Check(3, 0), [], {"from": "x"})
     p = dc.write_excel(tmp_path / "d.xlsx", res)
     from openpyxl import load_workbook
 
     assert load_workbook(p).sheetnames == [
-        "Plans",
-        "Days (all strategies)",
-        "Strategy x day",
-        "Plan by year",
+        "Summary",
+        "By weekday",
+        "By year",
+        "Coverage",
+        "Check",
         "Read me",
     ]
-
-
-def test_a_short_week_keeps_next_weeks_day6_apart() -> None:
-    old = D(2024, 1, 3)
-    rows = [P(6, "CE", 300.0, False, i, old) for i in range(12)]  # nearest contract
-    rows += [
-        dc.Priced(
-            "s", at(old, 10, 0), 6, "CE", dc.NEXT, D(2024, 1, 9), False, -500.0, False, 100 + i
-        )
-        for i in range(12)
-    ]  # next week's contract that is only 4 sessions away (holiday-moved expiry)
-    plan = dc.make_plan("s", "S", rows)
-    assert plan.cells == [(6, dc.NEAR, "CE")]  # the losing next-week Day6 is not mixed in
+    assert dc.summary(res)["strategies"][0]["id"] == "s"
