@@ -342,6 +342,10 @@ def test_daycycle_runs_end_to_end(history: Engine, monkeypatch: pytest.MonkeyPat
     )
     assert strict.meta["complete_days"] == 0
     assert all(t.cell(dc.CUR, "CE").n == 0 for t in strict.tables)
+    # the report's trade count is the kept signals; the all-days count is kept apart
+    assert all(t.trades == 0 and t.all_trades > 0 for t in strict.tables)
+    row = dc.summary_row(strict.tables[0])
+    assert row["Index trades"] == 0 and row["Index trades, all days"] > 0
 
 
 def test_daycycle_reads_expiry_day_chains_from_the_next_week_store(

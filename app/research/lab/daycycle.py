@@ -352,7 +352,8 @@ class StratTable:
     sid: str
     name: str
     bucket: str
-    trades: int = 0  # index trades (before pricing)
+    trades: int = 0  # index trades counted in this report (strict: the kept signals)
+    all_trades: int = 0  # index trades on all days, before any filter
     cells: dict[tuple[str, str, int, str], Cell] = field(default_factory=dict)
     years: dict[tuple[str, str, int], float] = field(default_factory=dict)
 
@@ -371,8 +372,12 @@ class StratTable:
         return self.cells.get((contract, side, wd, era), Cell())
 
 
-def build_table(sd: StrategyDef, n_trades: int, priced: Sequence[Priced]) -> StratTable:
-    tab = StratTable(sd.id, sd.name, sd.bucket, n_trades)
+def build_table(
+    sd: StrategyDef, n_trades: int, priced: Sequence[Priced], all_trades: int | None = None
+) -> StratTable:
+    tab = StratTable(
+        sd.id, sd.name, sd.bucket, n_trades, n_trades if all_trades is None else all_trades
+    )
     for p in priced:
         tab.add(p)
     return tab
@@ -505,7 +510,9 @@ def run(
         for p in priced:
             td = to_ist(p.at).date()
             cover[(td.year, td.weekday())][1 if p.contract == CUR else 2] += 1
-        tables.append(build_table(sd, len(res.trades), priced))
+        # strict mode counts only the signals kept (Codex on PR #111); all days alongside
+        kept = len({p.signal for p in priced}) if complete else len(res.trades)
+        tables.append(build_table(sd, kept, priced, len(res.trades)))
     progress(len(defs), len(defs), "done")
     coverage = [
         {
@@ -563,6 +570,7 @@ def _best(tab: StratTable, contract: str, era: str, min_n: int = 5) -> str:
 def summary_row(tab: StratTable) -> dict[str, Any]:
     row: dict[str, Any] = {"Strategy": tab.name, "id": tab.sid, "Group": tab.bucket}
     row["Index trades"] = tab.trades
+    row["Index trades, all days"] = tab.all_trades
     for contract in (CUR, NXT):
         lab = "Cur" if contract == CUR else "Next"
         for side in ("CE", "PE"):
