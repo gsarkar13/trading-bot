@@ -968,7 +968,7 @@ class TradingEngine:
             self._shadow_trades[(sb, day)] = self._shadow_trades.get((sb, day), 0) + 1
             opened = True
         # portfolio book
-        mode, why = self._mode_for(slot, row)
+        mode, why = self._mode_for(slot, row, direction=sig.direction)
         book = "PAPER" if mode is Mode.PAPER else "REAL"
         checklist["mode"] = mode.value
         if why:
@@ -1071,7 +1071,11 @@ class TradingEngine:
         return None
 
     def _mode_for(
-        self, slot: Slot, row: StrategyRow | None, track: bool = True
+        self,
+        slot: Slot,
+        row: StrategyRow | None,
+        track: bool = True,
+        direction: str | None = None,
     ) -> tuple[Mode, tuple[str, ...]]:
         """`track=False` for views (dashboard): no invariant-14 bookkeeping or alerts."""
         now = self.now()
@@ -1098,6 +1102,15 @@ class TradingEngine:
         # (Codex on PR #101 and #102: fail closed)
         if mode.is_real_money and slot.id not in allow:
             mode, reasons = Mode.PAPER, (*reasons, "not in modes.live_strategies")
+        sides = self.cfg.modes.live_sides.get(slot.id)
+        # D156: a side not listed for this strategy trades on paper only
+        if mode.is_real_money and sides and direction is not None:
+            side = {"LONG_CE": "CE", "LONG_PE": "PE"}.get(direction)
+            if side not in sides:
+                mode, reasons = (
+                    Mode.PAPER,
+                    (*reasons, f"{side or direction}: paper only (modes.live_sides)"),
+                )
         if mode is Mode.SEMI and self.semi is None:
             mode, reasons = Mode.PAPER, (*reasons, "no SEMI task channel running")
         if not track:

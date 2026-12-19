@@ -379,7 +379,9 @@ Real orders go only to the strategies in `modes.live_strategies` (config/default
 trade, at most 2 open, 4 trades a day, ₹5,000 a day, and a **total stop of ₹10,000**: once
 real trading has lost that much in all, no new real entries until you review and type
 `RESET BREAKERS <date>` on the dashboard; that gives a fresh ₹10,000). Paper keeps running
-for every strategy as before.
+for every strategy as before. `modes.live_sides` limits a live strategy's real money to
+one side (D156): ema200_reversal_1m_avg3 and supertrend_7_3_15m take calls with real money;
+their put signals open on the PAPER book (the journal says "paper only (modes.live_sides)").
 
 Once, after 15:45 (or before 08:30), on the server:
 

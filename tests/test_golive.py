@@ -210,3 +210,44 @@ def test_an_empty_live_list_allows_no_real_money(migrated_engine: Engine, tmp_pa
     h, live = live_harness(migrated_engine, tmp_path, real_risk())
     h.engine.cfg = h.cfg.model_copy(update={"modes": ModesConfig(global_ceiling=Mode.LIVE)})
     assert run_one(h, live) == "OPENED PAPER PAPER"
+
+
+def _sides(h: Harness, sides: tuple[str, ...]) -> None:
+    h.engine.cfg = h.cfg.model_copy(
+        update={
+            "modes": ModesConfig(
+                global_ceiling=Mode.LIVE,
+                live_strategies=("pdh_pdl_breakout",),
+                live_sides={"pdh_pdl_breakout": sides},  # type: ignore[dict-item]
+            )
+        }
+    )
+
+
+def test_a_side_outside_live_sides_trades_on_paper(migrated_engine: Engine, tmp_path: Path) -> None:
+    h, live = live_harness(migrated_engine, tmp_path, real_risk())
+    other = "PE" if SIG[0] == "LONG_CE" else "CE"
+    _sides(h, (other,))
+    assert run_one(h, live) == "OPENED PAPER PAPER"
+    slot = h.engine.slots[0]
+    _m, why = h.engine._mode_for(slot, h.engine._row(slot.id), track=False, direction=SIG[0])
+    assert any("paper only (modes.live_sides)" in w for w in why)
+
+
+def test_a_listed_side_still_trades_real(migrated_engine: Engine, tmp_path: Path) -> None:
+    h, live = live_harness(migrated_engine, tmp_path, real_risk())
+    _sides(h, (SIG[0].removeprefix("LONG_"),))
+    assert run_one(h, live) == "OPENED REAL LIVE"
+
+
+def test_default_config_live_calls_only_for_two_strategies() -> None:
+    cfg = load_config()
+    assert cfg.modes.live_sides == {
+        "ema200_reversal_1m_avg3": ("CE",),
+        "supertrend_7_3_15m": ("CE",),
+    }
+
+
+def test_live_sides_must_name_a_configured_strategy() -> None:
+    with pytest.raises(ValueError, match="live_sides"):
+        PlatformConfig(modes=ModesConfig(live_sides={"nope": ("CE",)}))

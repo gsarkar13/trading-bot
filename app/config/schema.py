@@ -173,6 +173,9 @@ class ModesConfig(_Strict):
     global_ceiling: Mode = Mode.PAPER
     # Strategies `golive --enable` switches to LIVE (D149); the rest stay as they are.
     live_strategies: tuple[str, ...] = ()
+    # D156: sides a live strategy may take with real money; the other side stays PAPER
+    # (a strategy not listed may take both). Values: CE (calls), PE (puts).
+    live_sides: dict[str, tuple[Literal["CE", "PE"], ...]] = Field(default_factory=dict)
     semi_task_protective_stop_timeout_s: PosInt = 120
     semi_skip_mute_minutes: PosInt = 30
 
@@ -794,6 +797,11 @@ class PlatformConfig(_Strict):
         for sid in self.modes.live_strategies:
             if sid not in configured:
                 raise ValueError(f"modes.live_strategies: {sid!r} is not a configured strategy")
+        for sid, sides in self.modes.live_sides.items():
+            if sid not in configured:
+                raise ValueError(f"modes.live_sides: {sid!r} is not a configured strategy")
+            if not sides:
+                raise ValueError(f"modes.live_sides: {sid!r} lists no side")
         if self.risk.segment_allocation.enabled:
             alloc = self.risk.segment_allocation
             if alloc.options_inr + alloc.stock_inr > self.risk.capital_inr:
