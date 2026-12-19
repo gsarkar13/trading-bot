@@ -317,14 +317,17 @@ def run(
     live = d0.open_next(nw.LIVE_PATH)  # recorded by the server after each close (D154)
     next_stores = [s for s in (nxt, live, hist.day0) if s is not None]
     chain = hist.chain
-    if nxt is not None and chain is not None:
-        # expiry-day chains from the next-week store, which holds every day the Day0 store
-        # does and more (Codex on PR #106); other days keep the 5-year history's chain
+    if (nxt is not None or live is not None) and chain is not None:
+        # expiry-day chains from the next-week stores (imported, then recorded), which hold
+        # every day the Day0 store does and more (Codex on PR #106, #109); other days keep
+        # the 5-year history's chain
         from app.research import dhan_options as dh
         from app.research.history_chain import HistoryChains
 
         chain.close()
-        chain = HistoryChains(dh.DB_PATH, d0.NEXT_PATH, list(hist.dhan.expiries()))
+        chain = HistoryChains(
+            dh.DB_PATH, [d0.NEXT_PATH, nw.LIVE_PATH, d0.DB_PATH], list(hist.dhan.expiries())
+        )
     ds = load_dataset(
         engine,
         ("NIFTY",),

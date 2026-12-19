@@ -22,6 +22,7 @@ import bisect
 import datetime as dt
 import sqlite3
 from collections import OrderedDict
+from collections.abc import Sequence
 from pathlib import Path
 
 from app.core.timeutil import IST, to_ist
@@ -36,12 +37,19 @@ def _epoch(d: dt.date, t: dt.time) -> int:
 
 
 class HistoryChains:
-    def __init__(self, store: Path, day0: Path | None, expiries: list[dt.date]) -> None:
-        self.store, self.day0 = store, day0 if day0 is not None and day0.exists() else None
+    def __init__(
+        self, store: Path, day0: Path | Sequence[Path] | None, expiries: list[dt.date]
+    ) -> None:
+        """`day0`: the store(s) holding next week's contract on expiry days, in order of
+        preference (the first that holds a day wins; Codex on PR #109)."""
+        paths = [day0] if isinstance(day0, Path) else list(day0 or [])
+        self.day0s = [p for p in paths if p.exists()]
+        self.store = store
+        self.day0 = self.day0s[0] if self.day0s else None
         self.expiries = sorted(expiries)
         self._db: sqlite3.Connection | None = None
-        self._d0: sqlite3.Connection | None = None
-        self._held: dict[dt.date, dt.date] | None = None
+        self._d0s: list[sqlite3.Connection] = []
+        self._held: dict[dt.date, tuple[int, dt.date]] | None = None
         self._days: OrderedDict[dt.date, tuple[list[dt.datetime], list[Chain]]] = OrderedDict()
         self._mday: dt.date | None = None  # the day whose single minutes are cached
         self._mins: dict[int, Chain | None] = {}
@@ -52,15 +60,19 @@ class HistoryChains:
             self._db = sqlite3.connect(f"file:{self.store}?mode=ro", uri=True, timeout=30)
         return self._db
 
-    def day0_held(self) -> dict[dt.date, dt.date]:
-        """Expiry day -> next week's expiry, for the days the Day0 store holds."""
+    def _held_map(self) -> dict[dt.date, tuple[int, dt.date]]:
         if self._held is None:
             self._held = {}
-            if self.day0 is not None:
-                self._d0 = sqlite3.connect(f"file:{self.day0}?mode=ro", uri=True, timeout=30)
-                for d, e in self._d0.execute("SELECT day, expiry FROM days"):
-                    self._held[dt.date.fromisoformat(d)] = dt.date.fromisoformat(e)
+            for i, path in enumerate(self.day0s):
+                c = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
+                self._d0s.append(c)
+                for d, e in c.execute("SELECT day, expiry FROM days"):
+                    self._held.setdefault(dt.date.fromisoformat(d), (i, dt.date.fromisoformat(e)))
         return self._held
+
+    def day0_held(self) -> dict[dt.date, dt.date]:
+        """Expiry day -> next week's expiry, for the days the Day0 store(s) hold."""
+        return {d: e for d, (_, e) in self._held_map().items()}
 
     def contract(self, d: dt.date) -> tuple[sqlite3.Connection, dt.date, bool] | None:
         """(store, expiry, is Day0) of the contract traded on day d; None = no chain."""
@@ -68,10 +80,11 @@ class HistoryChains:
         if i >= len(self.expiries):
             return None
         if self.expiries[i] == d:  # Day0: next week's, from the Day0 store only
-            nxt = self.day0_held().get(d)
-            if nxt is None or self._d0 is None:
+            got = self._held_map().get(d)
+            if got is None:
                 return None
-            return self._d0, nxt, True
+            i, nxt = got
+            return self._d0s[i], nxt, True
         return self._conn(), self.expiries[i], False
 
     # ------------------------------------------------------------------ one day
@@ -188,7 +201,7 @@ class HistoryChains:
         return 1
 
     def close(self) -> None:
-        for c in (self._db, self._d0):
+        for c in (self._db, *self._d0s):
             if c is not None:
                 c.close()
-        self._db = self._d0 = None
+        self._db, self._d0s, self._held = None, [], None
