@@ -522,5 +522,9 @@ def summary(res: Result) -> dict[str, Any]:
         "meta": res.meta,
         "check_examples": res.check.examples,
         "strategies": [summary_row(t) for t in res.tables],
+        # the same detail as the workbook (Codex on PR #108): weekday x contract x side
+        # with the Thursday- and Tuesday-expiry periods, and the yearly results
+        "by_weekday": [r for t in res.tables for r in weekday_rows(t)],
+        "by_year": [r for t in res.tables for r in year_rows(t)],
         "coverage": res.coverage,
     }

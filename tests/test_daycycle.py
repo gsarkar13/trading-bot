@@ -144,4 +144,7 @@ def test_tables_split_weekday_contract_side_and_expiry_era(tmp_path: Any) -> Non
         "Check",
         "Read me",
     ]
-    assert dc.summary(res)["strategies"][0]["id"] == "s"
+    js = dc.summary(res)
+    assert js["strategies"][0]["id"] == "s"
+    assert {r["Weekday"] for r in js["by_weekday"]} >= {"Mon", "Tue", "All days"}
+    assert js["by_year"] and "Tue-era ₹/trade" in js["by_weekday"][0]
