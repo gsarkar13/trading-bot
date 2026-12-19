@@ -36,6 +36,17 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - thin CLI
     ap.add_argument("--from", dest="a", type=dt.date.fromisoformat, default=dt.date(2021, 11, 17))
     ap.add_argument("--to", dest="b", type=dt.date.fromisoformat, default=None)
     ap.add_argument("--half-spread", type=float, default=None)
+    ap.add_argument(
+        "--complete-only",
+        action="store_true",
+        help="only days where index, VIX, current and next week's options are all complete, "
+        "and only trades priced on both contracts (D155)",
+    )
+    ap.add_argument(
+        "--require-futures",
+        action="store_true",
+        help="with --complete-only: also need the futures minutes (exist only from Dec 2025)",
+    )
     ap.add_argument("--on-server", action="store_true", help="allow it on the trading server")
     a = ap.parse_args(argv)
     cfg = load_config()
@@ -52,13 +63,27 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - thin CLI
         if i % 10 == 0 or i == n:
             print(f"  {i}/{n} {s}", flush=True)
 
-    res = dc.run(engine, cfg, defs, a.a, b, a.half_spread, progress)
+    res = dc.run(
+        engine, cfg, defs, a.a, b, a.half_spread, progress, a.complete_only, a.require_futures
+    )
     OUT.mkdir(parents=True, exist_ok=True)
-    stem = f"daycycle_{res.meta['from']}_{res.meta['to']}_{now:%Y%m%d_%H%M}"
+    tag = "_complete" if a.complete_only else ""
+    stem = f"daycycle_{res.meta['from']}_{res.meta['to']}{tag}_{now:%Y%m%d_%H%M}"
     xlsx = dc.write_excel(OUT / f"{stem}.xlsx", res)
     s = dc.summary(res)
     (OUT / f"{stem}.json").write_text(json.dumps(s, default=str, indent=1), encoding="utf-8")
     print(json.dumps(s["meta"], default=str, indent=1))
+    print("\nComplete data (unbroken runs of trading days; all of them in the sheet):")
+    by: dict[str, list[dict[str, object]]] = {}
+    for r in res.data_ranges:
+        by.setdefault(str(r["Data"]), []).append(r)
+    for name, rs in by.items():
+        total = sum(int(str(r["Days"])) for r in rs)
+        longest = sorted(rs, key=lambda r: -int(str(r["Days"])))[:3]
+        print(
+            f"  {name}: {total} days in {len(rs)} runs; longest "
+            + ", ".join(f"{r['From']}..{r['To']} ({r['Days']})" for r in longest)
+        )
     if res.check.differ:
         print(f"\nWARNING: {res.check.differ} trades priced differently from the Lab:")
         for e in res.check.examples:

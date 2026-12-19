@@ -335,6 +335,13 @@ def test_daycycle_runs_end_to_end(history: Engine, monkeypatch: pytest.MonkeyPat
     assert res.check.differ == 0  # the Lab priced the same current-week trades the same
     assert any(t.cell(dc.NXT, "CE").n or t.cell(dc.NXT, "PE").n for t in res.tables)
     assert {r["Weekday"] for r in res.coverage} <= {"Mon", "Tue", "Wed", "Thu", "Fri"}
+    assert {r["Data"] for r in res.data_ranges} >= {"NIFTY index minutes"}
+    # strict mode: the fake stores have no `days` table, so no day is complete
+    strict = dc.run(
+        history, load_config(), defs[:1], dt.date(2026, 6, 1), dt.date(2026, 8, 31), complete=True
+    )
+    assert strict.meta["complete_days"] == 0
+    assert all(t.cell(dc.CUR, "CE").n == 0 for t in strict.tables)
 
 
 def test_daycycle_reads_expiry_day_chains_from_the_next_week_store(

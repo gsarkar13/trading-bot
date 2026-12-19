@@ -32,6 +32,7 @@ import datetime as dt
 from collections import defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import Engine
@@ -68,6 +69,7 @@ class Priced:
     net: float  # 1 lot, after spread, slippage and charges
     weekday: int  # 0 = Monday
     dte: int  # trading days left to the contract's expiry (0 = expiry day)
+    signal: int = -1  # the trade's index in its strategy (one signal, two contracts)
 
     @property
     def era(self) -> str:
@@ -210,7 +212,7 @@ def price_both(
 ) -> list[Priced]:
     out: list[Priced] = []
     step = int(pricer.specs["NIFTY"].strike_interval)
-    for t in trades:
+    for i, t in enumerate(trades):
         d = to_ist(t.entry_at).date()
         pair = contracts_for(d, expiries)
         if pair is None:
@@ -251,9 +253,96 @@ def price_both(
                     net,
                     d.weekday(),
                     counter.between(d, exp),
+                    i,
                 )
             )
     return out
+
+
+# ------------------------------------------------------------------ complete days (D155)
+MIN_DAY_MINUTES = 370  # of 375: a full session (a few missing minutes are normal)
+MIN_NEXT_MINUTES = 300  # next week's contract: the import's own bar (D152, D154)
+CHECKS = (
+    ("index", "NIFTY index minutes"),
+    ("vix", "India VIX (previous close)"),
+    ("current", "current week's options"),
+    ("next", "next week's options"),
+    ("futures", "NIFTY futures minutes (volume)"),
+)
+
+
+def store_minutes(path: Any) -> dict[dt.date, tuple[str | None, int]]:
+    """day -> (contract held that day, minutes) from an option store's `days` table."""
+    import sqlite3
+
+    if path is None or not Path(path).exists():
+        return {}
+    with sqlite3.connect(f"file:{path}?mode=ro", uri=True) as c:
+        return {
+            dt.date.fromisoformat(d): (e, int(n or 0))
+            for d, e, n in c.execute("SELECT day, expiry, minutes FROM days")
+        }
+
+
+def day_status(
+    days: Sequence[dt.date],
+    index_minutes: dict[dt.date, int],
+    futures_minutes: dict[dt.date, int],
+    vix_ok: Callable[[dt.date], bool],
+    current: dict[dt.date, tuple[str | None, int]],
+    nexts: Sequence[dict[dt.date, tuple[str | None, int]]],
+    expiries: Sequence[dt.date],
+) -> dict[dt.date, dict[str, bool]]:
+    """Per trading day, which data sources are complete."""
+    out = {}
+    for d in days:
+        pair = contracts_for(d, expiries)
+        cur = current.get(d)
+        cur_ok = (
+            pair is not None
+            and cur is not None
+            and cur[1] >= MIN_DAY_MINUTES
+            and (cur[0] is None or cur[0] == pair[0].isoformat())
+        )
+        nxt_ok = pair is not None and any(
+            (g := n.get(d)) is not None and g[1] >= MIN_NEXT_MINUTES and g[0] == pair[1].isoformat()
+            for n in nexts
+        )
+        out[d] = {
+            "index": index_minutes.get(d, 0) >= MIN_DAY_MINUTES,
+            "vix": vix_ok(d),
+            "current": cur_ok,
+            "next": nxt_ok,
+            "futures": futures_minutes.get(d, 0) >= MIN_DAY_MINUTES,
+        }
+    return out
+
+
+def ranges(days: Sequence[dt.date], ok: set[dt.date]) -> list[tuple[dt.date, dt.date, int]]:
+    """Unbroken runs of trading days that are all in `ok`: (first, last, days)."""
+    out: list[tuple[dt.date, dt.date, int]] = []
+    run: list[dt.date] = []
+    for d in sorted(days):
+        if d in ok:
+            run.append(d)
+        elif run:
+            out.append((run[0], run[-1], len(run)))
+            run = []
+    if run:
+        out.append((run[0], run[-1], len(run)))
+    return out
+
+
+def complete_only(
+    priced: Sequence[Priced], status: dict[dt.date, dict[str, bool]], need: Sequence[str]
+) -> list[Priced]:
+    """Trades on days where every source in `need` is complete AND priced on both
+    contracts, so current and next week are compared on exactly the same trades."""
+    good = {d for d, st in status.items() if all(st[k] for k in need)}
+    both: dict[int, set[str]] = defaultdict(set)
+    for p in priced:
+        both[p.signal].add(p.contract)
+    return [p for p in priced if to_ist(p.at).date() in good and both[p.signal] == {CUR, NXT}]
 
 
 @dataclass
@@ -295,6 +384,7 @@ class Result:
     check: Check
     coverage: list[dict[str, Any]]
     meta: dict[str, Any]
+    data_ranges: list[dict[str, Any]] = field(default_factory=list)
 
 
 def run(
@@ -305,7 +395,11 @@ def run(
     b: dt.date,
     half_spread: float | None = None,
     progress: Callable[[int, int, str], None] = lambda i, n, s: None,
+    complete: bool = False,
+    require_futures: bool = False,
 ) -> Result:
+    """`complete` (D155): keep only trades on days where every data source is complete
+    (`require_futures` adds the futures minutes) and priced on both contracts."""
     from app.research import day0_options as d0
 
     hist = history_inputs(cfg)
@@ -364,6 +458,24 @@ def run(
     expiries = list(hist.dhan.expiries())
     monthly = monthly_set(expiries)
     counter = DayCounter(d.trading_days)
+    run_days = sorted(x for x in d.trading_days if a <= x <= b)
+    idx_min: dict[dt.date, int] = defaultdict(int)
+    for bar in d.bars:
+        idx_min[to_ist(bar.ts).date()] += 1
+    fut_min: dict[dt.date, int] = defaultdict(int)
+    for ts in d.futures:
+        fut_min[to_ist(ts).date()] += 1
+    status = day_status(
+        run_days,
+        idx_min,
+        fut_min,
+        lambda x: ds.vix_prior_close(x) is not None,
+        store_minutes(getattr(hist.dhan, "path", None)),
+        [store_minutes(getattr(s, "path", None)) for s in next_stores],
+        expiries,
+    )
+    need = [k for k, _ in CHECKS if k != "futures" or require_futures]
+    complete_days = {x for x, st in status.items() if all(st[k] for k in need)}
     missing: dict[str, int] = defaultdict(int)
     check = Check()
     tables: list[StratTable] = []
@@ -383,8 +495,12 @@ def run(
             missing,
             check,
         )
+        if complete:
+            priced = complete_only(priced, status, need)
         for t in res.trades:
             td = to_ist(t.entry_at).date()
+            if complete and td not in complete_days:
+                continue
             cover[(td.year, td.weekday())][0] += 1
         for p in priced:
             td = to_ist(p.at).date()
@@ -414,10 +530,19 @@ def run(
         "priced": dict(missing),
         "check": {"compared": check.compared, "differ": check.differ},
         "tuesday_expiry_from": str(TUESDAY_FROM),
+        "complete_only": complete,
+        "complete_needs": need,
+        "complete_days": len(complete_days),
+        "trading_days": len(run_days),
     }
     if chain is not None:
         chain.close()
-    return Result(tables, check, coverage, meta)
+    data_ranges = []
+    for key, label in (*CHECKS, ("all", "ALL of: " + ", ".join(need))):
+        ok = complete_days if key == "all" else {x for x, st in status.items() if st[key]}
+        for first, last, n in ranges(run_days, ok):
+            data_ranges.append({"Data": label, "From": str(first), "To": str(last), "Days": n})
+    return Result(tables, check, coverage, meta, data_ranges)
 
 
 # ------------------------------------------------------------------ report
@@ -505,6 +630,7 @@ def write_excel(path: Any, res: Result) -> Any:
     _sheet(wb.create_sheet("By weekday"), [r for t in res.tables for r in weekday_rows(t)])
     _sheet(wb.create_sheet("By year"), [r for t in res.tables for r in year_rows(t)])
     _sheet(wb.create_sheet("Coverage"), res.coverage)
+    _sheet(wb.create_sheet("Complete data"), res.data_ranges)
     chk = wb.create_sheet("Check")
     chk.append(["Lab trades re-priced (current week, non-expiry days)", res.check.compared])
     chk.append(["Different from the Lab", res.check.differ])
@@ -530,4 +656,5 @@ def summary(res: Result) -> dict[str, Any]:
         "by_weekday": [r for t in res.tables for r in weekday_rows(t)],
         "by_year": [r for t in res.tables for r in year_rows(t)],
         "coverage": res.coverage,
+        "data_ranges": res.data_ranges,
     }
