@@ -23,6 +23,7 @@ from app.research import sync as sy
 LOCAL = {
     "platform.db": Path("data") / "platform.db",
     "options_dhan.db": Path("data") / "options_dhan.db",
+    "options_next_live.db": Path("data") / "options_next_live.db",  # D154
 }
 PUSHED = Path("data") / "sync" / "pushed.json"
 REPORTS = Path("reports") / "lab"

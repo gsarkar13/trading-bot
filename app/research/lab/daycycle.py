@@ -12,7 +12,8 @@ How it is done, so the numbers can be trusted:
     contract
   * every trade is then priced twice, at the money, from REAL 1-minute option candles:
     current week from the 5-year history, next week from `options_next.db`
-    (`day0_import --next-week`) or the Day0 store. No formula: a trade without real
+    (`day0_import --next-week`), `options_next_live.db` (recorded by the server after
+    each close, D154) or the Day0 store. No formula: a trade without real
     candles for a contract is left out of that contract's numbers (the "Coverage" sheet
     shows how many)
   * the "Check" sheet re-prices the current-week trades the Lab itself priced and
@@ -310,8 +311,11 @@ def run(
     hist = history_inputs(cfg)
     if hist.dhan is None:
         raise ValueError("the trusted 5-year option history is needed (dhan_check)")
+    from app.research import next_week_live as nw
+
     nxt = d0.open_next()
-    next_stores = [s for s in (nxt, hist.day0) if s is not None]
+    live = d0.open_next(nw.LIVE_PATH)  # recorded by the server after each close (D154)
+    next_stores = [s for s in (nxt, live, hist.day0) if s is not None]
     chain = hist.chain
     if nxt is not None and chain is not None:
         # expiry-day chains from the next-week store, which holds every day the Day0 store
@@ -402,6 +406,7 @@ def run(
         "half_spread": cm_half(cfg) if half_spread is None else half_spread,
         "strategies": len(defs),
         "next_week_store_days": len(d0.stored_days(d0.NEXT_PATH)) if nxt is not None else 0,
+        "next_week_recorded_days": len(d0.stored_days(nw.LIVE_PATH)) if live is not None else 0,
         "day0_store_days": len(d0.stored_days()) if hist.day0 is not None else 0,
         "priced": dict(missing),
         "check": {"compared": check.compared, "differ": check.differ},
@@ -517,5 +522,9 @@ def summary(res: Result) -> dict[str, Any]:
         "meta": res.meta,
         "check_examples": res.check.examples,
         "strategies": [summary_row(t) for t in res.tables],
+        # the same detail as the workbook (Codex on PR #108): weekday x contract x side
+        # with the Thursday- and Tuesday-expiry periods, and the yearly results
+        "by_weekday": [r for t in res.tables for r in weekday_rows(t)],
+        "by_year": [r for t in res.tables for r in year_rows(t)],
         "coverage": res.coverage,
     }
