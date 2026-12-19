@@ -341,7 +341,9 @@ Edit `config/calendar/events.yaml` (date, name, optional from/to IST), then
 19. Weekday study (D152, D153), laptop: once `.venv\Scripts\python -m app.tools.day0_import
     --next-week` (next week's real prices, a few GB downloaded), then `.venv\Scripts\python
     -m app.tools.daycycle --ids all --half-spread 0.28`: per strategy, current vs next week,
-    Mon-Fri, calls vs puts, Thursday- and Tuesday-expiry periods apart.
+    Mon-Fri, calls vs puts, Thursday- and Tuesday-expiry periods apart. Add `--complete-only`
+    for complete-data days and same-trade current-vs-next numbers only (D155); its
+    "Complete data" sheet lists the complete date ranges.
 20. Next week's options from now on (D154), server, automatic at 16:05 on weekdays. To fill
     the last two weeks at once (after 15:45): `sudo algo-tool nextweek_record`;
     `sudo algo-tool nextweek_record --status` lists the stored days.

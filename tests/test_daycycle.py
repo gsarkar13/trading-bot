@@ -141,6 +141,7 @@ def test_tables_split_weekday_contract_side_and_expiry_era(tmp_path: Any) -> Non
         "By weekday",
         "By year",
         "Coverage",
+        "Complete data",
         "Check",
         "Read me",
     ]
@@ -148,3 +149,49 @@ def test_tables_split_weekday_contract_side_and_expiry_era(tmp_path: Any) -> Non
     assert js["strategies"][0]["id"] == "s"
     assert {r["Weekday"] for r in js["by_weekday"]} >= {"Mon", "Tue", "All days"}
     assert js["by_year"] and "Tue-era ₹/trade" in js["by_weekday"][0]
+
+
+def test_complete_days_ranges_and_paired_trades() -> None:
+    days = [D(2026, 2, 9), D(2026, 2, 10), D(2026, 2, 11), D(2026, 2, 12), D(2026, 2, 13)]
+    full = dict.fromkeys(days, 375)
+    cur = {d: ("2026-02-10" if d <= D(2026, 2, 10) else "2026-02-17", 375) for d in days}
+    cur[D(2026, 2, 12)] = ("2026-02-17", 200)  # a short day in the 5-year history
+    nxt = {
+        D(2026, 2, 9): ("2026-02-17", 360),
+        D(2026, 2, 10): ("2026-02-17", 360),
+        D(2026, 2, 11): ("2026-02-24", 360),
+        D(2026, 2, 12): ("2026-02-24", 360),
+        D(2026, 2, 13): ("2026-02-17", 360),  # the wrong contract: not counted
+    }
+    st = dc.day_status(days, full, {}, lambda d: d != D(2026, 2, 9), cur, [nxt], EXP)
+    assert st[D(2026, 2, 9)] == {
+        "index": True,
+        "vix": False,
+        "current": True,
+        "next": True,
+        "futures": False,
+    }
+    assert not st[D(2026, 2, 12)]["current"] and not st[D(2026, 2, 13)]["next"]
+    good = {d for d, s in st.items() if all(s[k] for k in ("index", "vix", "current", "next"))}
+    assert good == {D(2026, 2, 10), D(2026, 2, 11)}
+    assert dc.ranges(days, good) == [(D(2026, 2, 10), D(2026, 2, 11), 2)]
+    rows = [
+        dc.Priced(
+            "s", at(D(2026, 2, 10), 10, 0), "CE", dc.CUR, D(2026, 2, 10), False, 1.0, 1, 0, 0
+        ),
+        dc.Priced(
+            "s", at(D(2026, 2, 10), 10, 0), "CE", dc.NXT, D(2026, 2, 17), False, 2.0, 1, 5, 0
+        ),
+        dc.Priced(
+            "s", at(D(2026, 2, 11), 10, 0), "PE", dc.CUR, D(2026, 2, 17), False, 3.0, 2, 4, 1
+        ),
+        dc.Priced(
+            "s", at(D(2026, 2, 12), 10, 0), "PE", dc.CUR, D(2026, 2, 17), False, 4.0, 3, 3, 2
+        ),
+        dc.Priced(
+            "s", at(D(2026, 2, 12), 10, 0), "PE", dc.NXT, D(2026, 2, 24), False, 5.0, 3, 8, 2
+        ),
+    ]
+    kept = dc.complete_only(rows, st, ["index", "vix", "current", "next"])
+    # signal 0: complete day, both contracts; 1: no next-week price; 2: incomplete day
+    assert [(p.signal, p.contract) for p in kept] == [(0, dc.CUR), (0, dc.NXT)]
