@@ -251,3 +251,19 @@ def test_default_config_live_calls_only_for_two_strategies() -> None:
 def test_live_sides_must_name_a_configured_strategy() -> None:
     with pytest.raises(ValueError, match="live_sides"):
         PlatformConfig(modes=ModesConfig(live_sides={"nope": ("CE",)}))
+
+
+def test_a_paper_only_side_does_not_stop_live_trading(
+    migrated_engine: Engine, tmp_path: Path
+) -> None:
+    # Codex on PR #113: the side downgrade must not latch live_lost
+    h, live = live_harness(migrated_engine, tmp_path, real_risk())
+    other = "PE" if SIG[0] == "LONG_CE" else "CE"
+    _sides(h, (SIG[0].removeprefix("LONG_"),))
+    slot = h.engine.slots[0]
+    row = h.engine._row(slot.id)
+    assert h.engine._mode_for(slot, row, direction=SIG[0])[0] is Mode.LIVE
+    mode, _why = h.engine._mode_for(slot, row, direction=f"LONG_{other}")
+    assert mode is Mode.PAPER and not slot.live_lost
+    assert h.engine._mode_for(slot, row, direction=SIG[0])[0] is Mode.LIVE
+    assert run_one(h, live) == "OPENED REAL LIVE"

@@ -1102,19 +1102,10 @@ class TradingEngine:
         # (Codex on PR #101 and #102: fail closed)
         if mode.is_real_money and slot.id not in allow:
             mode, reasons = Mode.PAPER, (*reasons, "not in modes.live_strategies")
-        sides = self.cfg.modes.live_sides.get(slot.id)
-        # D156: a side not listed for this strategy trades on paper only
-        if mode.is_real_money and sides and direction is not None:
-            side = {"LONG_CE": "CE", "LONG_PE": "PE"}.get(direction)
-            if side not in sides:
-                mode, reasons = (
-                    Mode.PAPER,
-                    (*reasons, f"{side or direction}: paper only (modes.live_sides)"),
-                )
         if mode is Mode.SEMI and self.semi is None:
             mode, reasons = Mode.PAPER, (*reasons, "no SEMI task channel running")
         if not track:
-            return mode, reasons
+            return self._side_only(slot, mode, reasons, direction)
         if mode is Mode.LIVE:
             slot.was_live = True
         elif slot.was_live and not slot.live_lost:
@@ -1129,7 +1120,21 @@ class TradingEngine:
                     f"{slot.id}: LIVE lost mid-session ({'; '.join(reasons)}). No new entries; "
                     "open positions stay protected by their broker-side stops",
                 )
-        return mode, reasons
+        # after the LIVE-loss bookkeeping: a side restriction is not a loss of LIVE
+        # (Codex on PR #113: it latched live_lost and stopped both books)
+        return self._side_only(slot, mode, reasons, direction)
+
+    def _side_only(
+        self, slot: Slot, mode: Mode, reasons: tuple[str, ...], direction: str | None
+    ) -> tuple[Mode, tuple[str, ...]]:
+        """D156: a side not listed in modes.live_sides for this strategy trades on paper."""
+        sides = self.cfg.modes.live_sides.get(slot.id)
+        if not (mode.is_real_money and sides and direction is not None):
+            return mode, reasons
+        side = {"LONG_CE": "CE", "LONG_PE": "PE"}.get(direction)
+        if side in sides:
+            return mode, reasons
+        return Mode.PAPER, (*reasons, f"{side or direction}: paper only (modes.live_sides)")
 
     async def _open(
         self,
