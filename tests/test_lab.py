@@ -378,4 +378,6 @@ def test_daycycle_reads_expiry_day_chains_from_the_next_week_store(
         dt.date(2026, 6, 1),
         dt.date(2026, 6, 30),
     )
-    assert old.closed and Chain.made[-1][1] == d0.NEXT_PATH
+    from app.research import next_week_live as nw
+
+    assert old.closed and Chain.made[-1][1][:2] == [d0.NEXT_PATH, nw.LIVE_PATH]

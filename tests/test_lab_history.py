@@ -274,3 +274,19 @@ def test_lab_run_takes_an_unseen_start(monkeypatch: object) -> None:
     finally:
         mp.undo()
     assert seen["args"][-1] == dt.date(2025, 7, 1)  # type: ignore[index]
+
+
+def test_expiry_day_chain_from_the_first_store_that_holds_it(tmp_path: Path) -> None:
+    """Codex on PR #109: the recorded next-week store serves expiry days too."""
+    main, imported, live = tmp_path / "o.db", tmp_path / "next.db", tmp_path / "live.db"
+    _store(main, MON, 21500.0)
+    _store(live, THU, 21700.0)
+    with sqlite3.connect(live) as c:
+        c.execute(
+            "INSERT INTO days(day, expiry) VALUES (?, ?)", (THU.isoformat(), NEXT.isoformat())
+        )
+    hc = HistoryChains(main, [imported, live], [THU, NEXT])  # the imported file is missing
+    ch = hc.at(ist(THU, 9, 17))
+    assert ch is not None and ch.expiry == NEXT and ch.expiry_day and ch.spot == 21700.0
+    assert hc.day0_held() == {THU: NEXT}
+    hc.close()
