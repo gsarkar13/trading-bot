@@ -342,6 +342,9 @@ Edit `config/calendar/events.yaml` (date, name, optional from/to IST), then
     --next-week` (next week's real prices, a few GB downloaded), then `.venv\Scripts\python
     -m app.tools.daycycle --ids all --half-spread 0.28`: per strategy, current vs next week,
     Mon-Fri, calls vs puts, Thursday- and Tuesday-expiry periods apart.
+20. Next week's options from now on (D154), server, automatic at 16:05 on weekdays. To fill
+    the last two weeks at once (after 15:45): `sudo algo-tool nextweek_record`;
+    `sudo algo-tool nextweek_record --status` lists the stored days.
 
 ## 3.11 The app on your phone and laptop (D120)
 

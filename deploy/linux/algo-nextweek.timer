@@ -1,0 +1,9 @@
+[Unit]
+Description=Record next week's NIFTY options on weekdays at 16:05 IST (D154)
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 16:05:00 Asia/Kolkata
+Persistent=true
+
+[Install]
+WantedBy=timers.target

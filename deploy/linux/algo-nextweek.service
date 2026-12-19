@@ -1,0 +1,16 @@
+[Unit]
+Description=Next week's NIFTY option candles from Flattrade, after the close (D154)
+After=network-online.target algo-autounlock.service
+Wants=network-online.target
+ConditionPathExists=/run/algo/vault.env
+
+[Service]
+Type=oneshot
+User=@USER@
+WorkingDirectory=@REPO@
+EnvironmentFile=/run/algo/vault.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=@REPO@/.venv/bin/python -m app.tools.nextweek_record
+CPUQuota=50%
+MemoryMax=400M
+Nice=10

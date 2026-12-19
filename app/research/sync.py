@@ -4,6 +4,7 @@ pulls only the 4 MiB blocks that changed, and pushes its Lab reports back.
 Offered files (always consistent copies, never a database while it is written):
   platform.db        the newest nightly backup (data/backups/platform-YYYYMMDD.db)
   options_dhan.db    a daily snapshot of the 5-year option history (data/sync/)
+  options_next_live.db  next week's contract recorded after each close (D154)
   archive/...        per-second and raw-tick day files (never change once written)
 
 Access needs the sync key from `algo-tool sync_token` (only its SHA-256 is stored).
@@ -27,6 +28,7 @@ DATA = Path("data")
 TOKEN_FILE = DATA / "sync_token.json"
 HASHES = DATA / "sync" / "hashes.json"
 SNAPSHOT = DATA / "sync" / "options_dhan.db"
+NEXT_LIVE_SNAPSHOT = DATA / "sync" / "options_next_live.db"  # D154
 REPORT_NAME = re.compile(r"^lab_[A-Za-z0-9_.-]{1,80}\.(xlsx|json|html)$")
 MAX_REPORT = 50 * 1024 * 1024
 
@@ -60,6 +62,9 @@ def offered(data: Path = DATA) -> dict[str, Path]:
     snap = data / "sync" / "options_dhan.db"
     if snap.exists():
         out["options_dhan.db"] = snap
+    nxt = data / "sync" / "options_next_live.db"  # next week's contract, recorded (D154)
+    if nxt.exists():
+        out["options_next_live.db"] = nxt
     arch = data / "archive"
     for kind in ("sec", "raw"):
         for p in sorted((arch / kind).glob("*/*.csv.gz")) if (arch / kind).exists() else []:
