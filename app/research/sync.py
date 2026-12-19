@@ -15,6 +15,7 @@ import contextlib
 import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
 import sqlite3
@@ -141,8 +142,44 @@ def save_report(name: str, body: bytes, reports: Path) -> Path:
 
 
 # ------------------------------------------------------------------ laptop side
+def _stamp(path: Path) -> list[int]:
+    st = path.stat()
+    return [st.st_size, st.st_mtime_ns]
+
+
+def _cache_file(local: Path) -> Path:
+    return local.parent / "sync" / "local_hashes.json"
+
+
 def local_hashes(path: Path) -> list[str]:
-    return block_hashes(path) if path.exists() else []
+    """Block hashes of the laptop's copy. Remembered with the file's size and modified
+    time (D153), so an unchanged multi-GB file is not read again every night; read in
+    full when the file changed by any other means or the last sync did not finish."""
+    if not path.exists():
+        return []
+    cache_p = _cache_file(path)
+    marker = path.with_name(path.name + ".syncing")
+    if not marker.exists():
+        try:
+            got = json.loads(cache_p.read_text("utf-8")).get(path.name)
+        except (OSError, ValueError):
+            got = None
+        if got and got.get("stamp") == _stamp(path):
+            return list(got["hashes"])
+    return block_hashes(path)
+
+
+def _remember(path: Path, hashes: list[str]) -> None:
+    cache_p = _cache_file(path)
+    try:
+        cache = json.loads(cache_p.read_text("utf-8"))
+    except (OSError, ValueError):
+        cache = {}
+    cache[path.name] = {"stamp": _stamp(path), "hashes": hashes}
+    cache_p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = cache_p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cache), "utf-8")
+    tmp.replace(cache_p)
 
 
 def apply_blocks(
@@ -151,29 +188,36 @@ def apply_blocks(
     remote: list[str],
     fetch: Any,
 ) -> int:
-    """Rebuild `local` to match the remote file, fetching only blocks that differ.
-    Returns the number of blocks downloaded. Verifies every block's hash."""
+    """Bring `local` to the remote file, fetching only blocks that differ. Returns the
+    number of blocks downloaded. Every fetched block's hash is checked before it is
+    written, so the result equals the server's file block for block.
+
+    Changed blocks are written in place (D153: no nightly multi-GB copy). A marker file
+    exists while that happens; if the run is cut off, the next one re-reads the whole
+    file and fixes whatever differs."""
     mine = local_hashes(local)
-    part = local.with_name(local.name + ".part")
+    if len(mine) == len(remote) and mine == remote and local.stat().st_size == size:
+        _remember(local, remote)
+        return 0
+    need = [i for i, h in enumerate(remote) if i >= len(mine) or mine[i] != h]
     local.parent.mkdir(parents=True, exist_ok=True)
-    if local.exists():
-        _copy(local, part)
-    else:
-        part.write_bytes(b"")
-    got = 0
-    with part.open("r+b") as f:
-        for i, h in enumerate(remote):
-            if i < len(mine) and mine[i] == h:
-                continue
+    marker = local.with_name(local.name + ".syncing")
+    marker.write_text("sync in progress", "utf-8")
+    if not local.exists():
+        local.write_bytes(b"")
+    with local.open("r+b") as f:
+        for i in need:
             data = fetch(i)
-            if hashlib.sha1(data, usedforsecurity=False).hexdigest() != h:
+            if hashlib.sha1(data, usedforsecurity=False).hexdigest() != remote[i]:
                 raise ValueError(f"block {i} of {local.name} arrived damaged")
             f.seek(i * BLOCK)
             f.write(data)
-            got += 1
         f.truncate(size)
-    part.replace(local)
-    return got
+        f.flush()
+        os.fsync(f.fileno())
+    _remember(local, remote)
+    marker.unlink()
+    return len(need)
 
 
 def _copy(a: Path, b: Path) -> None:

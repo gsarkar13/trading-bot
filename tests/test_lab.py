@@ -327,15 +327,14 @@ def test_daycycle_runs_end_to_end(history: Engine, monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(d0, "open_next", lambda path=None: nxt)
     monkeypatch.setattr(d0, "stored_days", lambda path=None: {})
     defs = [d for d in custom_defs() if d.id.endswith("_r2")]
-    res = dc.run(
-        history, load_config(), defs, dt.date(2026, 6, 1), dt.date(2026, 8, 31), dt.date(2026, 8, 1)
-    )
-    assert len(res.plans) == len(defs)
-    days = {r["Day"] for r in res.cells}
-    assert days & set(range(1, 6)) and days & set(range(6, 11))  # both contracts priced
-    assert {r["Side"] for r in res.days} <= {"CE", "PE"}
-    assert any(r["Expiry"] == "monthly" for r in res.days)  # 30 Jun, 28 Jul, 25 Aug
-    assert res.meta["not_priced"].get("near_no_real_prices", 0) == 0
+    res = dc.run(history, load_config(), defs, dt.date(2026, 6, 1), dt.date(2026, 8, 31))
+    assert len(res.tables) == len(defs)
+    pr = res.meta["priced"]
+    assert pr["current_priced"] == pr["next_priced"] > 0  # every trade on both contracts
+    assert pr.get("current_no_real_prices", 0) == 0
+    assert res.check.differ == 0  # the Lab priced the same current-week trades the same
+    assert any(t.cell(dc.NXT, "CE").n or t.cell(dc.NXT, "PE").n for t in res.tables)
+    assert {r["Weekday"] for r in res.coverage} <= {"Mon", "Tue", "Wed", "Thu", "Fri"}
 
 
 def test_daycycle_reads_expiry_day_chains_from_the_next_week_store(
@@ -378,6 +377,5 @@ def test_daycycle_reads_expiry_day_chains_from_the_next_week_store(
         defs,
         dt.date(2026, 6, 1),
         dt.date(2026, 6, 30),
-        dt.date(2026, 6, 15),
     )
     assert old.closed and Chain.made[-1][1] == d0.NEXT_PATH
