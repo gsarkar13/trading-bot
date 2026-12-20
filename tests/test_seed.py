@@ -105,3 +105,21 @@ def test_a_dropped_strategy_is_switched_off_once(migrated_engine: Engine) -> Non
         s.commit()
         assert not row.active and row.stage == "dropped"
         assert sync_strategies_table(s, NOW) == []
+
+
+def test_a_dropped_strategy_already_off_gets_its_stage(migrated_engine: Engine) -> None:
+    # Codex on PR #115: a row the trader had switched off kept stage "paper"
+    with Session(migrated_engine) as s:
+        sync_strategies_table(s, NOW)
+        s.commit()
+        row = s.get(StrategyRow, "vol_engulf_5m")
+        assert row is not None
+        row.active, row.stage = False, "paper"
+        s.commit()
+        sync_strategies_table(s, NOW)
+        s.commit()
+        assert not row.active and row.stage == "dropped"
+        v = row.version
+        sync_strategies_table(s, NOW)  # nothing left to change
+        s.commit()
+        assert row.version == v

@@ -84,7 +84,10 @@ def sync_strategies_table(session: Session, now: dt.datetime) -> list[str]:
             )
         # A strategy the seed has dropped is switched off once (D157): it can't be
         # switched on again (registry.can_activate) and no longer runs on paper.
-        if seed.stage.value in ("dropped", "excluded") and row.active:
+        # The stage too, even when the row is already off: the dashboard's Paper batch
+        # picks rows by stage and its switch-on would be refused (Codex on PR #115).
+        gone = seed.stage.value in ("dropped", "excluded")
+        if gone and (row.active or row.stage != seed.stage.value):
             row.active, row.stage, row.version = False, seed.stage.value, row.version + 1
             row.updated_at = now
             session.add(
