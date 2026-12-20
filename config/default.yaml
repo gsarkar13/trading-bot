@@ -136,11 +136,6 @@ strategies:
     requested_mode: PAPER
     allow_semi: false
     params: {}          # defaults from VolEngulfParams
-  - id: vol_engulf_5m
-    active: false
-    requested_mode: PAPER
-    allow_semi: false
-    params: {}          # defaults from VolEngulf5Params
   # Option chain (D130): the setups that beat the luck check in the 5-year chain study,
   # on paper for a forward test. Calls when put skew is high (fear priced in), plus:
   - id: chain_skew_res_ce   # ... the biggest call-OI wall far above; target 3R

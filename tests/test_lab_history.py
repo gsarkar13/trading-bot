@@ -201,7 +201,8 @@ def test_lab_catalog_has_the_chain_strategies() -> None:
 
     cat = full_catalog(load_config())
     chain = [d for d in cat if d.bucket == "chain"]
-    assert [d.id for d in chain] == list(CHAIN_IDS) and len(cat) == 178  # + 24 custom (D150, D151)
+    assert [d.id for d in chain] == list(CHAIN_IDS)
+    assert len(cat) == 177  # + 24 custom (D150, D151); D157: vol_engulf_5m back to research
     assert all(d.make().id == d.id for d in chain)
 
 

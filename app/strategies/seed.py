@@ -318,9 +318,10 @@ SEED_ROWS: tuple[SeedRow, ...] = (
         "Engulfing at level + volume >= 1.5x, 5m, 2R",
         Segment.OPTIONS,
         ("NIFTY",),
-        StrategyStage.PAPER,
+        StrategyStage.DROPPED,
         CodeStatus.IMPLEMENTED,
-        "Backtest Lab Candidate (D109): unseen 40 trades, 48% win, +199/trade, PF 1.3",
+        "Dropped 2026-12-20 (D157): removed from paper by the trader; weekday study on "
+        "complete days -116 (calls) / -366 (puts) per trade",
     ),
     SeedRow(
         29,

@@ -55,7 +55,6 @@ PICKS = (
     "orb30_adx",
     "pinbar_vwap_15m",
     "vol_engulf_15m",  # D109: price action with volume, forward test
-    "vol_engulf_5m",
 )
 DROPPED = (
     "ema200_reversal",
@@ -86,6 +85,8 @@ def test_the_paper_strategies_are_registered_configured_and_can_be_switched_on()
     # dropped from paper (D79-D81): no plugin, so they cannot be switched on
     for sid in DROPPED:
         assert sid not in slots and get_plugin(sid) is None and not can_activate(sid)[0]
+    # D157: removed from paper by the trader; its code stays for the Lab
+    assert "vol_engulf_5m" not in slots and can_activate("vol_engulf_5m")[0] is False
     assert slots["ema9_21_15m"].warm_1m == 4 * 21 * 15
     assert slots["pivot_r1s1_15m"].warm_1m == 750
     assert Ema200Reversal.data_needs(Ema200ReversalParams()).needs_futures_volume
@@ -339,7 +340,9 @@ def test_lab_buckets_and_spreadsheet_sheet() -> None:
     cat = full_catalog(load_config())
     paper = [d.id for d in cat if d.bucket == "paper"]
     assert sorted(paper) == sorted(PICKS)
-    assert sum(d.bucket == "research" for d in cat) == 125  # +14 (D108), 2 to paper (D109)
+    assert (
+        sum(d.bucket == "research" for d in cat) == 126
+    )  # +14 (D108), 2 to paper (D109), 1 back (D157)
     assert {"ema200_pb_15m", "ema200_pb_30m", "ema200_rev_15m", "ema200_rev_30m"} <= {
         d.id for d in cat
     }
