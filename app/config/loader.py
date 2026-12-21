@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,10 @@ from app.config.schema import PlatformConfig
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_FILES = (REPO_ROOT / "config" / "default.yaml", REPO_ROOT / "config" / "host.yaml")
+# The tests point this at a file that doesn't exist, so a host's own settings (e.g. the
+# server's `instance_role: execution`) never change what they check: update.sh runs the
+# whole suite on the server and refused an update because of it.
+HOST_FILE_ENV = "ALGO_HOST_CONFIG"
 
 
 def _deep_merge(base: dict[str, Any], override: Mapping[str, Any]) -> dict[str, Any]:
@@ -34,7 +39,14 @@ def _deep_merge(base: dict[str, Any], override: Mapping[str, Any]) -> dict[str, 
     return out
 
 
-def load_config(files: tuple[Path, ...] = DEFAULT_FILES) -> PlatformConfig:
+def default_files() -> tuple[Path, ...]:
+    host = os.environ.get(HOST_FILE_ENV)
+    return (DEFAULT_FILES[0], Path(host)) if host else DEFAULT_FILES
+
+
+def load_config(files: tuple[Path, ...] | None = None) -> PlatformConfig:
+    if files is None:
+        files = default_files()
     merged: dict[str, Any] = {}
     for f in files:
         if not f.exists():

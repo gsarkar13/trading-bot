@@ -8,8 +8,17 @@ from alembic.config import Config
 from sqlalchemy import Engine
 
 from alembic import command
-from app.config.loader import REPO_ROOT
+from app.config.loader import HOST_FILE_ENV, REPO_ROOT
 from app.db.session import make_engine
+
+
+@pytest.fixture(autouse=True)
+def _no_host_config(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tests never read this machine's config/host.yaml (the server's says execution)."""
+    missing = tmp_path_factory.getbasetemp() / "no-host.yaml"
+    monkeypatch.setenv(HOST_FILE_ENV, str(missing))
 
 
 @pytest.fixture

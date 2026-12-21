@@ -167,3 +167,14 @@ def test_banknifty_research_only_by_default() -> None:
     assert cfg.risk.tradable_underlyings == ("NIFTY",)  # D50
     assert "BANKNIFTY" in cfg.strategy_params("pdh_pdl_breakout").underlyings  # still studied
     assert cfg.gate.min_paper_trades == 40  # D51
+
+
+def test_tests_never_read_this_machines_host_file(tmp_path: Path) -> None:
+    # update.sh runs the suite on the server, whose host.yaml says execution
+    import os
+
+    from app.config.loader import HOST_FILE_ENV, default_files
+
+    assert not Path(os.environ[HOST_FILE_ENV]).exists()
+    assert default_files()[1] == Path(os.environ[HOST_FILE_ENV])
+    assert load_config().instance.instance_role.value == "research"
