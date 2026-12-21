@@ -710,6 +710,7 @@ CHAIN_IDS = (
     "chain_score_2lot_trail",
     "chain_skew_res_ce",  # D130/D131: single chain signals
     "chain_skew_cwrite_ce",
+    "chain_skew_cwrite_ce_or",  # D158: the same entry with the opening-range gate
     "chain_cwrite_2lot_book",
     "chain_cwrite_2lot_trail",
 )

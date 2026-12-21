@@ -153,6 +153,15 @@ strategies:
     requested_mode: PAPER
     allow_semi: false
     params: {}          # defaults from ChainSkewCwriteCeParams
+  # D158: the same entry with the opening-range regime gate - the day is skipped unless
+  # the 09:15-09:44 range is at least 0.45% of the open. Paper only (paper_only=True): it
+  # must pass its own 40-trade gate, and it is deliberately NOT in modes.live_strategies.
+  # The ungated chain_skew_cwrite_ce above is unchanged and keeps its own record.
+  - id: chain_skew_cwrite_ce_or
+    active: false
+    requested_mode: PAPER
+    allow_semi: false
+    params: {}          # defaults from ChainSkewCwriteCeOrParams (gate 0.45%)
   # The study's 2-lot form of the same entry (D131), as two 1-lot strategies that open
   # together: switch BOTH on to trade 2 lots. Lot 1 books at 2R; lot 2 moves its stop to
   # entry at 2R and rides; both leave on a 15-minute close back through the day's average.
