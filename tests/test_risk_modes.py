@@ -286,3 +286,8 @@ def test_public_ip_needs_two_agreeing_services(monkeypatch: pytest.MonkeyPatch) 
     ok, why = hostchecks.static_ip_ok("13.200.1.9", ["a", "b"])
     assert not ok and "not the registered" in why
     assert not hostchecks.static_ip_ok(None, ["a", "b"])[0]
+
+
+def test_module_level_config_ignores_the_host_file() -> None:
+    # Codex on PR #118: CFG above is loaded at collection, before any fixture runs
+    assert CFG.instance.instance_role.value == "research"
