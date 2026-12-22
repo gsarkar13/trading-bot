@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+from collections import Counter
 from decimal import Decimal
 from pathlib import Path
 
@@ -298,3 +299,61 @@ def test_enable_works_in_a_fresh_process(migrated_engine: Engine) -> None:
         rows = {r.id: r for r in s.scalars(select(StrategyRow))}
     for sid in load_config().modes.live_strategies:
         assert (rows[sid].active, rows[sid].requested_mode) == (True, "LIVE")
+
+
+def test_real_orders_record_their_timing(migrated_engine: Engine, tmp_path: Path) -> None:
+    # D160: the broker's answer time is stored with each sent order and read back by the
+    # journal; a fill gives "fill seen after"
+    from app.db.models import Order, OrderEvent
+    from app.engine import trade_journal as tj
+
+    h, live = live_harness(migrated_engine, tmp_path, real_risk())
+    assert run_one(h, live) == "OPENED REAL LIVE"
+    with Session(migrated_engine) as s:
+        sent = [
+            e
+            for e in s.scalars(select(OrderEvent).where(OrderEvent.to_status == "SENT"))
+            if isinstance(e.raw, dict)
+        ]
+        assert sent and all({"api_ms", "wait_ms"} <= set(e.raw) for e in sent)
+        assert all(e.reason.startswith("accepted by broker in ") for e in sent)
+        uid = s.scalars(select(Order.position_uid).where(Order.book == "REAL")).first()
+        assert uid is not None
+        t = tj._order_timing(s, [uid])[(uid, "entry")]
+    assert t.api_ms is not None and t.api_ms >= 0 and t.reprices == 0
+
+
+def test_journal_shows_order_timing() -> None:
+    from app.engine import trade_journal as tj
+
+    now = dt.datetime(2026, 12, 22, 5, 0, tzinfo=dt.UTC)
+    row = tj.Row(
+        "#A1",
+        "s",
+        "REAL",
+        "BUY CALL",
+        "NIFTY",
+        65,
+        now,
+        now,
+        D("100"),
+        D("110"),
+        D("100.3"),
+        D("100"),
+        None,
+        D("110"),
+        "target",
+        D("600"),
+        D("650"),
+        D("50"),
+        entry_timing=tj.Timing(api_ms=42, wait_ms=0, fill_s=1.3, reprices=1),
+        exit_timing=tj.Timing(api_ms=60, wait_ms=0, fill_s=0.9),
+    )
+    paper = tj.Row(**{**row.__dict__, "book": "PAPER"})
+    tm = tj.timing_summary([row, paper])
+    assert tm is not None and tm["orders"] == 2 and tm["api_ms"] == 51 and tm["repriced"] == 1
+    md = tj.markdown(now.date(), [row], Counter())
+    assert "## Order timing" in md and "42 ms | 1.3 s | 1" in md
+    text = tj.telegram_text(now.date(), [row], Counter())
+    assert "Real orders (2): broker answered in 51 ms" in text
+    assert tj.timing_summary([paper]) is None  # paper only: no real-order line

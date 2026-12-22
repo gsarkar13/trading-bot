@@ -116,7 +116,13 @@ class DbOrderStore:
             s.commit()
 
     def save_status(
-        self, tag: str, status: OrderStatus, filled: int, reason: str, purpose: str | None = None
+        self,
+        tag: str,
+        status: OrderStatus,
+        filled: int,
+        reason: str,
+        purpose: str | None = None,
+        raw: dict[str, object] | None = None,
     ) -> None:
         now = self.now()
         with Session(self.engine) as s:
@@ -129,7 +135,12 @@ class DbOrderStore:
                 o.purpose = purpose
             s.add(
                 OrderEvent(
-                    client_tag=tag, at=now, from_status=prev, to_status=status.value, reason=reason
+                    client_tag=tag,
+                    at=now,
+                    from_status=prev,
+                    to_status=status.value,
+                    reason=reason,
+                    raw=raw,
                 )
             )
             s.commit()

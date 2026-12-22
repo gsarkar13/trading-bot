@@ -396,7 +396,10 @@ The first real session: watch it yourself (Flattrade app open). Stop at any time
 `/disarm` or `/ceiling PAPER` (at once), `/flatten` (closes everything), or after hours
 `sudo algo-tool golive --disable` (all back to PAPER).
 
-Each evening compare the real fills with paper: the journal shows both books.
+Each evening compare the real fills with paper: the journal shows both books. Its "Order timing"
+table (D160) shows, per order, how fast the broker answered the send (ms), when the fill
+was first seen (s, an upper bound: the order book is read about once a second) and how
+often the entry was repriced; Telegram's journal message carries the real orders' medians.
 
 ## 4. Start, stop, update
 
