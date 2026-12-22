@@ -29,6 +29,7 @@ from app.tools import golive
 from tests.engine_harness import OPT, Clock, Harness, activate, ist, smap
 
 D = Decimal
+REPO = __import__("pathlib").Path(__file__).resolve().parents[1]
 SIG = ("LONG_CE", 24000, 23985, 24030)
 WIDE = LossLimit(pct_of_capital=100)
 
@@ -267,3 +268,33 @@ def test_a_paper_only_side_does_not_stop_live_trading(
     assert mode is Mode.PAPER and not slot.live_lost
     assert h.engine._mode_for(slot, row, direction=SIG[0])[0] is Mode.LIVE
     assert run_one(h, live) == "OPENED REAL LIVE"
+
+
+def test_enable_works_in_a_fresh_process(migrated_engine: Engine) -> None:
+    """`sudo algo-tool golive --enable` runs in a new process that never imported the
+    plugins; every strategy was refused as "placeholder: no code yet"."""
+    import subprocess
+    import sys
+
+    seeded(migrated_engine)
+    code = (
+        "import datetime as dt, os, sys\n"
+        "from app.config.loader import load_config\n"
+        "from app.db.session import make_engine\n"
+        "from app.engine.gate import override_phrase\n"
+        "from app.tools import golive\n"
+        "assert 'app.strategies.plugins' not in sys.modules\n"
+        "now = dt.datetime(2026, 12, 21, 12, 30, tzinfo=dt.UTC)\n"
+        "cfg = load_config()\n"
+        "e = make_engine(os.environ['ALGO_DB_URL'])\n"
+        "ids = cfg.modes.live_strategies\n"
+        "ask = lambda p: override_phrase(next(s for s in ids if s in p), now)\n"
+        "said = []\n"
+        "rc = golive.enable(cfg, e, now, ask, said.append)\n"
+        "assert rc == 0, said\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True, cwd=REPO)  # noqa: S603
+    with Session(migrated_engine) as s:
+        rows = {r.id: r for r in s.scalars(select(StrategyRow))}
+    for sid in load_config().modes.live_strategies:
+        assert (rows[sid].active, rows[sid].requested_mode) == (True, "LIVE")

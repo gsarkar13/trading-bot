@@ -4,6 +4,7 @@
 * For existing rows, only `code_status` is refreshed: it is a cached display value,
   always recomputed from the plugin registry (DECISIONS.md D6). The trader's own edits
   (priority, active, requested mode, notes, stage) are never overwritten.
+* A row whose seed stage is dropped/excluded is switched off once (D157).
 * The paper strategies start ON in PAPER (D110): a new row is inserted active, and an
   existing row that is still exactly as seeded (version 1: never switched by the trader,
   a breaker or the drift monitor) is switched on once, with a history entry.
@@ -79,6 +80,24 @@ def sync_strategies_table(session: Session, now: dt.datetime) -> list[str]:
                     changed_by="seed",
                     reason="paper strategies on by default (D110)",
                     snapshot={"active": True, "requested_mode": "PAPER"},
+                )
+            )
+        # A strategy the seed has dropped is switched off once (D157): it can't be
+        # switched on again (registry.can_activate) and no longer runs on paper.
+        # The stage too, even when the row is already off: the dashboard's Paper batch
+        # picks rows by stage and its switch-on would be refused (Codex on PR #115).
+        gone = seed.stage.value in ("dropped", "excluded")
+        if gone and (row.active or row.stage != seed.stage.value):
+            row.active, row.stage, row.version = False, seed.stage.value, row.version + 1
+            row.updated_at = now
+            session.add(
+                StrategyHistory(
+                    strategy_id=seed.id,
+                    version=row.version,
+                    changed_at=now,
+                    changed_by="seed",
+                    reason=f"stage {seed.stage.value} in the seed: switched off (D157)",
+                    snapshot={"active": False, "stage": seed.stage.value},
                 )
             )
         if row.code_status != status:

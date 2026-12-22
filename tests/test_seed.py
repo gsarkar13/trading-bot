@@ -24,7 +24,7 @@ def test_seed_inserts_all_rows_once(migrated_engine: Engine) -> None:
         assert all(r.requested_mode == "PAPER" for r in rows)
         # D110: the 11 paper strategies start ON, everything else (test pilot too) OFF
         on = {r.id for r in rows if r.active}
-        assert on == {r.id for r in SEED_ROWS if r.default_active} and len(on) == 22
+        assert on == {r.id for r in SEED_ROWS if r.default_active} and len(on) == 21  # D157
         assert "test_pilot" not in on and "vol_engulf_15m" in on and "pivot_r1s1_15m" in on
         assert len(s.scalars(select(StrategyHistory)).all()) == 39
 
@@ -89,4 +89,37 @@ def test_update_sh_path_keeps_strategies_on(migrated_engine: Engine) -> None:
     with Session(migrated_engine) as s:
         on = {r.id for r in s.scalars(select(StrategyRow)) if r.active}
         impl = {r.id for r in s.scalars(select(StrategyRow)) if r.code_status == "implemented"}
-    assert len(on) == 22 and "pivot_r1s1_15m" in impl and "chain_skew_res_ce" in on
+    assert len(on) == 21 and "pivot_r1s1_15m" in impl and "chain_skew_res_ce" in on
+
+
+def test_a_dropped_strategy_is_switched_off_once(migrated_engine: Engine) -> None:
+    # D157: vol_engulf_5m was on paper (active) before the seed dropped it
+    with Session(migrated_engine) as s:
+        sync_strategies_table(s, NOW)
+        s.commit()
+        row = s.get(StrategyRow, "vol_engulf_5m")
+        assert row is not None and not row.active and row.stage == "dropped"
+        row.active, row.stage = True, "paper"
+        s.commit()
+        sync_strategies_table(s, NOW)
+        s.commit()
+        assert not row.active and row.stage == "dropped"
+        assert sync_strategies_table(s, NOW) == []
+
+
+def test_a_dropped_strategy_already_off_gets_its_stage(migrated_engine: Engine) -> None:
+    # Codex on PR #115: a row the trader had switched off kept stage "paper"
+    with Session(migrated_engine) as s:
+        sync_strategies_table(s, NOW)
+        s.commit()
+        row = s.get(StrategyRow, "vol_engulf_5m")
+        assert row is not None
+        row.active, row.stage = False, "paper"
+        s.commit()
+        sync_strategies_table(s, NOW)
+        s.commit()
+        assert not row.active and row.stage == "dropped"
+        v = row.version
+        sync_strategies_table(s, NOW)  # nothing left to change
+        s.commit()
+        assert row.version == v

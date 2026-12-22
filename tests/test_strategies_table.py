@@ -41,7 +41,7 @@ def test_seed_rows_match_brief_section_6_3() -> None:
         "test_pilot",  # D89: paper-only exerciser, not a strategy
         "pinbar_vwap_15m",
         "vol_engulf_15m",  # D109
-        "vol_engulf_5m",
+        "vol_engulf_5m",  # code kept; dropped from paper (D157)
         "chain_skew_res_ce",  # D130: option-chain study
         "chain_skew_cwrite_ce",
         "chain_cwrite_2lot_book",  # D131
@@ -56,7 +56,7 @@ def test_seed_rows_match_brief_section_6_3() -> None:
     }
     paper = [r for r in rows if r.id in implemented and r.stage is StrategyStage.PAPER]
     paper = [r for r in paper if r.id != "test_pilot"]
-    assert len(paper) == 22
+    assert len(paper) == 21  # D157
     assert all(r.underlyings == ("NIFTY",) and r.stage is StrategyStage.PAPER for r in paper)
     for sid in ("ema200_reversal", "ema200_reversal_1m", "pdh_pdl_reversal_15m"):
         dropped = next(r for r in rows if r.id == sid)

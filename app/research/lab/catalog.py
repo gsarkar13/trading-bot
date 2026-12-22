@@ -616,10 +616,6 @@ PAPER_PICKS = {
         "Engulfing at level + volume >= 1.5x, 15m, 2R (paper)",
         "Engulfing at PDH/PDL, VWAP or the 15-min range, on 1.5x normal volume.",
     ),
-    "vol_engulf_5m": (
-        "Engulfing at level + volume >= 1.5x, 5m, 2R (paper)",
-        "Engulfing at PDH/PDL, VWAP or the 15-min range, on 1.5x normal volume.",
-    ),
     "pivot_r1s1_15m": ("Pivot R1/S1 breakout, 15m, 2R (paper)", "Close beyond R1 / S1."),
     "pivot_cpr_15m": ("Narrow CPR breakout, 15m, 2R (paper)", "Narrow-CPR day: close beyond it."),
     "camarilla_breakout_5m": (

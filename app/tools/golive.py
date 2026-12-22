@@ -112,6 +112,10 @@ def enable(
     ask: Callable[[str], str],
     say: Callable[[str], None],
 ) -> int:
+    # The plugins must be registered before "implemented" is judged: `algo-tool golive`
+    # runs in a fresh process, where every strategy looked like a placeholder ("no code
+    # yet") and switching it to LIVE was refused (same trap as D110).
+    import app.strategies.plugins  # noqa: F401
     from app.engine.gate import override, override_phrase
     from app.engine.strategy_table import ChangeRefused, StrategyTable
 
