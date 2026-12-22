@@ -357,3 +357,69 @@ def test_journal_shows_order_timing() -> None:
     text = tj.telegram_text(now.date(), [row], Counter())
     assert "Real orders (2): broker answered in 51 ms" in text
     assert tj.timing_summary([paper]) is None  # paper only: no real-order line
+
+
+def test_only_price_changes_count_as_reprices(migrated_engine: Engine) -> None:
+    # Codex on PR #121: a quantity-only modify (resize after a partial fill) is no reprice
+    from app.db.models import Order, OrderEvent, Position
+    from app.engine import trade_journal as tj
+
+    t0 = dt.datetime(2026, 12, 22, 4, 0, tzinfo=dt.UTC)
+    with Session(migrated_engine) as s:
+        s.add(
+            Position(
+                position_uid="P1",
+                instance_id="LAP1",
+                book="REAL",
+                mode="LIVE",
+                broker="flattrade",
+                strategy_id="s",
+                instrument_key="OPT|NIFTY|2026-12-29|26000|CE",
+                product="MIS",
+                state="OPEN",
+                qty_open=65,
+                opened_at=t0,
+            )
+        )
+        s.flush()  # the position first: orders point at it
+        s.add(
+            Order(
+                client_tag="T1",
+                instance_id="LAP1",
+                position_uid="P1",
+                book="REAL",
+                mode="LIVE",
+                broker="flattrade",
+                purpose="ENTRY",
+                instrument_key="OPT|NIFTY|2026-12-29|26000|CE",
+                side="BUY",
+                order_type="LMT",
+                product="MIS",
+                qty=65,
+                limit_price=D("100.30"),
+                status="FILLED",
+                filled_qty=65,
+                created_at=t0,
+                updated_at=t0,
+            )
+        )
+        s.flush()
+        for raw in (
+            {"limit": "100.60", "trigger": None, "qty": None},  # reprice
+            {"limit": "100.60", "trigger": None, "qty": 65},  # same price: no
+            {"limit": None, "trigger": None, "qty": 30},  # quantity only: no
+            {"limit": "100.90", "trigger": None, "qty": None},  # reprice
+        ):
+            s.add(
+                OrderEvent(
+                    client_tag="T1",
+                    at=t0,
+                    from_status="ACKED",
+                    to_status="ACKED",
+                    reason="modify requested",
+                    raw=raw,
+                )
+            )
+        s.commit()
+        t = tj._order_timing(s, ["P1"])[("P1", "entry")]
+    assert t.reprices == 2
