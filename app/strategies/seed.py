@@ -442,6 +442,21 @@ SEED_ROWS: tuple[SeedRow, ...] = (
         "D151 (trader's own): 163 trades 2021-26, unseen Rs 254/trade on 44, PF 1.3, older "
         "Rs 70/trade; 3 of 6 years negative",
     ),
+    SeedRow(
+        40,
+        "chain_skew_cwrite_ce_or",
+        "Option chain: calls on high put skew, little call writing, swing trail, "
+        "opening-range gate",
+        Segment.OPTIONS,
+        ("NIFTY",),
+        StrategyStage.PAPER,
+        CodeStatus.IMPLEMENTED,
+        "D158: chain_skew_cwrite_ce, skipping days whose 09:15-09:44 range is under 0.45% "
+        "of the open. 5 years: 161 trades, 60.9% win, PF 2.32, Rs 654/trade (ungated 288, "
+        "55.6%, 2.01, Rs 435); median trade +420 vs +166; holds without its best 5 trades; "
+        "best year 2026, the one year NIFTY fell. Gate threshold from the STR_P04 study, "
+        "not re-tuned. Pre-registered test, 7 of 7 chain setups improved. Paper only.",
+    ),
 )
 
 SEED_IDS = frozenset(r.id for r in SEED_ROWS)

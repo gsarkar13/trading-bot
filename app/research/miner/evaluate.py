@@ -23,7 +23,7 @@ from app.research.miner.data import MinerData, day_type
 from app.research.miner.events import Event
 
 # The exits being scored: the trailing/fixed set (exits.VARIANTS) unless a study brings
-# its own (the scalping study, D158). Changed in place so every reader sees the same list.
+# its own (the scalping study, D159). Changed in place so every reader sees the same list.
 VARIANTS: list[str] = list(_exits.VARIANTS)
 
 

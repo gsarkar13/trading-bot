@@ -52,7 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     studies.add_argument("--breadth", action="store_true", help="breadth / lead-lag study (D138)")
     studies.add_argument("--score", action="store_true", help="combined chain score study (D142)")
     studies.add_argument(
-        "--scalp", action="store_true", help="1-minute scalping study, 2-5 minute exits (D158)"
+        "--scalp", action="store_true", help="1-minute scalping study, 2-5 minute exits (D159)"
     )
     ap.add_argument(
         "--itm", type=int, default=0, help="strikes in the money (0 = ATM, negative = out)"

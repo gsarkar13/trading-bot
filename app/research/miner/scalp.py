@@ -1,4 +1,4 @@
-"""Scalping study (D158): do 1-minute setups pay for a 2-5 minute option trade?
+"""Scalping study (D159): do 1-minute setups pay for a 2-5 minute option trade?
 
 Setups on the NIFTY 1-minute candles, each for calls (CE) and puts (PE), entry at the
 next minute's open (all decided on completed candles):

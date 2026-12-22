@@ -1,4 +1,4 @@
-"""Scalping study (D158): 1-minute setups, 2-5 minute exits."""
+"""Scalping study (D159): 1-minute setups, 2-5 minute exits."""
 
 from __future__ import annotations
 

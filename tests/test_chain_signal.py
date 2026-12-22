@@ -7,14 +7,24 @@ import datetime as dt
 
 import pytest
 
-from app.config.schema import ChainSignalParams, ChainSkewResCeParams
+from app.config.schema import (
+    ChainSignalParams,
+    ChainSkewCwriteCeOrParams,
+    ChainSkewCwriteCeParams,
+    ChainSkewResCeParams,
+)
 from app.core.timeutil import IST
 from app.data.bars import Bar
 from app.research.options import RISK_FREE, bs_price, years_to_expiry
 from app.strategies import chain_features as cf
 from app.strategies.base import MarketView, OpenPosition
 from app.strategies.chain_features import ChainSeries, day_type
-from app.strategies.chain_signal import ChainSignal, ChainSkewResCe
+from app.strategies.chain_signal import (
+    ChainSignal,
+    ChainSkewCwriteCe,
+    ChainSkewCwriteCeOr,
+    ChainSkewResCe,
+)
 from app.strategies.oi import ChainPoint
 
 DAY = dt.date(2026, 12, 9)  # Wednesday; expiry Tue 15 Dec -> 4 trading days -> Day1
@@ -208,3 +218,92 @@ def test_chain_day_type_never_mistakes_expiry_day_for_day1() -> None:
     assert cf.chain_day_type(tue, flagged, holiday) == "Day0"
     wed = dt.date(2026, 12, 16)
     assert cf.chain_day_type(wed, cf.Chain(utc(wed, 10, 0), nxt, 26000.0), frozenset()) == "Day1"
+
+
+# ---------------------------------------------------------------- D158 opening-range gate
+def test_gate_is_off_by_default_for_every_existing_setup() -> None:
+    """The gate must not change any setup that does not ask for it."""
+    assert ChainSignalParams().min_opening_range_pct is None
+    assert ChainSkewCwriteCeParams().min_opening_range_pct is None
+    assert ChainSkewResCeParams().min_opening_range_pct is None
+    p = ChainSkewResCe(ChainSkewResCeParams(), "h")
+    assert p.opening_range_ok() is True  # true before any bar, since no gate is set
+
+
+def test_gated_variant_skips_a_quiet_opening_range() -> None:
+    """views() moves ~22 points on 20000 (0.11%), under the 0.45% gate."""
+    ch = series(DAY, dt.date(2026, 12, 15), put_vol=0.19)
+    vs = views(WARM, None) + views([DAY], ch)
+    ungated = run(ChainSkewCwriteCe(ChainSkewCwriteCeParams(), "h"), vs)
+    assert len(ungated) == 1  # the entry itself is good: cwrite_lo + skew_hi
+    gated = run(ChainSkewCwriteCeOr(ChainSkewCwriteCeOrParams(), "h"), vs)
+    assert gated == []  # ... but the day is too quiet
+
+
+def test_gated_variant_trades_a_wide_opening_range() -> None:
+    ch = series(DAY, dt.date(2026, 12, 15), put_vol=0.19)
+    # drift 4 points a minute: the 09:15-09:44 range is ~138 points = 0.69% of the open
+    vs = views(WARM, None) + views([DAY], ch, drift=4.0)
+    p = ChainSkewCwriteCeOr(ChainSkewCwriteCeOrParams(), "h")
+    sigs = run(p, vs)
+    assert len(sigs) == 1
+    at, s = sigs[0]
+    # 10:00, not 09:45: `cwrite` needs the chain 30 minutes earlier and the series starts
+    # at 09:16, so the first slot with a usable `prev` is 10:00.
+    assert at == utc(DAY, 10, 0) and s.direction == "LONG_CE"  # type: ignore[attr-defined]
+    assert p.or_open is not None
+    assert (p.or_hi - p.or_lo) / p.or_open * 100 >= 0.45  # type: ignore[operator]
+
+
+def test_gate_threshold_is_the_boundary() -> None:
+    """A range exactly at the threshold trades; just under it does not."""
+    p = ChainSkewCwriteCeOr(ChainSkewCwriteCeOrParams(min_opening_range_pct=1.0), "h")
+    p.or_open, p.or_hi, p.or_lo = 20000.0, 20100.0, 19900.0  # 1.0% exactly
+    p.or_from_open = True
+    assert p.opening_range_ok() is True
+    p.or_hi = 20099.0  # 0.995%
+    assert p.opening_range_ok() is False
+
+
+def test_gate_blocks_until_the_open_is_known() -> None:
+    """A day whose first bars are missing is skipped, not traded blind."""
+    p = ChainSkewCwriteCeOr(ChainSkewCwriteCeOrParams(), "h")
+    assert p.opening_range_ok() is False  # no bars seen yet
+
+
+def test_gated_variant_is_paper_only_and_not_cleared_for_real_money() -> None:
+    from app.config.loader import load_config
+
+    # trades on the PAPER and shadow books (its gate's record), not the test pilot's TEST
+    # book: `paper_only` would have kept it from ever building a record
+    assert ChainSkewCwriteCeOr.paper_only is False
+    assert ChainSkewCwriteCe.paper_only is False
+    cfg = load_config()
+    assert "chain_skew_cwrite_ce_or" not in cfg.modes.live_strategies
+    assert "chain_skew_cwrite_ce" in cfg.modes.live_strategies
+
+
+def test_gated_variant_seed_row_is_paper_and_starts_on() -> None:
+    """It must be switched on in PAPER to accumulate the 40 trades its gate needs."""
+    from app.strategies.registry import code_status, get_plugin, seed_row
+
+    assert get_plugin("chain_skew_cwrite_ce_or") is ChainSkewCwriteCeOr
+    assert code_status("chain_skew_cwrite_ce_or").value == "implemented"
+    row = seed_row("chain_skew_cwrite_ce_or")
+    assert row is not None and row.stage.value == "paper"
+    assert row.default_active is True
+
+
+def test_gate_skips_a_day_whose_bars_begin_mid_session() -> None:
+    """After a restart the gate must not judge the day on part of its range, even if that
+    part happens to be wide."""
+    p = ChainSkewCwriteCeOr(ChainSkewCwriteCeOrParams(), "h")
+    late = utc(DAY, 11, 0)
+    p._ingest(MarketView("NIFTY", late, Bar(late, 20000.0, 20200.0, 19800.0, 20000.0)))
+    assert p.or_from_open is False
+    assert p.opening_range_ok() is False  # 2% of one bar, still skipped
+    # a day that does start at the open is judged normally
+    q = ChainSkewCwriteCeOr(ChainSkewCwriteCeOrParams(), "h")
+    at = utc(DAY, 9, 15)
+    q._ingest(MarketView("NIFTY", at, Bar(at, 20000.0, 20100.0, 19950.0, 20000.0)))
+    assert q.or_from_open is True and q.opening_range_ok() is True  # 0.75%

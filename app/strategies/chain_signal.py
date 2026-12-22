@@ -34,6 +34,7 @@ from app.config.schema import (
     ChainScore2LotTrailParams,
     ChainScoreParams,
     ChainSignalParams,
+    ChainSkewCwriteCeOrParams,
     ChainSkewCwriteCeParams,
     ChainSkewResCeParams,
 )
@@ -54,6 +55,7 @@ from app.strategies.registry import register
 log = logging.getLogger(__name__)
 
 OPEN_MOD = 555
+OR_MINUTES = 30  # the opening range the D158 gate measures: 09:15-09:44 inclusive
 TF = 15
 SWING_BUFFER_ATR = 0.1
 CHANDELIER_ATR = 2.5
@@ -101,6 +103,11 @@ class ChainSignal(StrategyPlugin):
         self.best = 0.0
         self.active = False
         self._hol: frozenset[dt.date] | None = None
+        # D158 opening-range gate (only read when min_opening_range_pct is set)
+        self.or_open: float | None = None
+        self.or_hi: float | None = None
+        self.or_lo: float | None = None
+        self.or_from_open = False  # did this day's bars start at the session open?
 
     # ---------------------------------------------------------------- plugin API
     @classmethod
@@ -118,12 +125,18 @@ class ChainSignal(StrategyPlugin):
             return
         self._last_ts = b.ts
         t = to_ist(b.ts)
+        mod = t.hour * 60 + t.minute
         if t.date() != self.day:
             self.day, self.cur, self.traded_today = t.date(), None, False
             self.tw_sum, self.tw_n = 0.0, 0
+            self.or_open, self.or_hi, self.or_lo = b.open, b.high, b.low
+            # only a day whose bars start at the open has a real opening range: after a
+            # mid-session restart the gate must not judge the day on a part of it
+            self.or_from_open = mod <= OPEN_MOD
         self.tw_sum += (b.high + b.low + b.close) / 3
         self.tw_n += 1
-        mod = t.hour * 60 + t.minute
+        if mod <= OPEN_MOD + OR_MINUTES - 1 and self.or_hi is not None and self.or_lo is not None:
+            self.or_hi, self.or_lo = max(self.or_hi, b.high), min(self.or_lo, b.low)  # 09:15-09:44
         if self.cur is None:
             self.cur = _Candle(b.open, b.high, b.low, b.close)
         else:
@@ -153,11 +166,26 @@ class ChainSignal(StrategyPlugin):
         first = t.replace(hour=self.p.first.hour, minute=self.p.first.minute, second=0)
         return int((t - first).total_seconds() // 60) % self.p.every_min == 0
 
+    def opening_range_ok(self) -> bool:
+        """D158: is the day's 09:15-09:44 range wide enough to trade?
+
+        True when no gate is configured. False until the open is known, and False for the
+        rest of a day whose bars began mid-session (a restart): such a day is skipped
+        rather than judged on a part of its range."""
+        need = self.p.min_opening_range_pct
+        if need is None:
+            return True
+        if not self.or_from_open or not self.or_open or self.or_hi is None or self.or_lo is None:
+            return False
+        return (self.or_hi - self.or_lo) / self.or_open * 100 >= need
+
     def on_candle(self, timeframe: str, view: MarketView) -> list[Signal]:
         if timeframe != "1m" or view.underlying not in self.p.underlyings:
             return []
         self._ingest(view)
         if self.traded_today or self.atr is None or not self._slot(view.now):
+            return []
+        if not self.opening_range_ok():
             return []
         series = view.chain
         if series is None:
@@ -301,6 +329,17 @@ class ChainSkewCwriteCe(ChainSignal):
 
     id: ClassVar[str] = "chain_skew_cwrite_ce"
     params_model: ClassVar[type[BaseModel]] = ChainSkewCwriteCeParams
+
+
+@register
+class ChainSkewCwriteCeOr(ChainSkewCwriteCe):
+    """D158: the same entry, but only on days whose 09:15-09:44 range is >= 0.45% of the
+    open. Paper until it passes its own gate (it is not in modes.live_strategies, so it
+    can't use real money); `chain_skew_cwrite_ce` is untouched. Not `paper_only`: that
+    flag sends trades to the test pilot's TEST book, which keeps no record for a gate."""
+
+    id: ClassVar[str] = "chain_skew_cwrite_ce_or"
+    params_model: ClassVar[type[BaseModel]] = ChainSkewCwriteCeOrParams
 
 
 class ChainScore(ChainSignal):
