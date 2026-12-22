@@ -452,11 +452,49 @@ down (critical alert asks you to check the broker's trade book).
 
 ## 7. Backups and restore
 
-- The recorder takes a SQLite backup each evening into `data/backups/` (last 3 kept),
-  after an integrity check.
-- Off-server copy (weekly is enough): `scp <server>:trading-bot/data/backups/* .`
-- Restore: `sudo systemctl stop algo-engine algo-watchdog`, copy the backup over
-  `/home/algo/trading-bot/data/platform.db`, `sudo algo-tool init_db`, start again.
+What is copied where (D161):
+
+| What | Where |
+|---|---|
+| Code | GitHub, every change |
+| Trading database | the server, each evening, checked: `data/backups/` (last 3) |
+| The same, off the server | the laptop's nightly sync pulls the newest into `data\platform.db` |
+| Dated essentials (strategies and settings, gate reports, signals, positions, orders, fills, trades, risk state, event log, journals; no candles) | the laptop's nightly job: `platform-essentials-<date>.db.gz` in `ALGO_BACKUP_DIR` (last 14, a few MB each) |
+| 5-year option history, per-second recordings | the laptop (sync) |
+| Keys and passwords | **never in a backup**: keep them in a password manager |
+
+Put `ALGO_BACKUP_DIR=C:\Users\<you>\OneDrive\AlgoBackups` (or a Google Drive folder) in
+the laptop's `.env`: the copies then also land in the cloud, a second place off the server.
+Optional third layer: Lightsail automatic daily snapshots of the whole server (Lightsail
+console, Snapshots tab; about $0.05 per GB a month). Restoring a snapshot makes a NEW
+instance; the static IP must then be moved to it (ask first: CLAUDE.md).
+
+Keep these in the password manager: Fyers app id and secret, Flattrade user id, API key
+and secret, Flattrade password, the authenticator (TOTP) secret, the vault passphrase, the
+Telegram bot token, the dashboard password, the laptop sync key.
+
+**Same server, damaged database:** `sudo systemctl stop algo-engine algo-watchdog`, copy
+the newest `data/backups/platform-*.db` over `/home/algo/trading-bot/data/platform.db`,
+`sudo algo-tool init_db`, start again.
+
+**New server (or the old one lost):**
+1. Make sure the old server's engine is stopped (two hosts must never trade one account).
+2. New Ubuntu server in Mumbai: clone the repository and `sudo bash deploy/linux_setup.sh`
+   (section 2).
+3. Copy the newest `platform-essentials-<date>.db.gz` from the laptop / OneDrive to the
+   server (`scp`), then `sudo bash deploy/linux_restore.sh <that file>`. It refuses during
+   market hours or while the engine runs, checks the file before changing anything and
+   keeps any existing database as `platform.db.before-restore-<time>`.
+4. Keys: `sudo algo-tool configure_host`, `sudo algo-tool configure_host --flattrade`;
+   logins: `sudo algo-tool autologin setup flattrade` (and fyers if used).
+5. **New public IP:** register it with Flattrade (and Fyers) and set
+   `registered_static_ip` in `config/host.yaml` (with `instance_role: execution`).
+6. Market history: `sudo algo-tool backfill --from <date>` (candles are not in backups).
+7. Real money: `sudo algo-tool golive`, then `--enable` after 15:45; `/arm` next morning.
+8. Laptop: `sudo algo-tool sync_token` on the new server and type the key on the laptop.
+
+The same file restores on a laptop: `python -m app.tools.restore_db <file>`, then
+`python -m app.tools.init_db`.
 
 ---
 

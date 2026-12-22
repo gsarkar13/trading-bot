@@ -14,5 +14,8 @@ REM packages only when pyproject.toml changed (D153: faster nightly run)
 fc /b pyproject.toml .venv\pyproject.installed >nul 2>&1 || (pip install -q -e . >> logs\research_nightly.log 2>&1 && copy /y pyproject.toml .venv\pyproject.installed >nul)
 python -m app.tools.sync_pull >> logs\research_nightly.log 2>&1
 python -m app.tools.init_db >> logs\research_nightly.log 2>&1
+REM dated copy of the trading data that can't be downloaded again (D161); the folder is
+REM ALGO_BACKUP_DIR in .env (e.g. a OneDrive folder), else %USERPROFILE%\AlgoBackups
+python -m app.tools.backup_copy >> logs\research_nightly.log 2>&1
 call deploy\windows_research_lab.bat
 echo Nightly update finished; see logs\research_nightly.log
