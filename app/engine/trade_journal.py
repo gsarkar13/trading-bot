@@ -108,11 +108,20 @@ def _order_timing(s: Session, uids: list[str]) -> dict[tuple[str, str], Timing]:
         first_fill.setdefault(f.client_tag, f.at)
     sent: dict[str, dict[str, Any]] = {}
     modifies: Counter[str] = Counter()
-    for e in s.scalars(select(OrderEvent).where(OrderEvent.client_tag.in_(tags))):
+    # a reprice = a modify whose limit price differs from the order's price so far; a
+    # quantity-only modify (resizing after a partial fill) is not one (Codex on #121)
+    price = {o.client_tag: o.limit_price for o in orders}
+    evs = s.scalars(
+        select(OrderEvent).where(OrderEvent.client_tag.in_(tags)).order_by(OrderEvent.id)
+    )
+    for e in evs:
         if e.to_status == "SENT" and isinstance(e.raw, dict) and "api_ms" in e.raw:
             sent.setdefault(e.client_tag, e.raw)
-        if e.reason == "modify requested":
-            modifies[e.client_tag] += 1
+        if e.reason == "modify requested" and isinstance(e.raw, dict):
+            new = _dec(e.raw.get("limit"))
+            if new is not None and new != price.get(e.client_tag):
+                modifies[e.client_tag] += 1
+                price[e.client_tag] = new
     out: dict[tuple[str, str], Timing] = {}
     for o in sorted(orders, key=lambda x: x.created_at):
         leg = "entry" if o.purpose == "ENTRY" else "exit"
@@ -132,6 +141,13 @@ def _order_timing(s: Session, uids: list[str]) -> dict[tuple[str, str], Timing]:
             reprices=modifies[o.client_tag],
         )
     return out
+
+
+def _dec(v: Any) -> Decimal | None:
+    try:
+        return None if v in (None, "") else Decimal(str(v))
+    except Exception:
+        return None
 
 
 def _int(v: Any) -> int | None:

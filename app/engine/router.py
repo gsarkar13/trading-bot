@@ -318,7 +318,17 @@ class OrderRouter:
         else:
             o = m.orders[c.tag]
             what = "modify requested" if isinstance(c, Modify) else "cancel requested"
-            self.store.save_status(c.tag, o.status, o.filled, what, purpose=o.purpose)
+            # what changed, so the journal counts only price changes as reprices (D160)
+            raw: dict[str, object] | None = (
+                {
+                    "limit": None if c.limit is None else str(c.limit),
+                    "trigger": None if c.trigger is None else str(c.trigger),
+                    "qty": c.qty,
+                }
+                if isinstance(c, Modify)
+                else None
+            )
+            self.store.save_status(c.tag, o.status, o.filled, what, purpose=o.purpose, raw=raw)
 
     async def _feed(self, t: _Tracked, cmds: list[Command]) -> None:
         self._check(t)
