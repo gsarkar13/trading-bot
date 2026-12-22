@@ -18,9 +18,18 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.research.miner import exits as _exits
 from app.research.miner.data import MinerData, day_type
 from app.research.miner.events import Event
-from app.research.miner.exits import VARIANTS
+
+# The exits being scored: the trailing/fixed set (exits.VARIANTS) unless a study brings
+# its own (the scalping study, D158). Changed in place so every reader sees the same list.
+VARIANTS: list[str] = list(_exits.VARIANTS)
+
+
+def use_variants(names: list[str]) -> None:
+    VARIANTS[:] = names
+
 
 DISCOVERY_END = dt.date(2024, 6, 30)
 VALIDATION_END = dt.date(2025, 6, 30)
