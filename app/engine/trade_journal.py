@@ -25,9 +25,21 @@ from sqlalchemy.orm import Session
 
 from app.core.timeutil import IST, to_ist
 from app.core.types import InstrumentKey
-from app.db.models import EventLog, SignalRow, Trade
+from app.db.models import EventLog, Fill, Order, OrderEvent, SignalRow, Trade
 
 BOOKS = ("PAPER", "REAL")  # the portfolio books; shadow books and the test pilot are not
+
+
+@dataclass
+class Timing:
+    """One order's timing (D160): the broker's answer to the send (ms, our clock), and
+    how long after the order was created its first fill was SEEN (s). Fills are read by
+    polling the broker's order book about once a second, so `fill_s` is an upper bound."""
+
+    api_ms: int | None = None
+    wait_ms: int | None = None
+    fill_s: float | None = None
+    reprices: int = 0
 
 
 @dataclass
@@ -50,6 +62,8 @@ class Row:
     net: Decimal
     gross: Decimal
     charges: Decimal
+    entry_timing: Timing | None = None
+    exit_timing: Timing | None = None
 
     @property
     def entry_slip(self) -> Decimal | None:
@@ -81,6 +95,52 @@ def _label(canon: str) -> str:
         return canon
 
 
+def _order_timing(s: Session, uids: list[str]) -> dict[tuple[str, str], Timing]:
+    """(position uid, "entry" | "exit") -> timing of that order. The exit is the first
+    non-entry order that filled; a resting stop-loss order (PROTECT) gets its send time
+    only, since it waits by design."""
+    if not uids:
+        return {}
+    orders = list(s.scalars(select(Order).where(Order.position_uid.in_(uids))))
+    tags = [o.client_tag for o in orders]
+    first_fill: dict[str, dt.datetime] = {}
+    for f in s.scalars(select(Fill).where(Fill.client_tag.in_(tags)).order_by(Fill.at)):
+        first_fill.setdefault(f.client_tag, f.at)
+    sent: dict[str, dict[str, Any]] = {}
+    modifies: Counter[str] = Counter()
+    for e in s.scalars(select(OrderEvent).where(OrderEvent.client_tag.in_(tags))):
+        if e.to_status == "SENT" and isinstance(e.raw, dict) and "api_ms" in e.raw:
+            sent.setdefault(e.client_tag, e.raw)
+        if e.reason == "modify requested":
+            modifies[e.client_tag] += 1
+    out: dict[tuple[str, str], Timing] = {}
+    for o in sorted(orders, key=lambda x: x.created_at):
+        leg = "entry" if o.purpose == "ENTRY" else "exit"
+        if (o.position_uid, leg) in out:
+            continue
+        if leg == "exit" and o.client_tag not in first_fill:
+            continue  # an exit order that never filled (cancelled stop, replaced order)
+        raw = sent.get(o.client_tag, {})
+        filled = first_fill.get(o.client_tag)
+        waits = o.purpose != "PROTECT"
+        out[(o.position_uid, leg)] = Timing(
+            api_ms=_int(raw.get("api_ms")),
+            wait_ms=_int(raw.get("wait_ms")),
+            fill_s=round((filled - o.created_at).total_seconds(), 1)
+            if filled is not None and waits
+            else None,
+            reprices=modifies[o.client_tag],
+        )
+    return out
+
+
+def _int(v: Any) -> int | None:
+    try:
+        return None if v is None else int(v)
+    except (TypeError, ValueError):
+        return None
+
+
 def rows(db: Engine, day: dt.date) -> list[Row]:
     from app.engine.engine import trade_ref
 
@@ -104,6 +164,7 @@ def rows(db: Engine, day: dt.date) -> list[Row]:
             ev = str(d.get("event") or ("exit" if e.category == "EXIT" else ""))
             if uid and ev and (uid, ev) not in events:
                 events[(uid, ev)] = d
+        timing = _order_timing(s, [t.position_uid for t in trades])
     out = []
     for t in trades:
         o = events.get((t.position_uid, "opened"), {})
@@ -130,9 +191,50 @@ def rows(db: Engine, day: dt.date) -> list[Row]:
                 net=t.net_pnl,
                 gross=t.gross_pnl,
                 charges=t.charges_total,
+                entry_timing=timing.get((t.position_uid, "entry")),
+                exit_timing=timing.get((t.position_uid, "exit")),
             )
         )
     return out
+
+
+def _median(xs: list[float]) -> float | None:
+    if not xs:
+        return None
+    v = sorted(xs)
+    n = len(v)
+    return v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2
+
+
+def timing_summary(rs: list[Row], book: str = "REAL") -> dict[str, Any] | None:
+    """Median send and fill times of one book's orders, or None without any."""
+    ts = [x for r in rs if r.book == book for x in (r.entry_timing, r.exit_timing) if x]
+    api = [float(x.api_ms) for x in ts if x.api_ms is not None]
+    fill = [x.fill_s for x in ts if x.fill_s is not None]
+    if not api and not fill:
+        return None
+    return {
+        "orders": len(ts),
+        "api_ms": _median(api),
+        "api_ms_max": max(api) if api else None,
+        "fill_s": _median(fill),
+        "fill_s_max": max(fill) if fill else None,
+        "repriced": sum(1 for x in ts if x.reprices),
+    }
+
+
+def _ms(v: float | None) -> str:
+    return "-" if v is None else f"{v:.0f} ms"
+
+
+def _sec(v: float | None) -> str:
+    return "-" if v is None else f"{v:.1f} s"
+
+
+def _timing_cell(x: Timing | None) -> str:
+    if x is None:
+        return "- | - | -"
+    return f"{_ms(x.api_ms)} | {_sec(x.fill_s)} | {x.reprices}"
 
 
 def _reasons(outcome: str) -> list[str]:
@@ -220,6 +322,13 @@ def telegram_text(day: dt.date, rs: list[Row], sig: Counter[tuple[str, str]]) ->
             f"Slippage avg: entry {_r(s['entry_slip'], True)} vs ask, "
             f"exit {_r(s['exit_slip'], True)} vs bid (₹/unit, + = cost)"
         )
+    tm = timing_summary(rs)
+    if tm is not None:
+        lines.append(
+            f"Real orders ({tm['orders']}): broker answered in {_ms(tm['api_ms'])} "
+            f"(max {_ms(tm['api_ms_max'])}), fill seen after {_sec(tm['fill_s'])} "
+            f"(max {_sec(tm['fill_s_max'])}), {tm['repriced']} repriced"
+        )
     lines.append(_signal_line(sig).strip())
     lines.append(f"Full journal: reports/journal/{day}.md")
     return "\n".join(x for x in lines if x)
@@ -272,6 +381,26 @@ def markdown(day: dt.date, rs: list[Row], sig: Counter[tuple[str, str]]) -> str:
                 f"{_r(r.exit_bid)} | {_r(r.exit)} | {_r(r.exit_slip, True)} | {r.reason} | "
                 f"{_r(r.net, True)} |"
             )
+        out += [
+            "",
+            "## Order timing",
+            "",
+            "| # | Book | Entry: broker answer | Entry: fill seen after | Entry: repriced | "
+            "Exit: broker answer | Exit: fill seen after | Exit: repriced |",
+            "|---|---|---:|---:|---:|---:|---:|---:|",
+        ]
+        out += [
+            f"| {r.ref} | {r.book} | {_timing_cell(r.entry_timing)} | "
+            f"{_timing_cell(r.exit_timing)} |"
+            for r in rs
+        ]
+        out += [
+            "",
+            "Broker answer = time from sending the order to the broker's reply (our clock). "
+            "Fill seen after = from the order's creation to the first fill read from the "
+            "broker's order book, polled about once a second (so an upper bound). A resting "
+            "stop-loss order shows its send time only. PAPER fills are simulated.",
+        ]
         out += ["", "## By strategy", "", "| Strategy | Trades | Net ₹ |", "|---|---:|---:|"]
         out += [f"| {k} | {n} | {_r(v, True)} |" for k, (n, v) in s["by_strategy"].items()]
         out.append("")

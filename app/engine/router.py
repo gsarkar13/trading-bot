@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import logging
+import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -44,7 +45,13 @@ class OrderStore(Protocol):
 
     def save_new(self, m: PositionMachine, cmd: Place, key: InstrumentKey) -> None: ...
     def save_status(
-        self, tag: str, status: OrderStatus, filled: int, reason: str, purpose: str | None = None
+        self,
+        tag: str,
+        status: OrderStatus,
+        filled: int,
+        reason: str,
+        purpose: str | None = None,
+        raw: dict[str, object] | None = None,
     ) -> None: ...
     def save_fill(
         self, tag: str, cum_filled: int, price: Decimal | None, at: dt.datetime
@@ -56,6 +63,7 @@ class OrderStore(Protocol):
 class MemoryStore:
     orders: dict[str, dict[str, object]] = field(default_factory=dict)
     events: list[tuple[str, str, str]] = field(default_factory=list)
+    timing: dict[str, dict[str, object]] = field(default_factory=dict)
 
     def save_new(self, m: PositionMachine, cmd: Place, key: InstrumentKey) -> None:
         if cmd.tag not in self.orders:
@@ -68,8 +76,16 @@ class MemoryStore:
         self.events.append((cmd.tag, "NEW", "stored before send"))
 
     def save_status(
-        self, tag: str, status: OrderStatus, filled: int, reason: str, purpose: str | None = None
+        self,
+        tag: str,
+        status: OrderStatus,
+        filled: int,
+        reason: str,
+        purpose: str | None = None,
+        raw: dict[str, object] | None = None,
     ) -> None:
+        if raw:
+            self.timing[tag] = raw
         if tag in self.orders:
             self.orders[tag]["status"] = status.value
             if purpose:
@@ -202,12 +218,19 @@ class OrderRouter:
                 trigger_price=c.trigger,
                 product=t.product,
             )
+            waited = time.monotonic()
             await self.limiter.acquire()
+            sent = time.monotonic()
             try:
                 res = await asyncio.wait_for(self.broker.place_order(req), self.send_timeout_s)
             except Exception as e:
                 await self._feed(t, m.on_send_failed(self.now(), c.tag, type(e).__name__))
                 return
+            # order timing (D160): our wait for the rate limiter, then the broker's answer
+            timing: dict[str, object] = {
+                "wait_ms": round((sent - waited) * 1000),
+                "api_ms": round((time.monotonic() - sent) * 1000),
+            }
             if res.broker_order_id:
                 self._known(c.tag, res.broker_order_id)
             if res.outcome == "REJECTED":
@@ -216,7 +239,14 @@ class OrderRouter:
             elif res.outcome == "UNCERTAIN":
                 await self._feed(t, m.on_send_failed(self.now(), c.tag, res.message or "?"))
             else:
-                self.store.save_status(c.tag, OrderStatus.SENT, 0, "accepted by broker")
+                wait = f", {timing['wait_ms']} ms rate-limit wait" if timing["wait_ms"] else ""
+                self.store.save_status(
+                    c.tag,
+                    OrderStatus.SENT,
+                    0,
+                    f"accepted by broker in {timing['api_ms']} ms{wait}",
+                    raw=timing,
+                )
             return
         if isinstance(c, Lookup):
             now = self.now()
