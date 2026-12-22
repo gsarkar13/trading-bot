@@ -443,6 +443,10 @@ class ChainSignalParams(_Strict):
     min_risk_points: Annotated[float, Field(gt=0)] = 10.0
     atr_mult: Annotated[float, Field(gt=0)] = 1.0
     max_chain_age_s: PosInt = 120
+    # D158: opening-range regime gate. None = no gate (every existing setup keeps its
+    # behaviour). Set it and the day is skipped unless the 09:15-09:44 range is at least
+    # this percentage of the day's open: the chain setups only pay on days that move.
+    min_opening_range_pct: Annotated[float, Field(gt=0)] | None = None
     cuts: dict[str, tuple[float, float]] = Field(default_factory=lambda: dict(CHAIN_CUTS))
     # 2-lot setups (D131) run as two 1-lot strategies on the same signal: one also books
     # at `target_r` x risk, the other moves its stop to entry at `breakeven_at_r` x risk
@@ -460,6 +464,18 @@ class ChainSkewCwriteCeParams(ChainSignalParams):
     when: tuple[str, ...] = ("cwrite_lo", "skew_hi")
     exit: str = "swing"
     days: tuple[str, ...] = ("Day1", "Day2", "Day3", "Day4")
+
+
+class ChainSkewCwriteCeOrParams(ChainSkewCwriteCeParams):
+    """D158: `chain_skew_cwrite_ce` with the opening-range gate, for the paper gate.
+
+    Same entry, same swing trail; the day is skipped unless the 09:15-09:44 range is at
+    least 0.45% of the open. 5 years: 288 -> 161 trades, 55.6% -> 60.9% win, PF 2.01 ->
+    2.32, Rs 435 -> 654/trade, median trade +166 -> +420. The threshold came from the
+    STR_P04 study and was not re-tuned here; it is call-side only (the put mirror got
+    worse, so this gate is not applied to any PE setup)."""
+
+    min_opening_range_pct: Annotated[float, Field(gt=0)] | None = 0.45
 
 
 class ChainCwrite2LotBookParams(ChainSignalParams):
@@ -536,6 +552,7 @@ STRATEGY_PARAMS: dict[str, type[BaseModel]] = {
     "vol_engulf_5m": VolEngulf5Params,
     "chain_skew_res_ce": ChainSkewResCeParams,
     "chain_skew_cwrite_ce": ChainSkewCwriteCeParams,
+    "chain_skew_cwrite_ce_or": ChainSkewCwriteCeOrParams,
     "chain_cwrite_2lot_book": ChainCwrite2LotBookParams,
     "chain_cwrite_2lot_trail": ChainCwrite2LotTrailParams,
     "chain_score_ce": ChainScoreParams,

@@ -51,6 +51,9 @@ def main(argv: list[str] | None = None) -> int:
     studies.add_argument("--momentum", action="store_true", help="intraday-momentum study (D136)")
     studies.add_argument("--breadth", action="store_true", help="breadth / lead-lag study (D138)")
     studies.add_argument("--score", action="store_true", help="combined chain score study (D142)")
+    studies.add_argument(
+        "--scalp", action="store_true", help="1-minute scalping study, 2-5 minute exits (D159)"
+    )
     ap.add_argument(
         "--itm", type=int, default=0, help="strikes in the money (0 = ATM, negative = out)"
     )
@@ -88,7 +91,7 @@ def main(argv: list[str] | None = None) -> int:
     from app.research.miner import data as md
     from app.research.miner import evaluate as ev_mod
     from app.research.miner import report
-    from app.research.miner.events import find_events
+    from app.research.miner.events import Found, find_events
     from app.research.miner.exits import VARIANTS, simulate
     from app.research.miner.pricing import Pricer
 
@@ -140,6 +143,14 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         events, cuts = breadth.build_events(data, px, found.trail[5], ev_mod.DISCOVERY_END)
         print(f"Breadth entries (call and put every 5 minutes): {len(events):,}", flush=True)
+    elif a.scalp:
+        from app.research.miner import scalp
+
+        tfs = (1,)
+        found = Found([], {})  # no trailing points: scalp exits are their own
+        events, cuts = scalp.build_events(data, ev_mod.DISCOVERY_END)
+        ev_mod.use_variants(scalp.VARIANTS)
+        print(f"Scalp entries (1-minute setups, calls and puts): {len(events):,}", flush=True)
     elif a.momentum:
         from app.research.miner import momentum
 
@@ -196,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
     gaps: dict[int, list[float]] = {}  # direction -> formula minus real, Day0 trades
     priced = day0_priced = 0
     for n, e in enumerate(sorted(events, key=lambda x: x.entry_idx)):
-        pts = found.trail[e.tf].get(e.day, [])
+        pts = found.trail.get(e.tf, {}).get(e.day, [])
         row: list[tuple[float | None, float]] = []
         exits: list[int] = []
         if e.pattern == straddle:  # call + put, time exits only: per straddle (1 lot each)
@@ -217,8 +228,8 @@ def main(argv: list[str] | None = None) -> int:
             results.append(ev_mod.Result(e, row, exits))
             continue
         bars = pricer.bars(e)
-        for v in VARIANTS:
-            o = simulate(e, data, pts, v)
+        for v in ev_mod.VARIANTS:
+            o = scalp.simulate(e, data, v) if a.scalp else simulate(e, data, pts, v)
             rs = pricer.rupees(e, o, bars)
             row.append((rs, o.r))
             exits.append(o.legs[-1].idx)
@@ -267,7 +278,9 @@ def main(argv: list[str] | None = None) -> int:
         "2_lots": ev_mod.portfolio([s for s in surv if s.lots == 2], results, data),
     }
     kind = (
-        "score"
+        "scalp"
+        if a.scalp
+        else "score"
         if a.score
         else "vol"
         if a.vol
@@ -285,6 +298,7 @@ def main(argv: list[str] | None = None) -> int:
         "momentum": "intraday momentum",
         "breadth": "breadth and heavyweight lead-lag",
         "score": "combined chain score",
+        "scalp": "1-minute scalping, 2-5 minute exits",
         "miner": "candles at levels",
     }[kind]
     summary = {
@@ -319,6 +333,12 @@ def main(argv: list[str] | None = None) -> int:
         "combined": combined,
         "chain_cuts": {k: [v[0], v[1]] for k, v in cuts.items()},  # full precision
         "score": score_info,
+        "exits_explained": (
+            "slS = stop S NIFTY points; tpKx = target K x the stop; _Nm = out after N "
+            "minutes; timeNm = no target. Stop checked first inside a minute."
+            if a.scalp
+            else ""
+        ),
         "elapsed_s": round(time.monotonic() - t0),
     }
     stamp = now.strftime("%Y%m%d_%H%M")
