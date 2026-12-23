@@ -522,3 +522,16 @@ entries if it sees them, but by then both may hold positions).
 - Optional autostart: `deploy\windows_schedule.bat` (Task Scheduler, weekdays 08:50; it
   still asks for your passphrase).
 - The PC has no static IP, so it is a `research` instance: paper trading only.
+
+## 10. Claude review when Codex is out of reviews (D163)
+
+`.github/workflows/claude-review.yml` reviews a pull request with Claude when the Codex bot
+posts its "usage limits" notice on it. It never blocks a merge. One-time setup (yours; never
+paste the key in a chat):
+
+1. console.anthropic.com → API keys → create a key; set a monthly spend limit there.
+2. GitHub → this repository → Settings → Secrets and variables → Actions → New repository
+   secret: name `ANTHROPIC_API_KEY`, value = the key.
+
+Without the secret the job skips itself. To review any PR by hand: Actions → Claude review →
+Run workflow → PR number.
