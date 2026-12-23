@@ -533,5 +533,8 @@ paste the key in a chat):
 2. GitHub → this repository → Settings → Secrets and variables → Actions → New repository
    secret: name `ANTHROPIC_API_KEY`, value = the key.
 
-Without the secret the job skips itself. To review any PR by hand: Actions → Claude review →
+The Claude GitHub App must stay installed on this repository (github.com/apps/claude; it
+already is, it is how Claude sessions reach GitHub): the action gets its token from it.
+Without the secret the job skips itself; a PR already reviewed at the same commit is not
+reviewed (or billed) again. To review any PR by hand: Actions → Claude review →
 Run workflow → PR number.
