@@ -763,6 +763,10 @@ class TradingEngine:
             return
         if self.strategy_underlyings is not None and u not in self.strategy_underlyings:
             self.last_bar[u] = bar  # recorded and charted, never traded (D165)
+            fb = self.fut_bars.get(u)
+            if fb:  # its futures candles are never read: keep the dict from growing
+                for ts in [ts for ts in fb if ts <= bar.ts]:
+                    del fb[ts]
             return
         now = bar.ts + M
         d = to_ist(bar.ts).date()

@@ -536,8 +536,7 @@ subscription (Pro is enough; it uses your plan's limits, no extra bill). One-tim
    secret: name `CLAUDE_CODE_OAUTH_TOKEN`, value = the token.
 3. Calendar reminder for 11 months later: repeat steps 1-2.
 
-(Paid API instead: a secret `ANTHROPIC_API_KEY` works too.) Reviews use Sonnet 5.6, at most
-25 turns, to keep the plan's limits for your own work.
+Reviews use Sonnet (latest), at most 25 turns, to keep the plan's limits for your own work.
 
 The Claude GitHub App must stay installed on this repository (github.com/apps/claude; it
 already is, it is how Claude sessions reach GitHub): the action gets its token from it.
