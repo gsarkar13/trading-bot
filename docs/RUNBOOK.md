@@ -526,12 +526,18 @@ entries if it sees them, but by then both may hold positions).
 ## 10. Claude review when Codex is out of reviews (D163)
 
 `.github/workflows/claude-review.yml` reviews a pull request with Claude when the Codex bot
-posts its "usage limits" notice on it. It never blocks a merge. One-time setup (yours; never
-paste the key in a chat):
+posts its "usage limits" notice on it. It never blocks a merge. It runs on your Claude
+subscription (Pro is enough; it uses your plan's limits, no extra bill). One-time setup
+(yours; never paste the token in a chat):
 
-1. console.anthropic.com → API keys → create a key; set a monthly spend limit there.
+1. On the laptop, in a terminal: `claude setup-token`. Sign in when the browser opens; it
+   prints a token valid for one year (copy it at once, it is shown only then).
 2. GitHub → this repository → Settings → Secrets and variables → Actions → New repository
-   secret: name `ANTHROPIC_API_KEY`, value = the key.
+   secret: name `CLAUDE_CODE_OAUTH_TOKEN`, value = the token.
+3. Calendar reminder for 11 months later: repeat steps 1-2.
+
+(Paid API instead: a secret `ANTHROPIC_API_KEY` works too.) Reviews use Sonnet 5.6, at most
+25 turns, to keep the plan's limits for your own work.
 
 The Claude GitHub App must stay installed on this repository (github.com/apps/claude; it
 already is, it is how Claude sessions reach GitHub): the action gets its token from it.
