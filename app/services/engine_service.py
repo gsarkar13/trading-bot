@@ -48,7 +48,7 @@ from app.data.bars import Bar
 from app.engine.alerts import AlertBus
 from app.engine.contracts import choose_contract
 from app.engine.engine import Health, Slot, TradingEngine
-from app.engine.history import DbHistory, warmup_views
+from app.engine.history import DbHistory, release_memory, slim_after_warmup, warmup_views
 from app.engine.instance import AlreadyRunning, InstanceLock
 from app.engine.journal import write_journal
 from app.engine.oms import Alert
@@ -171,9 +171,10 @@ class EngineService:
                 log.info("late start: today's candles fetched %s", got)
             except Exception:
                 log.exception("late-start catch-up failed; warming up on yesterday only")
-        views, ds = warmup_views(
-            self.cfg, self.db, self.rec.underlyings, today, int(need_days * 1.6), until
-        )
+        # strategies see only the tradable underlyings (D165): the rest (BANKNIFTY) is
+        # still recorded for research, but every signal on it was blocked anyway
+        traded = tuple(u for u in self.rec.underlyings if u in self.cfg.risk.tradable_underlyings)
+        views, ds = warmup_views(self.cfg, self.db, traded, today, int(need_days * 1.6), until)
         eng = TradingEngine(
             self.cfg,
             self.db,
@@ -214,6 +215,10 @@ class EngineService:
             for v in vs:
                 eng.warm_up(v)
             log.info("%s: warmed up on %d stored candles", u, len(vs))
+        eng.strategy_underlyings = set(traded)
+        del views
+        slim_after_warmup(ds)
+        release_memory()
         a = today - dt.timedelta(days=int(need_days * 1.6) + 7)
         b = today - dt.timedelta(days=1)
         for s in slots:

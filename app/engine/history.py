@@ -76,6 +76,30 @@ def warmup_views(
     return out, ds
 
 
+def slim_after_warmup(ds: Dataset) -> None:
+    """Drop what only the warm-up needed (D165). The live engine afterwards reads just the
+    daily candles, the trading days and VIX from `ds`; the 1-minute candles, futures and,
+    above all, every option-chain snapshot of the warm-up weeks (each a few KB, one a
+    minute) used to stay in memory all day."""
+    for d in ds.per_underlying.values():
+        d.bars = []
+        d.futures = {}
+        d.chain_points = []
+    ds.option_bars = {}
+
+
+def release_memory() -> None:
+    """Collect garbage and hand freed heap pages back to the system (glibc only), so a
+    one-off peak such as the warm-up does not sit in RAM and swap all day."""
+    import contextlib
+    import ctypes
+    import gc
+
+    gc.collect()
+    with contextlib.suppress(OSError, AttributeError):  # not glibc (Windows, macOS)
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+
+
 class DbHistory:
     """Implements the engine's `History` protocol from the database."""
 

@@ -281,6 +281,8 @@ class TradingEngine:
         self.alerts, self.charges, self.process_id = alerts, charges, process_id
         self.paper_factory, self.semi, self.live = paper_factory, semi, live
         self.history: History = history or NoHistory()
+        # D165: underlyings whose candles reach the strategies; None = all (tests, twin)
+        self.strategy_underlyings: set[str] | None = None
         self.quote_fetch, self.subscribe = quote_fetch, subscribe
         self.health = health or Health()
         self.on_signal = on_signal  # AI advisory side channel: fire and forget (inv 9)
@@ -758,6 +760,9 @@ class TradingEngine:
         if not in_session(bar.ts):
             # regular session only, as in backtests (dataset.py): the 09:00-09:15
             # pre-open and anything after 15:30 never reach the strategies
+            return
+        if self.strategy_underlyings is not None and u not in self.strategy_underlyings:
+            self.last_bar[u] = bar  # recorded and charted, never traded (D165)
             return
         now = bar.ts + M
         d = to_ist(bar.ts).date()
