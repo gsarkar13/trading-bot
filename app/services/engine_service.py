@@ -53,10 +53,21 @@ from app.engine.instance import AlreadyRunning, InstanceLock
 from app.engine.journal import write_journal
 from app.engine.oms import Alert
 from app.research.costs import ChargesTable
+from app.research.dataset import load_dataset
+from app.strategies.base import MarketView
 from app.strategies.registry import get_plugin
 
 log = logging.getLogger("engine")
 WATCH_STRIKES = 2  # option contracts streamed on each side of the money
+
+
+def _warm(eng: TradingEngine, views: dict[str, list[MarketView]]) -> None:
+    """Feed the stored candles to the strategies. A function of its own so that no loop
+    variable in `setup` keeps the warm-up views alive after it (D165)."""
+    for u, vs in views.items():
+        for v in vs:
+            eng.warm_up(v)
+        log.info("%s: warmed up on %d stored candles", u, len(vs))
 
 
 def build_slots(cfg: PlatformConfig) -> list[Slot]:
@@ -175,6 +186,18 @@ class EngineService:
         # still recorded for research, but every signal on it was blocked anyway
         traded = tuple(u for u in self.rec.underlyings if u in self.cfg.risk.tradable_underlyings)
         views, ds = warmup_views(self.cfg, self.db, traded, today, int(need_days * 1.6), until)
+        charted = tuple(u for u in self.rec.underlyings if u not in traded)
+        if charted:  # their previous-day high/low for the dashboard charts: two weeks do
+            extra = load_dataset(
+                self.db,
+                charted,
+                today - dt.timedelta(days=14),
+                today - dt.timedelta(days=1),
+                with_options=False,
+                on_expiry_day=self.cfg.contracts.nifty_expiry_day,
+            )
+            ds.per_underlying.update(extra.per_underlying)
+            del extra
         eng = TradingEngine(
             self.cfg,
             self.db,
@@ -211,12 +234,9 @@ class EngineService:
             on_alert,
             protect_timeout_s=self.cfg.modes.semi_task_protective_stop_timeout_s,
         )
-        for u, vs in views.items():
-            for v in vs:
-                eng.warm_up(v)
-            log.info("%s: warmed up on %d stored candles", u, len(vs))
+        _warm(eng, views)
         eng.strategy_underlyings = set(traded)
-        del views
+        del views  # the last reference: _warm keeps no loop variables alive (D165)
         slim_after_warmup(ds)
         release_memory()
         a = today - dt.timedelta(days=int(need_days * 1.6) + 7)

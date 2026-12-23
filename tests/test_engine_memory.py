@@ -79,3 +79,74 @@ def test_setup_warms_up_only_tradable_underlyings(migrated_engine: Engine, tmp_p
     svc = EngineService(cfg, migrated_engine, smap(), None, rec, lambda: ist(9, 0), tmp_path)
     eng = asyncio.run(svc.setup())
     assert eng.strategy_underlyings == {"NIFTY"}
+
+
+def test_warm_up_views_are_unreferenced_when_memory_is_released(
+    migrated_engine: Engine, tmp_path: Path, monkeypatch: Any
+) -> None:
+    import sys
+
+    from app.services import engine_service as es
+
+    d = dt.date(2026, 12, 22)
+    views = [MarketView("NIFTY", _bar(d, 1.0).ts, _bar(d, 1.0))]
+    ud = UnderlyingData("NIFTY", [], {}, {d: _bar(d, 1.0)}, [d])
+    ds = Dataset({"NIFTY": ud}, [], {}, {}, {})
+    monkeypatch.setattr(es, "warmup_views", lambda *a, **k: ({"NIFTY": views}, ds))
+    refs: list[int] = []
+    monkeypatch.setattr(es, "release_memory", lambda: refs.append(sys.getrefcount(views)))
+    activate(migrated_engine)
+    svc = EngineService(
+        load_config(), migrated_engine, smap(), None, FakeRecorder(), lambda: ist(9, 0), tmp_path
+    )
+    asyncio.run(svc.setup())
+    assert refs == [2]  # only this test's own name (+ getrefcount's argument)
+
+
+def test_charted_underlying_keeps_its_prior_day(
+    migrated_engine: Engine, tmp_path: Path, monkeypatch: Any
+) -> None:
+    from app.services import engine_service as es
+
+    d = dt.date(2026, 12, 22)
+    calls: list[tuple[str, ...]] = []
+
+    def fake_load(db: Any, us: tuple[str, ...], *a: Any, **k: Any) -> Dataset:
+        calls.append(us)
+        per = {u: UnderlyingData(u, [_bar(d, 5.0)], {}, {d: _bar(d, 50.0)}, [d]) for u in us}
+        return Dataset(per, [], {}, {}, {})
+
+    monkeypatch.setattr(es, "load_dataset", fake_load)
+    activate(migrated_engine)
+    rec = FakeRecorder()
+    rec.underlyings = ("NIFTY", "BANKNIFTY")
+    svc = EngineService(
+        load_config(), migrated_engine, smap(), None, rec, lambda: ist(9, 0), tmp_path
+    )
+    eng = asyncio.run(svc.setup())
+    assert calls == [("BANKNIFTY",)]
+    pd = eng.history.prior_day("BANKNIFTY", dt.date(2026, 12, 23))
+    assert pd is not None and pd.close == 50.0
+
+
+def test_untraded_futures_candles_do_not_pile_up(tmp_path: Path, migrated_engine: Engine) -> None:
+    from decimal import Decimal
+
+    from app.adapters.base import TickData
+    from app.core.types import InstrumentKey
+
+    h = Harness(migrated_engine, tmp_path)
+    h.engine.strategy_underlyings = {"NIFTY"}
+    fut = InstrumentKey.future("BANKNIFTY", dt.date(2026, 12, 29))
+
+    async def go() -> None:
+        for m in range(30):
+            t = ist(10, m, 5)
+            h.at(t)
+            await h.engine.on_tick(
+                TickData(key=fut, exchange_ts=t, received_ts=t, ltp=Decimal(60000))
+            )
+            await h.index(60000.0, t, "BANKNIFTY")
+
+    asyncio.run(go())
+    assert len(h.engine.fut_bars.get("BANKNIFTY", {})) <= 2
