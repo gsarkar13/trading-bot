@@ -1,0 +1,61 @@
+# AGENTS.md — rules for any AI coding agent on this repository
+
+Read this first, then @CLAUDE.md (AWS safety rules, binding here too). Also binding:
+@docs/ARCHITECTURE.md (invariants), @docs/DECISIONS.md (every decision, D1–D166; add
+yours as the next number) and @docs/RUNBOOK.md (how the server is run).
+
+## What this is
+
+A live NSE NIFTY options-buying platform: paper and real books, Flattrade orders, Fyers and
+Flattrade market data, a web app, a Telegram bot, a research Lab and studies.
+- **Server:** AWS Lightsail `algo-server` (Mumbai, 1 GB RAM, static IP registered with
+  Flattrade), repo at `/home/algo/trading-bot`, tools run as `sudo algo-tool <tool>`. It
+  trades real money: the engine starts 08:50 IST on weekdays; Flattrade logs in by itself
+  at 07:00; the trader sends `/arm` in Telegram each day before real orders are allowed.
+- **Laptop (Windows):** research only (5-year data, `python -m app.tools.lab`,
+  `python -m app.tools.mine`), synced nightly by `deploy\windows_research_nightly.bat`.
+
+## Never
+
+- Place a real order, or call a live broker endpoint, from development or tests: use
+  recorded fixtures, mocks or the paper broker only.
+- Send market orders; put AI in the order path (ARCHITECTURE invariant 9); weaken a risk
+  limit, the daily arming, the kill switch or a gate without the trader's explicit ask.
+- Print, log, commit or paste secrets (`.env`, vault, tokens, keys) anywhere, including chat.
+- Touch the Lightsail instance, its static IP or its firewall (CLAUDE.md), or anything that
+  costs money, without the trader's explicit "yes".
+- Skip, disable or weaken a test to get green; force-push; rewrite published history.
+
+## Working rules
+
+- Branch from `main`, small focused commits, open a pull request, merge only when CI
+  (`.github/workflows/ci.yml`) is green. Record each real decision in `docs/DECISIONS.md`.
+- Before pushing: `ruff format app tests`, `ruff check app tests`, `mypy`, and
+  `pytest -q tests` (install once: `pip install -e .[dev]`). All must pass.
+- Tests must not read the host's config: `tests/conftest.py` points `ALGO_HOST_CONFIG` at a
+  missing file. Keep it that way.
+- Logging goes through `app.core.logsetup.setup_logging`.
+- Research results must be free of look-ahead and use real option prices and costs
+  (half-spread 0.28, `config/charges.yaml`); a setup counts only if it beats the luck check.
+- Server updates: the trader runs `sudo bash /home/algo/trading-bot/deploy/update.sh`. It
+  refuses 08:30–15:45 IST on weekdays and while the engine runs, runs the full test suite
+  and rolls back on any failure. Never ask for it during market hours.
+- After merging, tell the trader exactly which command to run where (server or laptop).
+
+## How the trader wants replies
+
+Short and pointed: what you did, what they should do next, with the exact command in its
+own code block. No repetition, no padding. Ask a clarifying question when the request is
+genuinely ambiguous; otherwise decide, and push back when a better way exists. The trader
+writes in English, Bengali or a mix; reply in English unless asked otherwise.
+
+## State on 2026-12-24
+
+- Real money: `chain_score_ce`, `chain_skew_cwrite_ce`, `ema200_reversal_1m_avg3`,
+  `supertrend_7_3_15m` (gates overridden by the trader; the last two calls only, D156),
+  1 lot, Rs 50k book, Rs 10k total stop. Everything else is paper.
+- Closed research lines: 1-minute scalping (D162), weekday effects (D153/D155).
+- RAM fix (D165/D166) merged; check the server's `free -m` during market hours after the
+  next `update.sh` (before: 86 MB free, 497 MB swap). multipathd and fwupd are off.
+- `.github/workflows/claude-review.yml` reviews PRs when Codex is at its limit; it needs the
+  `CLAUDE_CODE_OAUTH_TOKEN` secret and skips itself without it.
