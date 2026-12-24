@@ -181,10 +181,12 @@ def test_vault_check_accepts_only_the_right_passphrase(tmp_path: Path) -> None:
 
 
 def test_unlock_script_remembers_only_on_request_and_only_a_checked_passphrase() -> None:
+    import shutil
     import subprocess
 
     s = (REPO_ROOT / "deploy" / "linux" / "algo-unlock.sh").read_text()
-    assert subprocess.run(["bash", "-n", "-c", s]).returncode == 0  # noqa: S603,S607 - syntax check
+    if shutil.which("bash"):  # a Windows PC may have no bash: the content checks still run
+        assert subprocess.run(["bash", "-n", "-c", s]).returncode == 0  # noqa: S603,S607
     for flag in ("--remember", "--forget", "--auto"):
         assert flag in s
     # the check comes before anything is written, and the file is root-only

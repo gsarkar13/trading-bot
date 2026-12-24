@@ -69,7 +69,7 @@ def test_detector_catches_known_shapes() -> None:
 def test_no_source_file_is_git_ignored() -> None:
     """A broad ignore rule once hid app/data/ from git (CI failure on PR #2)."""
     sources = [
-        str(p.relative_to(REPO_ROOT))
+        p.relative_to(REPO_ROOT).as_posix()  # git prints Windows paths quoted otherwise
         for d in ("app", "tests", "alembic", "config")
         for p in (REPO_ROOT / d).rglob("*")
         if p.is_file()

@@ -21,8 +21,7 @@ NOW = dt.datetime(2026, 12, 22, 12, 0, tzinfo=dt.UTC)
 
 
 def db_file(engine: Engine) -> Path:
-    url = str(engine.url)
-    return Path(url.split("sqlite:///", 1)[1])
+    return Path(str(engine.url.database))  # str(url) percent-encodes Windows paths
 
 
 def seeded(engine: Engine) -> Path:

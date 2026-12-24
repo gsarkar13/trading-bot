@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -41,7 +42,8 @@ def test_one_login_works_on_both_services(tmp_path: Path) -> None:
     s2 = lab.login(PW)
     lab.logout(s2)
     assert lab.valid(s2) is None
-    assert (tmp_path / "session.key").stat().st_mode & 0o077 == 0
+    if os.name != "nt":  # Windows has no POSIX permission bits
+        assert (tmp_path / "session.key").stat().st_mode & 0o077 == 0
     assert lab.login("wrong") is None
 
 
