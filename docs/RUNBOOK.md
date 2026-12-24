@@ -535,6 +535,8 @@ subscription (Pro is enough; it uses your plan's limits, no extra bill). One-tim
 2. GitHub → this repository → Settings → Secrets and variables → Actions → New repository
    secret: name `CLAUDE_CODE_OAUTH_TOKEN`, value = the token.
 3. Calendar reminder for 11 months later: repeat steps 1-2.
+4. If the workflow was switched off (December 2026, no subscription): GitHub -> Actions ->
+   Claude review -> Enable workflow, after steps 1-2.
 
 Reviews use Sonnet (latest), at most 25 turns, to keep the plan's limits for your own work.
 
@@ -543,3 +545,19 @@ already is, it is how Claude sessions reach GitHub): the action gets its token f
 Without the secret the job skips itself; a PR already reviewed at the same commit is not
 reviewed (or billed) again. To review any PR by hand: Actions → Claude review →
 Run workflow → PR number.
+
+## 11. Gemini review when Codex is out of reviews (D167)
+
+`.github/workflows/gemini-review.yml` reviews a pull request with Gemini when the Codex bot
+posts its "usage limits" notice on it, and posts one comment. It never blocks a merge.
+One-time setup (yours; never paste the key in a chat):
+
+1. aistudio.google.com → Get API key → Create API key (free tier).
+2. GitHub → this repository → Settings → Secrets and variables → Actions → New repository
+   secret: name `GEMINI_API_KEY`, value = the key.
+
+Without the secret the job skips itself. A commit already reviewed is not reviewed again.
+To review any PR by hand: Actions → Gemini review → Run workflow → PR number. On the free
+tier Google may use what is sent (the PR's code) to improve its products; no secrets are
+in the repository.
+

@@ -69,6 +69,9 @@ writes in English, Bengali or a mix; reply in English unless asked otherwise.
   `free -m` during market hours on Fri 2026-12-26. Before the fix it showed 86 MB available
   and 497 MB swap. About 200 MB or more available with swap under ~200 MB means it worked.
 - `.github/workflows/claude-review.yml` (Claude review when Codex is at its limit) is
-  retired with the trader's Claude subscription: the trader deletes the
-  `CLAUDE_CODE_OAUTH_TOKEN` secret, and without it the job skips itself. Nothing to verify
-  or fix there.
+  switched off on GitHub (Actions -> Claude review -> disabled) while the trader has no
+  Claude subscription, and its `CLAUDE_CODE_OAUTH_TOKEN` secret is deleted. To turn it back
+  on: new token saved as that secret (RUNBOOK section 10), then enable the workflow.
+- `.github/workflows/gemini-review.yml` (D167) reviews PRs with Gemini when Codex is at its
+  limit and posts one comment; it needs the `GEMINI_API_KEY` secret (RUNBOOK section 11).
+  Treat its findings like Codex's: verify, fix real ones in a follow-up PR.

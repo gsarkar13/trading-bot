@@ -1,0 +1,111 @@
+# Gemini review, used when Codex is out of reviews (D167).
+# Starts when the Codex bot posts its "usage limits" notice on a pull request, or by hand
+# (Actions -> Gemini review -> Run workflow -> PR number). Never blocks a merge: it is not
+# a required check. Needs the repository secret GEMINI_API_KEY (free key from Google AI
+# Studio); without it the job skips itself (no failure, no cost).
+# Gemini only reads: it gets read-only file tools and no GitHub access; a separate step
+# posts its answer as one PR comment.
+name: Gemini review
+
+on:
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: true
+
+jobs:
+  review:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.issue.pull_request &&
+       github.event.comment.user.login == 'chatgpt-codex-connector[bot]' &&
+       contains(github.event.comment.body, 'usage limits'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # job level, so comments that skip the job never displace a queued review
+    concurrency:
+      group: gemini-review-${{ github.event.issue.number || inputs.pr }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    env:
+      PR: ${{ github.event.issue.number || inputs.pr }}
+      HAS_KEY: ${{ secrets.GEMINI_API_KEY != '' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: No API key yet
+        if: env.HAS_KEY != 'true'
+        run: echo "::notice::No GEMINI_API_KEY secret; Gemini review skipped."
+
+      - name: Already reviewed at this head?
+        id: seen
+        if: env.HAS_KEY == 'true'
+        run: |
+          sha=$(gh api "repos/${{ github.repository }}/pulls/$PR" --jq .head.sha)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          if gh api "repos/${{ github.repository }}/issues/$PR/comments?per_page=100" \
+               --jq '.[].body' | grep -q "gemini-review-state: done $sha"; then
+            echo "::notice::Already reviewed at $sha; skipped."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: env.HAS_KEY == 'true' && steps.seen.outputs.skip != 'true'
+        with:
+          ref: refs/pull/${{ env.PR }}/head
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Save the PR's diff for Gemini to read
+        if: env.HAS_KEY == 'true' && steps.seen.outputs.skip != 'true'
+        run: gh pr diff "$PR" --repo "${{ github.repository }}" > pr.diff
+
+      - uses: google-github-actions/run-gemini-cli@v0
+        id: gemini
+        if: env.HAS_KEY == 'true' && steps.seen.outputs.skip != 'true'
+        env:
+          GEMINI_CLI_TRUST_WORKSPACE: 'true'
+        with:
+          gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
+          workflow_name: gemini-review
+          settings: |-
+            {
+              "model": {"maxSessionTurns": 20},
+              "tools": {"core": ["list_directory", "read_file", "grep_search", "glob"]}
+            }
+          prompt: |-
+            You review pull request ${{ env.PR }} of a live-trading platform for NSE NIFTY
+            options. The file pr.diff in the working directory is the PR's diff; the
+            checked-out files are the PR's head. Read CLAUDE.md and AGENTS.md first, then
+            pr.diff, and read the surrounding code where you need it. Review ONLY what the
+            diff changes. Report only real problems, most severe first:
+            - correctness bugs (wrong results, crashes, races, wrong dates/times in IST)
+            - anything that could place a real order unintentionally, send a market order,
+              put AI in the order path, or skip a risk limit, the daily arming or a kill switch
+            - secrets in code, logs, alerts or fixtures
+            - research results that are wrong because of look-ahead or future data
+            Skip style, naming and nits; do not suggest refactors. For each problem give the
+            file and line, what is wrong, a concrete input that breaks it, and the fix.
+            Answer in Markdown only. Start with the line "**Gemini review**". If you find
+            nothing real, say "Gemini review: no problems found." Do not invent problems.
+
+      - name: Post the review
+        if: env.HAS_KEY == 'true' && steps.seen.outputs.skip != 'true'
+        env:
+          REVIEW: ${{ steps.gemini.outputs.summary }}
+          SHA: ${{ steps.seen.outputs.sha }}
+        run: |
+          {
+            if [ -n "$REVIEW" ]; then printf '%s\n' "$REVIEW"; else echo "Gemini review: no answer."; fi
+            echo
+            echo "<!-- gemini-review-state: done $SHA -->"
+            echo
+            echo "---"
+            echo "_Automated review by Gemini (fallback when Codex is out of reviews)_"
+          } > review.md
+          gh pr comment "$PR" --repo "${{ github.repository }}" --body-file review.md
