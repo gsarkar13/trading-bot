@@ -34,8 +34,13 @@ Flattrade market data, a web app, a Telegram bot, a research Lab and studies.
   `pytest -q tests` (install once: `pip install -e .[dev]`). All must pass. On the Windows
   laptop prefix each with `.venv\Scripts\python -m` (e.g.
   `.venv\Scripts\python -m pytest -q tests`); the whole suite passes there too.
-- Git on the laptop: commit and push the branch; the trader opens the pull request from
-  GitHub Desktop and merges it on github.com after CI is green (no `gh` CLI there).
+- Git and pull requests (you do all of it; the trader does not): new branch from an
+  up-to-date `main`, commit, push, `gh pr create --fill --base main`, then
+  `gh pr checks --watch`. When every check passes: `gh pr merge --squash --delete-branch`,
+  `git checkout main`, `git pull`. Never merge a red check. Then read Codex's comments
+  (`gh pr view --comments`) and fix real findings in a follow-up PR. Stop and ask the
+  trader before merging anything that changes real money: `modes.live_strategies`,
+  `risk_real`, risk limits, arming, gates, the order path or broker adapters.
 - Tests must not read the host's config: `tests/conftest.py` points `ALGO_HOST_CONFIG` at a
   missing file. Keep it that way.
 - Logging goes through `app.core.logsetup.setup_logging`.
