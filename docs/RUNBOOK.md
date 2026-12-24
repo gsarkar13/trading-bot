@@ -556,7 +556,9 @@ One-time setup (yours; never paste the key in a chat):
 2. GitHub → this repository → Settings → Secrets and variables → Actions → New repository
    secret: name `GEMINI_API_KEY`, value = the key.
 
-Without the secret the job skips itself. A commit already reviewed is not reviewed again.
+Without the secret the job skips itself. A commit already reviewed is not reviewed again. The
+free tier allows about 20 model requests a day (resets at midnight US Pacific, ~13:30 IST);
+a review uses 2-4, so about five reviews a day fit.
 To review any PR by hand: Actions → Gemini review → Run workflow → PR number. On the free
 tier Google may use what is sent (the PR's code) to improve its products; no secrets are
 in the repository.
