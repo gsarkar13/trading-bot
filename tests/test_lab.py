@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import os
 import random
 from pathlib import Path
 from typing import Any, ClassVar
@@ -243,7 +244,8 @@ def test_service_queues_in_market_hours_and_serves_reports(
     assert r["state"] == "queued" and r["ids"] == ids[:3] and not started  # market hours: waits
     clock[0] = dt.datetime(2026, 12, 3, 15, 50, tzinfo=IST)
     jobs.tick()
-    assert started and "nice" in started[0].args and ",".join(ids[:3]) in started[0].args
+    assert started and ",".join(ids[:3]) in started[0].args
+    assert ("nice" in started[0].args) == (os.name != "nt")  # no `nice` on Windows
     assert c.post("/api/lab/run", json={"ids": ids[:1]}, headers={"X-Algo": "1"}).status_code == 409
     (tmp_path / "lab_x.json").write_text('{"file": "lab_x.xlsx", "top": []}', encoding="utf-8")
     (tmp_path / "lab_x.xlsx").write_bytes(b"PK")
