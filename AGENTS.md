@@ -31,7 +31,16 @@ Flattrade market data, a web app, a Telegram bot, a research Lab and studies.
 - Branch from `main`, small focused commits, open a pull request, merge only when CI
   (`.github/workflows/ci.yml`) is green. Record each real decision in `docs/DECISIONS.md`.
 - Before pushing: `ruff format app tests`, `ruff check app tests`, `mypy`, and
-  `pytest -q tests` (install once: `pip install -e .[dev]`). All must pass.
+  `pytest -q tests` (install once: `pip install -e .[dev]`). All must pass. On the Windows
+  laptop prefix each with `.venv\Scripts\python -m` (e.g.
+  `.venv\Scripts\python -m pytest -q tests`); the whole suite passes there too.
+- Git and pull requests (you do all of it; the trader does not): new branch from an
+  up-to-date `main`, commit, push, `gh pr create --fill --base main`, then
+  `gh pr checks --watch`. When every check passes: `gh pr merge --squash --delete-branch`,
+  `git checkout main`, `git pull`. Never merge a red check. Then read Codex's comments
+  (`gh pr view --comments`) and fix real findings in a follow-up PR. Stop and ask the
+  trader before merging anything that changes real money: `modes.live_strategies`,
+  `risk_real`, risk limits, arming, gates, the order path or broker adapters.
 - Tests must not read the host's config: `tests/conftest.py` points `ALGO_HOST_CONFIG` at a
   missing file. Keep it that way.
 - Logging goes through `app.core.logsetup.setup_logging`.
@@ -55,7 +64,11 @@ writes in English, Bengali or a mix; reply in English unless asked otherwise.
   `supertrend_7_3_15m` (gates overridden by the trader; the last two calls only, D156),
   1 lot, Rs 50k book, Rs 10k total stop. Everything else is paper.
 - Closed research lines: 1-minute scalping (D162), weekday effects (D153/D155).
-- RAM fix (D165/D166) merged; check the server's `free -m` during market hours after the
-  next `update.sh` (before: 86 MB free, 497 MB swap). multipathd and fwupd are off.
-- `.github/workflows/claude-review.yml` reviews PRs when Codex is at its limit; it needs the
-  `CLAUDE_CODE_OAUTH_TOKEN` secret and skips itself without it.
+- Server updated on 2026-12-24 to `d3ab0a6`, which includes the RAM fix (D165/D166).
+  multipathd and fwupd are off. Engine off: 484 MB available, 74 MB swap. Still to check:
+  `free -m` during market hours on Fri 2026-12-26. Before the fix it showed 86 MB available
+  and 497 MB swap. About 200 MB or more available with swap under ~200 MB means it worked.
+- `.github/workflows/claude-review.yml` (Claude review when Codex is at its limit) is
+  retired with the trader's Claude subscription: the trader deletes the
+  `CLAUDE_CODE_OAUTH_TOKEN` secret, and without it the job skips itself. Nothing to verify
+  or fix there.
