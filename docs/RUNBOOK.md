@@ -535,6 +535,8 @@ subscription (Pro is enough; it uses your plan's limits, no extra bill). One-tim
 2. GitHub → this repository → Settings → Secrets and variables → Actions → New repository
    secret: name `CLAUDE_CODE_OAUTH_TOKEN`, value = the token.
 3. Calendar reminder for 11 months later: repeat steps 1-2.
+4. If the workflow was switched off (December 2026, no subscription): GitHub -> Actions ->
+   Claude review -> Enable workflow, after steps 1-2.
 
 Reviews use Sonnet (latest), at most 25 turns, to keep the plan's limits for your own work.
 
