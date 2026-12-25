@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import datetime as dt
+import json
 import logging
 import os
 import signal
@@ -87,10 +88,13 @@ class Watchdog:
         # server health (D115): CPU/RAM/disk/network alerts, archive pause and trimming
         self.monitor = monitor
         self.monitor_due = 0.0
-        # NSE holiday notices (D170): the evening before and on the morning
+        # NSE holiday notices (D170/D179): persisted so restarts don't re-send
         self.calendar_dir = calendar_dir
+        self._holiday_state_path = lock_path.with_name("holiday_notices.json")
+        self._holiday_persisted: dict[str, str] = {}
         self.holiday_eve_on: dt.date | None = None
         self.holiday_day_on: dt.date | None = None
+        self._load_holiday_notices()
 
     # ------------------------------------------------------------ alerts out
     def _wanted(self, e: EventLog) -> bool:
@@ -228,6 +232,33 @@ class Watchdog:
                 "engine runs PAPER only once the data login is done."
             )
 
+    def _load_holiday_notices(self) -> None:
+        try:
+            raw = json.loads(self._holiday_state_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError):
+            log.warning("could not read %s; ignoring", self._holiday_state_path)
+            return
+        if not isinstance(raw, dict):
+            return
+        for key, attr in (("day", "holiday_day_on"), ("eve", "holiday_eve_on")):
+            val = raw.get(key)
+            if isinstance(val, str):
+                with contextlib.suppress(ValueError):
+                    setattr(self, attr, dt.date.fromisoformat(val))
+                    self._holiday_persisted[key] = val
+
+    def _save_holiday_notice(self, key: str, d: dt.date) -> None:
+        self._holiday_persisted[key] = d.isoformat()
+        tmp = self._holiday_state_path.with_suffix(".tmp")
+        try:
+            self._holiday_state_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps(self._holiday_persisted), encoding="utf-8")
+            tmp.replace(self._holiday_state_path)
+        except OSError:
+            log.warning("could not write %s", self._holiday_state_path)
+
     async def holiday_notices(self) -> None:
         if self.calendar_dir is None:
             return
@@ -235,16 +266,24 @@ class Watchdog:
 
         t = to_ist(self.now())
         d = t.date()
-        if self.holiday_day_on != d and t.time() >= self.cfg.telegram.login_reminder:
+        if (
+            self.holiday_day_on != d
+            and t.time() >= self.cfg.telegram.login_reminder
+            and t.hour < 15
+        ):
             self.holiday_day_on = d
             text = cal.day_notice(self.calendar_dir, d)
             if text:
                 await self.bot.say(text)
+                if self.bot.owner is not None:
+                    self._save_holiday_notice("day", d)
         if self.holiday_eve_on != d and t.time() >= self.cfg.telegram.holiday_notice:
             self.holiday_eve_on = d
             text = cal.eve_notice(self.calendar_dir, d)
             if text:
                 await self.bot.say(text)
+                if self.bot.owner is not None:
+                    self._save_holiday_notice("eve", d)
 
     # ------------------------------------------------------------ emergency flatten
     async def emergency_flatten(self) -> str:
