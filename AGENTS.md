@@ -1,7 +1,7 @@
 # AGENTS.md — rules for any AI coding agent on this repository
 
 Read this first, then @CLAUDE.md (AWS safety rules, binding here too). Also binding:
-@docs/ARCHITECTURE.md (invariants), @docs/DECISIONS.md (every decision, D1–D176; add
+@docs/ARCHITECTURE.md (invariants), @docs/DECISIONS.md (every decision, D1–D177; add
 yours as the next number) and @docs/RUNBOOK.md (how the server is run).
 
 ## What this is

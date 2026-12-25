@@ -259,17 +259,24 @@ def fill_from_archive(
     db: sqlite3.Connection, root: Path, days: list[str], rule: Any
 ) -> dict[str, int]:
     """Per-second archive rows rolled up into 1-minute candles (nearest expiry only)."""
-    from app.research.tickarchive import day_path, read_day
+    import gc
+
+    from app.research.tickarchive import day_path, read_day, section_keys
 
     out: dict[str, int] = {}
     for day in days:
         d = dt.date.fromisoformat(day)
-        if not day_path(root, "sec", d).exists():
+        p = day_path(root, "sec", d)
+        if not p.exists():
             continue
         exp = _expiry_for(db, day, rule)
         if exp is None:
             continue
-        data = read_day(root, d, "sec")
+        prefix = f"OPT|NIFTY|{exp}|"
+        wanted = {k for k in section_keys(p) if k == "INDEX|NIFTY" or k.startswith(prefix)}
+        if not wanted:
+            continue
+        data = read_day(root, d, "sec", wanted)
         spot_rows = data.get("INDEX|NIFTY", [])
         base = dh.ist_epoch(d, dt.time(0, 0))
         spot: dict[int, int] = {}
@@ -285,6 +292,8 @@ def fill_from_archive(
             rows += minute_rows(secs, base, strike, ot, spot)
         if rows:
             out[day] = add_rows(db, rows, SRC_ARCHIVE, {day: exp})
+        del data, rows, spot, spot_rows
+        gc.collect()
     return out
 
 
