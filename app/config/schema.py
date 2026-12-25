@@ -637,6 +637,7 @@ class TelegramConfig(_Strict):
     enabled: bool = False
     owner_chat_id: int | None = None
     login_reminder: dt.time = dt.time(8, 45)
+    holiday_notice: dt.time = dt.time(18, 0)  # the evening before a market holiday (D170)
     mute_paper_trade_alerts: bool = False
     engine_heartbeat_timeout_s: PosInt = 20
 

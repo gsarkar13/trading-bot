@@ -59,6 +59,7 @@ class Watchdog:
         finish_login: Callable[[str], Awaitable[str]] | None = None,
         other_data_login: Callable[[], bool] | None = None,
         monitor: Any = None,
+        calendar_dir: Path | None = None,
     ) -> None:
         self.cfg, self.db, self.link, self.now = cfg, db, link, now
         # a data login that is not a Fyers link login, e.g. Flattrade's 07:00 one (D102)
@@ -86,6 +87,10 @@ class Watchdog:
         # server health (D115): CPU/RAM/disk/network alerts, archive pause and trimming
         self.monitor = monitor
         self.monitor_due = 0.0
+        # NSE holiday notices (D170): the evening before and on the morning
+        self.calendar_dir = calendar_dir
+        self.holiday_eve_on: dt.date | None = None
+        self.holiday_day_on: dt.date | None = None
 
     # ------------------------------------------------------------ alerts out
     def _wanted(self, e: EventLog) -> bool:
@@ -223,6 +228,24 @@ class Watchdog:
                 "engine runs PAPER only once the data login is done."
             )
 
+    async def holiday_notices(self) -> None:
+        if self.calendar_dir is None:
+            return
+        from app.core import nse_calendar as cal
+
+        t = to_ist(self.now())
+        d = t.date()
+        if self.holiday_day_on != d and t.time() >= self.cfg.telegram.login_reminder:
+            self.holiday_day_on = d
+            text = cal.day_notice(self.calendar_dir, d)
+            if text:
+                await self.bot.say(text)
+        if self.holiday_eve_on != d and t.time() >= self.cfg.telegram.holiday_notice:
+            self.holiday_eve_on = d
+            text = cal.eve_notice(self.calendar_dir, d)
+            if text:
+                await self.bot.say(text)
+
     # ------------------------------------------------------------ emergency flatten
     async def emergency_flatten(self) -> str:
         try:
@@ -313,6 +336,7 @@ class Watchdog:
             self.relay_alerts,
             self.check_heartbeat,
             self.login_reminder,
+            self.holiday_notices,
             self.reboot_notice,
         ):
             try:
@@ -389,6 +413,7 @@ def main() -> int:  # pragma: no cover - needs Telegram
         flatten_offline=_offline_everything(cfg),
         other_data_login=_flattrade_data_login_fn(cfg, sec),
         monitor=_server_monitor(cfg, db),
+        calendar_dir=REPO_ROOT / "config" / "calendar",
     )
 
     async def both() -> None:

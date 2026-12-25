@@ -411,7 +411,8 @@ often the entry was repriced; Telegram's journal message carries the real orders
 - **Update** (after a PR is merged), after 15:45 with the engine stopped:
   `sudo bash /home/algo/trading-bot/deploy/update.sh` — pulls, installs, **runs the tests, and only if they pass**
   migrates the database and refreshes the services. If a test fails it puts the previous
-  code back. It refuses to run 08:30–15:45 on weekdays or while the engine is running.
+  code back. It refuses to run 08:30–15:45 on weekdays (except NSE holidays listed in
+  `config/calendar/nse_<year>.yaml`) or while the engine is running.
 
 ---
 

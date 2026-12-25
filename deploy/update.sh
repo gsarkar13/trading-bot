@@ -8,7 +8,13 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 USER_NAME=algo
 NOW=$(TZ=Asia/Kolkata date +%H%M)
 DOW=$(TZ=Asia/Kolkata date +%u)
-if [ "$DOW" -le 5 ] && [ "$NOW" -ge 0830 ] && [ "$NOW" -le 1545 ]; then
+TODAY=$(TZ=Asia/Kolkata date +%F)
+# an NSE trading holiday in config/calendar/nse_<year>.yaml (its `holidays:` list only)
+nse_holiday() {
+  local cal="$REPO/config/calendar/nse_${1:0:4}.yaml"
+  [ -f "$cal" ] && sed -n '/^holidays:/,/^[a-z_]\+:/p' "$cal" | grep -Eq "date: *\"?$1\"?"
+}
+if [ "$DOW" -le 5 ] && [ "$NOW" -ge 0830 ] && [ "$NOW" -le 1545 ] && ! nse_holiday "$TODAY"; then
   echo "Trading hours (08:30-15:45 IST): not updating now. Run after 15:45."
   exit 1
 fi

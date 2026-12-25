@@ -61,7 +61,7 @@ def monthly_expiries(expiries: Iterable[str]) -> list[dt.date]:
 
 def front_expiry(day: dt.date, monthly: Sequence[dt.date], roll_days: int = 3) -> dt.date | None:
     """The recorder's front month: rolled when fewer than `roll_days` weekdays are left
-    before expiry (as `app.services.archive.front_future`)."""
+    before expiry (as `app.services.archive.front_future`). None when unknown."""
     exps = [e for e in monthly if e >= day]
     if not exps:
         return None
@@ -69,8 +69,10 @@ def front_expiry(day: dt.date, monthly: Sequence[dt.date], roll_days: int = 3) -
     wd = sum(
         1 for i in range(1, (first - day).days + 1) if (day + dt.timedelta(days=i)).weekday() < 5
     )
-    if wd < roll_days and len(exps) > 1:
-        first = exps[1]
+    if wd < roll_days:
+        # the recorder has rolled; if the next monthly expiry is not known yet (the list
+        # holds expired contracts only) the day is left out rather than guessed
+        return exps[1] if len(exps) > 1 else None
     return first
 
 
@@ -118,6 +120,13 @@ def bars_from(resp: dict[str, Any], days: set[dt.date] | None = None) -> list[Ba
         except (IndexError, KeyError, TypeError, ValueError):
             continue
     return out
+
+
+def permanent(err: Exception) -> bool:
+    """A refusal that will not change on a retry: Fyers' -50 / invalid input / no data.
+    Network errors, timeouts and 5xx are worth trying again another day."""
+    m = str(err).lower()
+    return "-50" in m or "invalid" in m or "no data" in m or "no_data" in m
 
 
 def atm(closes: Sequence[float]) -> int | None:

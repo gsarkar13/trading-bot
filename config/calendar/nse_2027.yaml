@@ -1,0 +1,33 @@
+year: 2027
+source_circular: "NSE/FAOP/78112 and NSE/CMTR/78111 dated 2026-12-22 (trading holidays 2027)"
+# Entered from the trader's list on 2026-12-25 and cross-checked against the published
+# summary of the circular (10 weekday holidays, 9 on weekends); NSE's PDF itself could not
+# be opened that day. Re-check if NSE revises the calendar during the year.
+verified_by: "GS, 2026-12-25 (trader's list; matches the circular summary)"
+holidays:            # equity & equity-derivatives trading holidays (weekdays only)
+  - {date: "2027-01-26", name: "Republic Day"}
+  - {date: "2027-03-10", name: "Id-Ul-Fitr (Ramzan Eid)"}
+  - {date: "2027-03-22", name: "Holi", long_weekend: true}
+  - {date: "2027-03-26", name: "Good Friday", long_weekend: true}
+  - {date: "2027-04-14", name: "Dr. Baba Saheb Ambedkar Jayanti"}
+  - {date: "2027-04-15", name: "Shri Ram Navami"}
+  - {date: "2027-04-19", name: "Shri Mahavir Jayanti", long_weekend: true}
+  - {date: "2027-05-17", name: "Bakri Id", long_weekend: true}
+  - {date: "2027-06-16", name: "Muharram"}
+  - {date: "2027-10-29", name: "Diwali Laxmi Pujan", long_weekend: true}
+special_sessions:    # trading on a normally closed day; the engine does not trade these
+  - {date: "2027-10-29", name: "Muhurat trading", open: "TBA", close: "TBA"}
+settlement_holidays: # trading is OPEN; only clearing / fund settlement is shut (info only)
+  - {date: "2027-02-19", name: "Chhatrapati Shivaji Maharaj Jayanti"}
+  - {date: "2027-04-01", name: "Annual Bank closing"}
+  - {date: "2027-04-07", name: "Gudhi Padwa"}
+weekend_holidays:    # fall on Saturday/Sunday: no effect on trading (info only)
+  - {date: "2027-03-06", name: "Maha Shivaratri"}
+  - {date: "2027-05-01", name: "Maharashtra Day"}
+  - {date: "2027-08-15", name: "Independence Day"}
+  - {date: "2027-09-04", name: "Ganesh Chaturthi"}
+  - {date: "2027-10-02", name: "Mahatma Gandhi Jayanti"}
+  - {date: "2027-10-09", name: "Dussehra"}
+  - {date: "2027-10-30", name: "Diwali Balipratipada"}
+  - {date: "2027-11-14", name: "Guru Nanak Jayanti"}
+  - {date: "2027-12-25", name: "Christmas"}

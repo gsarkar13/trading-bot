@@ -47,7 +47,7 @@ Flattrade market data, a web app, a Telegram bot, a research Lab and studies.
 - Research results must be free of look-ahead and use real option prices and costs
   (half-spread 0.28, `config/charges.yaml`); a setup counts only if it beats the luck check.
 - Server updates: the trader runs `sudo bash /home/algo/trading-bot/deploy/update.sh`. It
-  refuses 08:30–15:45 IST on weekdays and while the engine runs, runs the full test suite
+  refuses 08:30–15:45 IST on weekdays (NSE holidays excepted) and while the engine runs, runs the full test suite
   and rolls back on any failure. Never ask for it during market hours.
 - After merging, tell the trader exactly which command to run where (server or laptop).
 
@@ -57,6 +57,17 @@ Short and pointed: what you did, what they should do next, with the exact comman
 own code block. No repetition, no padding. Ask a clarifying question when the request is
 genuinely ambiguous; otherwise decide, and push back when a better way exists. The trader
 writes in English, Bengali or a mix; reply in English unless asked otherwise.
+
+## Reminders for the trader (say these at the start of a session until done)
+
+- **Daily data fill (started 2026-12-25, about 7 runs):** each day, after the Fyers login
+  (Telegram link), the trader runs `sudo algo-tool fyers_fill` on the server and pastes the
+  output. Remind them until a run prints "nothing left"; then remove this item. The laptop
+  needs nothing: `deploy\windows_research_nightly.bat` runs as before and its nightly sync
+  brings the new data; afterwards offer to re-run the Lab/studies on it.
+- **Every December:** next year's NSE holiday file `config/calendar/nse_<year>.yaml` (see
+  `config/calendar/README.md`); without a verified file the engine opens no new trades in
+  the new year. 2027 is done (D170); remind about 2028 in December 2027.
 
 ## State on 2026-12-24
 
