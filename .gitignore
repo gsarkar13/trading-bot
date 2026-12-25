@@ -56,3 +56,6 @@ config/host.yaml
 # --- Phase 1 bundles (attach in chat; never commit) ---
 reports/phase1/
 reports/phase1_bundle_*.zip
+
+# trader-only notes on the laptop (e.g. saved chat transcripts): never committed
+private_notes/
