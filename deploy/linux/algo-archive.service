@@ -10,6 +10,6 @@ Environment=PYTHONUNBUFFERED=1
 ExecStart=@REPO@/.venv/bin/python -m app.services.archive
 # light housekeeping, but never in the way of anything else
 CPUQuota=25%
-MemoryMax=250M
+MemoryMax=450M
 Nice=15
 IOSchedulingClass=idle

@@ -457,3 +457,38 @@ def test_start_in_engine_wraps_the_engines_stream(tmp_path: Path) -> None:
     assert start_in_engine(cfg, fy, DAY) is None  # Fyers days: nothing recorded
     off = cfg.model_copy(update={"archive": ArchiveConfig(enabled=False)})
     assert start_in_engine(off, feed, DAY) is None
+
+
+def test_archive_service_memory_cap_and_option_fill_key_filter(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """D177: algo-archive has >=450M MemoryMax and fill_from_archive reads only needed keys."""
+    from app.config.loader import REPO_ROOT
+    from app.research import option_fill as of
+    from app.research import tickarchive as ta
+
+    unit = (REPO_ROOT / "deploy" / "linux" / "algo-archive.service").read_text()
+    assert "MemoryMax=450M" in unit
+
+    day = dt.date(2026, 12, 16)
+    p = ta.day_path(tmp_path, "sec", day)
+    rows = {
+        "INDEX|NIFTY": [{"t": 34200, "ltp": 2500000}],
+        "OPT|NIFTY|2026-12-22|25000|CE": [{"t": 34200, "ltp": 12000}],
+        "OPT|NIFTY|2026-12-29|25000|CE": [{"t": 34200, "ltp": 22000}],
+        "FUT|NIFTY|2026-12-29": [{"t": 34200, "ltp": 2510000}],
+    }
+    ta.write_sections(p, rows.items(), "sec")
+    seen_keys: list[set[str] | None] = []
+    orig = ta.read_day
+
+    def spy_read_day(root: Path, d: dt.date, kind: str = "sec", keys: set[str] | None = None):
+        seen_keys.append(keys)
+        return orig(root, d, kind, keys)
+
+    monkeypatch.setattr(ta, "read_day", spy_read_day)
+    monkeypatch.setattr(of, "_expiry_for", lambda _db, _day, _rule: "2026-12-22")
+    monkeypatch.setattr(of, "add_rows", lambda _db, r, _src, _exps: len(r))
+    out = of.fill_from_archive(None, tmp_path, ["2026-12-16"], None)  # type: ignore[arg-type]
+    assert out == {"2026-12-16": 1}
+    assert seen_keys == [{"INDEX|NIFTY", "OPT|NIFTY|2026-12-22|25000|CE"}]

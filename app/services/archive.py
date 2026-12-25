@@ -444,22 +444,32 @@ def export_raw_ticks(db: Engine, root: Path, day: dt.date) -> dict[str, Any]:
     def rows(key: str) -> Iterable[Row]:
         with Session(db) as s:
             q = (
-                select(Tick)
+                select(
+                    Tick.received_ts,
+                    Tick.exchange_ts,
+                    Tick.ltp,
+                    Tick.bid,
+                    Tick.ask,
+                    Tick.bid_qty,
+                    Tick.ask_qty,
+                    Tick.cum_volume,
+                    Tick.oi,
+                )
                 .where(Tick.instrument_key == key, Tick.exchange_ts >= a, Tick.exchange_ts < b)
                 .order_by(Tick.received_ts, Tick.id)
                 .execution_options(yield_per=5000)
             )
-            for t in s.scalars(q):
+            for rec_ts, ex_ts, ltp, bid, ask, bq, aq, vol, oi in s.execute(q):
                 yield {
-                    "ms": ms_of_day(t.received_ts),
-                    "lag": int((t.received_ts - t.exchange_ts).total_seconds() * 1000),
-                    "ltp": paise(t.ltp),
-                    "bid": paise(t.bid),
-                    "ask": paise(t.ask),
-                    "bq": t.bid_qty,
-                    "aq": t.ask_qty,
-                    "vol": t.cum_volume,
-                    "oi": t.oi,
+                    "ms": ms_of_day(rec_ts),
+                    "lag": int((rec_ts - ex_ts).total_seconds() * 1000),
+                    "ltp": paise(ltp),
+                    "bid": paise(bid),
+                    "ask": paise(ask),
+                    "bq": bq,
+                    "aq": aq,
+                    "vol": vol,
+                    "oi": oi,
                 }
 
     info: dict[str, Any] = {"day": day.isoformat(), "kind": "raw", "instruments": len(keys)}
@@ -575,6 +585,8 @@ def main() -> int:  # pragma: no cover - runs after the close
         log.info("archive %s: %s rows, %s bytes", day, info.get("rows"), info.get("bytes"))
     db = make_engine(cfg.database.url, cfg.database.sqlite_busy_timeout_ms)
     try:  # D119: today's option minutes into the combined 5-year history (once trusted)
+        import gc
+
         from app.research import dhan_options as dh
 
         if dh.DB_PATH.exists() and dh.trusted():
@@ -583,6 +595,7 @@ def main() -> int:  # pragma: no cover - runs after the close
             odb = dh.connect()
             log.info("option history: %s", fill_line(run_fill(odb, cfg)))
             odb.close()
+            gc.collect()
         from app.research import sync as sy
 
         if dh.DB_PATH.exists() and sy.TOKEN_FILE.exists():  # laptop sync set up (D121)

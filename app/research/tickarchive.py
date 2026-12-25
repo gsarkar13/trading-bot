@@ -180,6 +180,16 @@ def iter_file(
             yield key, dec.row(line)
 
 
+def section_keys(path: Path) -> set[str]:
+    """Instrument keys present in one archive file."""
+    out: set[str] = set()
+    with gzip.open(path, "rt", encoding="ascii") as f:
+        for line in f:
+            if line.startswith("#"):
+                out.add(line[1:].strip())
+    return out
+
+
 def read_day(
     root: Path, day: dt.date, kind: str = "sec", keys: set[str] | None = None
 ) -> dict[str, list[Row]]:
