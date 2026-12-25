@@ -1,7 +1,7 @@
 # AGENTS.md — rules for any AI coding agent on this repository
 
 Read this first, then @CLAUDE.md (AWS safety rules, binding here too). Also binding:
-@docs/ARCHITECTURE.md (invariants), @docs/DECISIONS.md (every decision, D1–D166; add
+@docs/ARCHITECTURE.md (invariants), @docs/DECISIONS.md (every decision, D1–D173; add
 yours as the next number) and @docs/RUNBOOK.md (how the server is run).
 
 ## What this is
@@ -80,7 +80,7 @@ writes in English, Bengali or a mix; reply in English unless asked otherwise.
 - Closed research lines: 1-minute scalping (D162), weekday effects (D153/D155).
 - Server updated on 2026-12-24 to `d3ab0a6`, which includes the RAM fix (D165/D166).
   multipathd and fwupd are off. Engine off: 484 MB available, 74 MB swap. Still to check:
-  `free -m` during market hours on Fri 2026-12-26. Before the fix it showed 86 MB available
+  `free -m` during market hours on Mon 2026-12-28 (next trading day after the 25 Dec holiday). Before the fix it showed 86 MB available
   and 497 MB swap. About 200 MB or more available with swap under ~200 MB means it worked.
 - `.github/workflows/claude-review.yml` (Claude review when Codex is at its limit) is
   switched off on GitHub (Actions -> Claude review -> disabled) while the trader has no
