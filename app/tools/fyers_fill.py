@@ -136,7 +136,10 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - needs a Fy
     left = max(0, min(a.max, DAILY_LIMIT - used_today(db, day)))
     if left == 0:
         print(f"Today's {DAILY_LIMIT} Fyers requests are used. Run again tomorrow.")
-    lists: dict[str, list[str]] = {}
+    lists: dict[str, list[str] | None] = {}
+    if p["options"] and not dh.trust_summary(db)["trusted"]:
+        print("Option history not trusted yet (run dhan_check first): option days skipped.")
+        p["options"] = []
     try:
         for sym, need in p["futures"]:
             if left == 0:
@@ -151,19 +154,28 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - needs a Fy
                 print(
                     f"  {sym}: {n:,} minutes over {len({to_ist(b.ts).date() for b in bars})} day(s)"
                 )
-            except RateLimitedError:
+            except (RateLimitedError, AuthExpiredError):
                 raise
             except Exception as e:
-                ff.mark(db, sym, "FUT", day, 0, f"{type(e).__name__}: {str(e)[:100]}")
-                print(f"  {sym}: refused ({str(e)[:100]})")
+                if ff.permanent(e):  # transient errors are retried on a later run
+                    ff.mark(db, sym, "FUT", day, 0, f"{type(e).__name__}: {str(e)[:100]}")
+                print(f"  {sym}: not fetched ({str(e)[:100]})")
         for exp, k, ot, d0, d1 in p["options"]:
             if left == 0:
                 break
             side = "CE" if ot == dh.CE else "PE"
             key = f"OPT {exp} {k} {side}"
             if exp not in lists:
-                lists[exp] = client.expired_contracts(UNDERLYING, dt.date.fromisoformat(exp))
-            sym = dh.fyers_symbol(lists[exp], k, ot)
+                try:
+                    lists[exp] = client.expired_contracts(UNDERLYING, dt.date.fromisoformat(exp))
+                except (RateLimitedError, AuthExpiredError):
+                    raise
+                except Exception as e:
+                    print(f"  contract list {exp}: not available ({str(e)[:100]})")
+                    lists[exp] = [] if ff.permanent(e) else None
+            if lists[exp] is None:
+                continue  # list not available today: tried again on a later run
+            sym = dh.fyers_symbol(lists[exp] or [], k, ot)
             if sym is None:
                 ff.mark(db, key, "OPT", day, 0, "not in Fyers' contract list")
                 continue
@@ -174,13 +186,16 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - needs a Fy
                 n = of.keep_pending(db, exp, k, ot, resp)
                 ff.mark(db, key, "OPT", day, n, "" if n else "no candles")
                 print(f"  {exp} {k} {side}: {n:,} minutes")
-            except RateLimitedError:
+            except (RateLimitedError, AuthExpiredError):
                 raise
             except Exception as e:
-                ff.mark(db, key, "OPT", day, 0, f"{type(e).__name__}: {str(e)[:100]}")
-                print(f"  {exp} {k} {side}: refused ({str(e)[:100]})")
+                if ff.permanent(e):
+                    ff.mark(db, key, "OPT", day, 0, f"{type(e).__name__}: {str(e)[:100]}")
+                print(f"  {exp} {k} {side}: not fetched ({str(e)[:100]})")
     except RateLimitedError as e:
         print(f"Fyers refused more requests today ({e}). Run again tomorrow.")
+    except AuthExpiredError:
+        print("The Fyers login ended during the run: log in again (Telegram) and re-run.")
     f = of.fill(db, engine, arc, today, hols, dh.rule_from_specs(db))
     if f.get("trusted"):
         print(f"Option history: {f['fyers_minutes']:,} minutes added from Fyers.")

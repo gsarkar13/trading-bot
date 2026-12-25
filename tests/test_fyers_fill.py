@@ -22,13 +22,20 @@ def test_front_month_rolls_three_weekdays_before_expiry_like_the_recorder() -> N
     assert ff.front_expiry(D(2025, 1, 27), m) == D(2025, 1, 30)  # Mon: 3 left: kept
     assert ff.front_expiry(D(2025, 1, 28), m) == D(2025, 2, 27)  # Tue: 2 left: rolled
     assert ff.front_expiry(D(2025, 3, 3), m) is None
+    assert ff.front_expiry(D(2025, 2, 25), m) is None  # rolled, next month unknown
+
+
+def test_only_permanent_refusals_are_remembered() -> None:
+    assert ff.permanent(ValueError("history: Fyers error -50: Invalid input"))
+    assert not ff.permanent(TimeoutError("read timed out"))
+    assert not ff.permanent(RuntimeError("503 Service Unavailable"))
 
 
 def test_future_windows_cover_each_weekday_once() -> None:
     m = [D(2025, 1, 30), D(2025, 2, 27)]
     w = ff.future_windows(m, D(2025, 1, 20), D(2025, 2, 7))
     days = [d for _, ds in w for d in ds]
-    assert len(days) == len(set(days)) == 15  # weekdays 20 Jan .. 7 Feb
+    assert len(days) == len(set(days)) == 15  # weekdays 20 Jan .. 7 Feb (Feb known ahead)
     assert [e for e, _ in w] == m and all(d.weekday() < 5 for d in days)
 
 
@@ -110,7 +117,8 @@ def test_make_plan_finds_missing_futures_days_and_option_days(migrated_engine, t
     )
     db.commit()
     p = make_plan(db, migrated_engine, load_config(), D(2026, 11, 25), width=0)
-    assert p["futures"] == [("NSE:NIFTY26NOVFUT", [d for d in traded if d != D(2026, 11, 13)])]
+    # 20-24 Nov: the recorder had rolled to DEC, which is not in the expired list: left out
+    assert p["futures"] == [("NSE:NIFTY26NOVFUT", [D(2026, 11, d) for d in (16, 17, 18, 19)])]
     assert p["option_days"] == [
         "2026-11-16",
         "2026-11-17",
