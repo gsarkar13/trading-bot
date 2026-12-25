@@ -137,3 +137,99 @@ def test_make_plan_finds_missing_futures_days_and_option_days(migrated_engine, t
     ff.mark(db, "OPT 2026-11-17 26000 CE", "OPT", "2026-11-25", 10, "")
     p2 = make_plan(db, migrated_engine, load_config(), D(2026, 11, 25), width=0)
     assert p2["futures"] == [] and len(p2["options"]) == 3
+
+
+def test_refresh_sync_snapshots_respects_token_changes_and_engine(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    import os
+    import sqlite3
+    from types import SimpleNamespace
+
+    from app.tools.fyers_fill import refresh_sync_snapshots
+
+    def make_db(path) -> None:  # type: ignore[no-untyped-def]
+        c = sqlite3.connect(path)
+        c.execute("CREATE TABLE t (x INTEGER)")
+        c.execute("INSERT INTO t VALUES (1)")
+        c.commit()
+        c.close()
+
+    odb = tmp_path / "options_dhan.db"
+    pdb = tmp_path / "platform.db"
+    snap = tmp_path / "sync" / "options_dhan.db"
+    tok = tmp_path / "sync_token.json"
+    bdir = tmp_path / "backups"
+    make_db(odb)
+    make_db(pdb)
+    cfg = SimpleNamespace(database=SimpleNamespace(url=f"sqlite:///{pdb}"))
+
+    # No sync token configured: nothing copied.
+    assert refresh_sync_snapshots(
+        cfg,
+        D(2026, 12, 25),
+        fut_added=10,
+        opt_added=10,
+        options_db=odb,
+        snapshot_path=snap,
+        token_file=tok,
+        backup_dir=bdir,
+        is_engine_running=lambda: False,
+    ) == {"options": False, "platform": False}
+    assert not snap.exists() and not bdir.exists()
+
+    # Sync configured and engine running: options snapshot refreshes, platform skipped.
+    tok.write_text("{}", encoding="utf-8")
+    assert refresh_sync_snapshots(
+        cfg,
+        D(2026, 12, 25),
+        fut_added=10,
+        opt_added=0,
+        options_db=odb,
+        snapshot_path=snap,
+        token_file=tok,
+        backup_dir=bdir,
+        is_engine_running=lambda: True,
+    ) == {"options": True, "platform": False}
+    assert snap.exists() and not bdir.exists()
+
+    # Unchanged DBs with snapshot newer than live file: nothing refreshed.
+    os.utime(snap, (odb.stat().st_atime + 60, odb.stat().st_mtime + 60))
+    assert refresh_sync_snapshots(
+        cfg,
+        D(2026, 12, 25),
+        fut_added=0,
+        opt_added=0,
+        options_db=odb,
+        snapshot_path=snap,
+        token_file=tok,
+        backup_dir=bdir,
+        is_engine_running=lambda: False,
+    ) == {"options": False, "platform": False}
+
+    # Engine stopped and futures added: platform backup refreshes; newer options DB refreshes.
+    os.utime(odb, (snap.stat().st_atime + 60, snap.stat().st_mtime + 60))
+    assert refresh_sync_snapshots(
+        cfg,
+        D(2026, 12, 25),
+        fut_added=5,
+        opt_added=0,
+        options_db=odb,
+        snapshot_path=snap,
+        token_file=tok,
+        backup_dir=bdir,
+        is_engine_running=lambda: False,
+    ) == {"options": True, "platform": True}
+    assert (bdir / "platform-20261225.db").exists()
+
+
+def test_fyers_fill_systemd_units_and_setup() -> None:
+    from app.config.loader import REPO_ROOT
+
+    svc = (REPO_ROOT / "deploy" / "linux" / "algo-fyers-fill.service").read_text(encoding="utf-8")
+    tmr = (REPO_ROOT / "deploy" / "linux" / "algo-fyers-fill.timer").read_text(encoding="utf-8")
+    setup = (REPO_ROOT / "deploy" / "linux_setup.sh").read_text(encoding="utf-8")
+    assert "ConditionPathExists=/run/algo/vault.env" in svc
+    assert "-m app.tools.fyers_fill --auto" in svc
+    assert "MemoryMax=450M" in svc
+    assert "OnCalendar=*-*-* 16:20:00 Asia/Kolkata" in tmr
+    assert "Persistent=false" in tmr
+    assert "algo-fyers-fill.timer" in setup
