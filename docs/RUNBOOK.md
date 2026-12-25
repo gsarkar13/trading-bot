@@ -563,3 +563,15 @@ To review any PR by hand: Actions → Gemini review → Run workflow → PR numb
 tier Google may use what is sent (the PR's code) to improve its products; no secrets are
 in the repository.
 
+## 12. Filling data gaps from Fyers (D169)
+
+Once a day, after the Fyers login (Telegram link), on the server:
+
+    sudo algo-tool fyers_fill
+
+It uses that day's 10 Fyers expired-data requests: NIFTY futures 1-minute candles first
+(volume before Dec 2025), then the option history's missing days. Each run prints what is
+left; run it daily until it says "nothing left" (about a week). See the plan without using
+any requests: `sudo algo-tool fyers_fill --plan`. The laptop gets the new data with its
+nightly sync; re-run Lab or studies there afterwards.
+
