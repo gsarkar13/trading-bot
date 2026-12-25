@@ -1,0 +1,16 @@
+[Unit]
+Description=Daily Fyers expired-contract gap fill, after the close (D169, D178)
+After=network-online.target algo-autounlock.service algo-archive.service algo-nextweek.service
+Wants=network-online.target
+ConditionPathExists=/run/algo/vault.env
+
+[Service]
+Type=oneshot
+User=@USER@
+WorkingDirectory=@REPO@
+EnvironmentFile=/run/algo/vault.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=@REPO@/.venv/bin/python -m app.tools.fyers_fill --auto
+CPUQuota=50%
+MemoryMax=450M
+Nice=10
