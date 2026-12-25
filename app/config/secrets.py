@@ -27,8 +27,6 @@ class Secrets(BaseSettings):
     dashboard_password_hash: SecretStr | None = None
     # laptop research node (D121): the server's app address and the sync key from
     # `algo-tool sync_token` on the server (typed at a hidden prompt, never in chat)
-    # urgent alerts as Telegram voice calls (D172): the trader's Telegram username
-    callmebot_user: SecretStr | None = None
     sync_url: str | None = None
     sync_token: SecretStr | None = None
     vault_path: str = "data/vault.json"
