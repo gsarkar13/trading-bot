@@ -6,7 +6,7 @@
 # Gemini only reads: its one tool is read_file (no shell, no GitHub access); a separate step
 # posts its answer as one PR comment. The free tier allows very few requests/day on
 # flagship Flash models, so this pins gemini-3.5-flash-lite, prepares the PR diff with
-# wide context, and caps turns to 2.
+# wide context, and caps turns to 4.
 name: Gemini review
 
 on:
@@ -84,7 +84,7 @@ jobs:
           workflow_name: gemini-review
           settings: |-
             {
-              "model": {"maxSessionTurns": 2},
+              "model": {"maxSessionTurns": 4},
               "tools": {"core": ["read_file"]}
             }
           prompt: |-
