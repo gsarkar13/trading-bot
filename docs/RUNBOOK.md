@@ -576,3 +576,31 @@ left; run it daily until it says "nothing left" (about a week). See the plan wit
 any requests: `sudo algo-tool fyers_fill --plan`. The laptop gets the new data with its
 nightly sync; re-run Lab or studies there afterwards.
 
+## 13. Urgent alerts ring your phone (D172)
+
+Urgent alerts also come as a **Telegram voice call** that reads the alert aloud, through
+CallMeBot (a free outside service, not Telegram's own; only the alert text is sent). The
+calls happen on trading days 08:30-15:45 IST, at most one per 10 minutes, for:
+- the engine's heartbeat lost during market hours, or the engine not started / waiting
+  for the day's login;
+- every critical alert (real-money order problems, invariant breaches, reconcile
+  mismatches, risk breakers, engine errors, static-IP check), except server-load ones.
+Everything else stays a normal message. One-time setup:
+
+1. Telegram on your phone: open @CallMeBot_txtbot and send `/start`. Telegram → Settings →
+   Privacy and Security → Calls: allow calls from everybody (or add CallMeBot as an
+   exception). Make sure Telegram calls are not blocked by Do Not Disturb.
+2. On the server, after 15:45 (put your own Telegram username after the `=`):
+
+       echo 'ALGO_CALLMEBOT_USER=@your_username' | sudo tee -a /home/algo/trading-bot/.env
+       sudo systemctl restart algo-watchdog
+       sudo algo-tool call_test
+
+   Your Telegram should ring. If it does not: repeat step 1, then run `call_test` again.
+
+### Loud alert messages (phone setting, no code)
+Telegram → open the bot's chat → tap its name → Notifications → Customise: pick an alarm
+sound, set importance to Urgent/High and turn on "Override Do Not Disturb" (Android:
+Settings → Apps → Telegram → Notifications → that chat's channel → allow it to override Do
+Not Disturb). Every message from the bot then sounds even in silent mode.
+

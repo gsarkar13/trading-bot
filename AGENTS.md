@@ -65,6 +65,9 @@ writes in English, Bengali or a mix; reply in English unless asked otherwise.
   output. Remind them until a run prints "nothing left"; then remove this item. The laptop
   needs nothing: `deploy\windows_research_nightly.bat` runs as before and its nightly sync
   brings the new data; afterwards offer to re-run the Lab/studies on it.
+- **Urgent calls (D172), once:** after the next `update.sh`, the trader adds
+  `ALGO_CALLMEBOT_USER=@username` to the server's `.env`, restarts `algo-watchdog` and runs
+  `sudo algo-tool call_test` (RUNBOOK section 13). Remind until a test call has rung.
 - **Every December:** next year's NSE holiday file `config/calendar/nse_<year>.yaml` (see
   `config/calendar/README.md`); without a verified file the engine opens no new trades in
   the new year. 2027 is done (D170); remind about 2028 in December 2027.
