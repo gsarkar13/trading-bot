@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import datetime as dt
+import json
 import logging
 import os
 import signal
@@ -60,7 +61,6 @@ class Watchdog:
         other_data_login: Callable[[], bool] | None = None,
         monitor: Any = None,
         calendar_dir: Path | None = None,
-        caller: Callable[[str], str] | None = None,
     ) -> None:
         self.cfg, self.db, self.link, self.now = cfg, db, link, now
         # a data login that is not a Fyers link login, e.g. Flattrade's 07:00 one (D102)
@@ -88,13 +88,13 @@ class Watchdog:
         # server health (D115): CPU/RAM/disk/network alerts, archive pause and trimming
         self.monitor = monitor
         self.monitor_due = 0.0
-        # NSE holiday notices (D170): the evening before and on the morning
+        # NSE holiday notices (D170/D179): persisted so restarts don't re-send
         self.calendar_dir = calendar_dir
+        self._holiday_state_path = lock_path.with_name("holiday_notices.json")
+        self._holiday_persisted: dict[str, str] = {}
         self.holiday_eve_on: dt.date | None = None
         self.holiday_day_on: dt.date | None = None
-        # urgent alerts also ring the trader (D172)
-        self.caller = caller
-        self.last_call: dt.datetime | None = None
+        self._load_holiday_notices()
 
     # ------------------------------------------------------------ alerts out
     def _wanted(self, e: EventLog) -> bool:
@@ -123,14 +123,8 @@ class Watchdog:
                 )
             )
         n = 0
-        urgent: list[str] = []
         for e in rows:
             self.last_event_id = e.id
-            if (
-                e.severity == "critical"
-                and e.category not in self.cfg.telegram.call.skip_categories
-            ):
-                urgent.append(f"{e.category}: {e.message}")
             if self._wanted(e):
                 if e.category in ("JOURNAL", "AI") or (
                     e.category == "TRADE" and (e.data or {}).get("event")
@@ -139,30 +133,7 @@ class Watchdog:
                 else:
                     await self.bot.say(f"{ICON.get(e.severity, '')} {e.category}: {e.message}")
                 n += 1
-        if urgent:
-            more = f" And {len(urgent) - 1} more." if len(urgent) > 1 else ""
-            await self.ring(urgent[0] + more)
         return n
-
-    async def ring(self, text: str) -> bool:
-        """Call the trader for an urgent alert: on trading days inside the call window,
-        at most once per `min_gap_s`. The Telegram message is sent either way."""
-        c = self.cfg.telegram.call
-        if self.caller is None or not c.enabled:
-            return False
-        now = self.now()
-        t = to_ist(now)
-        if not (self.is_trading_day(t.date()) and c.start <= t.time() <= c.stop):
-            return False
-        if self.last_call is not None and (now - self.last_call).total_seconds() < c.min_gap_s:
-            return False
-        self.last_call = now
-        try:
-            await asyncio.to_thread(self.caller, "Urgent trading alert. " + text)
-        except Exception:
-            log.exception("urgent call failed")
-            return False
-        return True
 
     # ------------------------------------------------------------ heartbeat
     def _session(self, now: dt.datetime) -> bool:
@@ -193,21 +164,18 @@ class Watchdog:
                     "login failed, so tap the Fyers login link (or send /login), log in, and "
                     "paste the address you land on here. It starts by itself within a minute."
                 )
-                await self.ring("The engine is waiting for today's login. Open Telegram.")
                 return
             if not started_today:  # logged in, but it never started (D104)
                 await self.bot.say(
                     "🔴 The engine has not started today although the data login is done. "
                     "Start it: sudo systemctl start algo-engine"
                 )
-                await self.ring("The engine has not started today. Open Telegram.")
                 return
             age = "never" if seen is None else f"{(now - seen).total_seconds():.0f}s ago"
             await self.bot.say(
                 f"🔴 ENGINE HEARTBEAT LOST (last {age}). Positions keep their "
                 "broker-side stops. /flatten works from here."
             )
-            await self.ring("Engine heartbeat lost. Open Telegram; flatten works from there.")
         elif stale and self.waiting_login and self._has_data_login(now):
             # logged in: give the engine time to start, then say so if it didn't
             if self.login_seen_at is None:
@@ -264,6 +232,33 @@ class Watchdog:
                 "engine runs PAPER only once the data login is done."
             )
 
+    def _load_holiday_notices(self) -> None:
+        try:
+            raw = json.loads(self._holiday_state_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError):
+            log.warning("could not read %s; ignoring", self._holiday_state_path)
+            return
+        if not isinstance(raw, dict):
+            return
+        for key, attr in (("day", "holiday_day_on"), ("eve", "holiday_eve_on")):
+            val = raw.get(key)
+            if isinstance(val, str):
+                with contextlib.suppress(ValueError):
+                    setattr(self, attr, dt.date.fromisoformat(val))
+                    self._holiday_persisted[key] = val
+
+    def _save_holiday_notice(self, key: str, d: dt.date) -> None:
+        self._holiday_persisted[key] = d.isoformat()
+        tmp = self._holiday_state_path.with_suffix(".tmp")
+        try:
+            self._holiday_state_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps(self._holiday_persisted), encoding="utf-8")
+            tmp.replace(self._holiday_state_path)
+        except OSError:
+            log.warning("could not write %s", self._holiday_state_path)
+
     async def holiday_notices(self) -> None:
         if self.calendar_dir is None:
             return
@@ -271,16 +266,24 @@ class Watchdog:
 
         t = to_ist(self.now())
         d = t.date()
-        if self.holiday_day_on != d and t.time() >= self.cfg.telegram.login_reminder:
+        if (
+            self.holiday_day_on != d
+            and t.time() >= self.cfg.telegram.login_reminder
+            and t.hour < 15
+        ):
             self.holiday_day_on = d
             text = cal.day_notice(self.calendar_dir, d)
             if text:
                 await self.bot.say(text)
+                if self.bot.owner is not None:
+                    self._save_holiday_notice("day", d)
         if self.holiday_eve_on != d and t.time() >= self.cfg.telegram.holiday_notice:
             self.holiday_eve_on = d
             text = cal.eve_notice(self.calendar_dir, d)
             if text:
                 await self.bot.say(text)
+                if self.bot.owner is not None:
+                    self._save_holiday_notice("eve", d)
 
     # ------------------------------------------------------------ emergency flatten
     async def emergency_flatten(self) -> str:
@@ -408,16 +411,6 @@ async def _ticker(wd: Watchdog) -> None:  # pragma: no cover - loop
         await asyncio.sleep(2)
 
 
-def _caller(cfg: PlatformConfig, sec: Any) -> Callable[[str], str] | None:
-    """CallMeBot for urgent alerts, once ALGO_CALLMEBOT_USER is set in .env (D172)."""
-    if sec.callmebot_user is None or not cfg.telegram.call.enabled:
-        return None
-    from app.telegram.caller import CallMeBot
-
-    c = cfg.telegram.call
-    return CallMeBot(sec.callmebot_user.get_secret_value(), c.lang, c.repeat)
-
-
 def main() -> int:  # pragma: no cover - needs Telegram
     from app.config.loader import REPO_ROOT, load_config
     from app.config.secrets import Secrets
@@ -460,7 +453,6 @@ def main() -> int:  # pragma: no cover - needs Telegram
         other_data_login=_flattrade_data_login_fn(cfg, sec),
         monitor=_server_monitor(cfg, db),
         calendar_dir=REPO_ROOT / "config" / "calendar",
-        caller=_caller(cfg, sec),
     )
 
     async def both() -> None:

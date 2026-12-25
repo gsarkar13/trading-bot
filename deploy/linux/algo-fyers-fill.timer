@@ -1,0 +1,9 @@
+[Unit]
+Description=Run Fyers expired-contract gap fill daily at 16:20 IST (D169, D178)
+
+[Timer]
+OnCalendar=*-*-* 16:20:00 Asia/Kolkata
+Persistent=false
+
+[Install]
+WantedBy=timers.target

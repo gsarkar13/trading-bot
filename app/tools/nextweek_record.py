@@ -59,6 +59,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - needs a Fl
     ap = argparse.ArgumentParser(prog="algo-tool nextweek_record", description=__doc__)
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--days", type=int, default=nw.LOOKBACK, help="trading days back to try")
+    ap.add_argument("--force", action="store_true", help="run even on an NSE holiday")
     a = ap.parse_args(argv)
     from app.core.logsetup import setup_logging
 
@@ -66,6 +67,10 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - needs a Fl
     if a.status:
         return status(nw.LIVE_PATH)
     now = dt.datetime.now(IST)
+    hol = of.holidays(REPO_ROOT / "config" / "calendar")
+    if not a.force and now.date().isoformat() in hol:
+        print(f"NSE holiday ({now.date().isoformat()}): skipping next-week recording.")
+        return 0
     if now.weekday() < 5 and dt.time(9, 0) <= now.time() < dt.time(15, 35):
         print("Market hours: run it after the close (it would compete with the engine).")
         return 2
@@ -81,7 +86,6 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - needs a Fl
     }
     hist = dh.open_store() if dh.DB_PATH.exists() else None
     expiries = sorted(ft_exp | set(hist.expiries() if hist is not None else []))
-    hol = of.holidays(REPO_ROOT / "config" / "calendar")
 
     def candles(kind: str, exp: dt.date, k: int | None, ot: str | None, day: dt.date) -> Any:
         try:

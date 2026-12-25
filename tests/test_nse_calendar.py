@@ -70,6 +70,50 @@ def test_watchdog_sends_each_notice_once(migrated_engine: Engine, tmp_path: Path
     asyncio.run(go())
 
 
+def test_watchdog_persists_holiday_notices_across_restarts(
+    migrated_engine: Engine, tmp_path: Path
+) -> None:
+    clock = Clock(dt.datetime(2027, 3, 19, 18, 5, tzinfo=IST))
+    w1, tg1 = wd(migrated_engine, tmp_path, FakeLink(), clock, calendar_dir=CAL)
+
+    async def go() -> None:
+        await w1.holiday_notices()
+        assert sum("Market holiday ahead" in t for _, t in tg1.sent) == 1
+
+        # Restarted watchdog on the same data dir must not re-send the eve notice.
+        w2, tg2 = wd(migrated_engine, tmp_path, FakeLink(), clock, calendar_dir=CAL)
+        await w2.holiday_notices()
+        assert not tg2.sent
+
+        # Holiday morning notice is sent once and survives restarts.
+        clock.t = dt.datetime(2027, 3, 22, 8, 50, tzinfo=IST)
+        await w2.holiday_notices()
+        assert sum("Today Mon 22 Mar: NSE holiday (Holi)" in t for _, t in tg2.sent) == 1
+
+        w3, tg3 = wd(migrated_engine, tmp_path, FakeLink(), clock, calendar_dir=CAL)
+        await w3.holiday_notices()
+        assert not tg3.sent
+
+    asyncio.run(go())
+
+
+def test_holiday_day_notice_skipped_after_afternoon_cutoff(
+    migrated_engine: Engine, tmp_path: Path
+) -> None:
+    clock = Clock(dt.datetime(2027, 1, 26, 15, 5, tzinfo=IST))
+    w, tg = wd(migrated_engine, tmp_path, FakeLink(), clock, calendar_dir=CAL)
+    asyncio.run(w.holiday_notices())
+    assert not tg.sent
+
+
+def test_corrupt_holiday_notice_state_is_ignored(migrated_engine: Engine, tmp_path: Path) -> None:
+    (tmp_path / "holiday_notices.json").write_text("{not-json", encoding="utf-8")
+    clock = Clock(dt.datetime(2027, 1, 26, 8, 50, tzinfo=IST))
+    w, tg = wd(migrated_engine, tmp_path, FakeLink(), clock, calendar_dir=CAL)
+    asyncio.run(w.holiday_notices())
+    assert sum("Today Tue 26 Jan: NSE holiday (Republic Day)" in t for _, t in tg.sent) == 1
+
+
 def test_update_script_allows_nse_holidays_only() -> None:
     import shutil
     import subprocess

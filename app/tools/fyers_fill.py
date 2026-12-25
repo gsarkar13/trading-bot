@@ -1,6 +1,7 @@
 """Fill data gaps from Fyers' expired-contract candles, 10 requests a day (D169).
 
     sudo algo-tool fyers_fill           spend today's requests (needs today's Fyers login)
+    sudo algo-tool fyers_fill --auto    same, for the daily timer (exits 0 if no login/work)
     sudo algo-tool fyers_fill --plan    what is still missing and how many days it takes
 
 Order: NIFTY futures 1-minute candles first (one request per monthly contract, the volume
@@ -13,8 +14,12 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import gc
 import math
+import shutil
+import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -90,15 +95,104 @@ def summary(p: dict[str, Any]) -> str:
     )
 
 
+def _sqlite_db_path(url: str) -> Path | None:
+    """File path for a sqlite:/// URL, or None for non-file/missing databases."""
+    if url.startswith("sqlite:///"):
+        p = Path(url.removeprefix("sqlite:///"))
+        return p if p.exists() else None
+    return None
+
+
+def engine_running() -> bool:
+    """True when systemd reports algo-engine.service is active (Linux server)."""
+    systemctl = shutil.which("systemctl")
+    if systemctl is None:
+        return False
+    try:
+        return (
+            subprocess.run(  # noqa: S603 - fixed systemctl query, no user input
+                [systemctl, "is-active", "--quiet", "algo-engine.service"],
+                check=False,
+                timeout=5,
+            ).returncode
+            == 0
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def refresh_sync_snapshots(
+    cfg: Any,
+    today: dt.date,
+    *,
+    fut_added: int = 0,
+    opt_added: int = 0,
+    options_db: Path | None = None,
+    snapshot_path: Path | None = None,
+    token_file: Path | None = None,
+    backup_dir: Path = Path("data") / "backups",
+    is_engine_running: Callable[[], bool] = engine_running,
+) -> dict[str, bool]:
+    """Refresh read-only laptop sync copies after filling (D178).
+
+    * options_dhan.db -> data/sync/options_dhan.db whenever option rows were added,
+      no snapshot exists yet, or the live file is newer than the snapshot.
+    * platform.db -> data/backups/platform-YYYYMMDD.db when futures bars were added
+      and algo-engine is not running (avoids RAM/IO pressure during live trading).
+    """
+    from app.research import dhan_options as dh
+    from app.research import sync as sy
+    from app.services.recorder import backup_sqlite
+
+    tok = sy.TOKEN_FILE if token_file is None else token_file
+    if not tok.exists():
+        return {"options": False, "platform": False}
+    odb = dh.DB_PATH if options_db is None else options_db
+    snap = sy.SNAPSHOT if snapshot_path is None else snapshot_path
+    refreshed = {"options": False, "platform": False}
+    if odb.exists() and (
+        opt_added > 0 or not snap.exists() or odb.stat().st_mtime > snap.stat().st_mtime
+    ):
+        sy.snapshot_options(odb, snap)
+        refreshed["options"] = True
+        gc.collect()
+    if fut_added > 0:
+        db_path = _sqlite_db_path(cfg.database.url)
+        if db_path is not None:
+            if is_engine_running():
+                print(
+                    "Skipped platform.db sync snapshot while algo-engine is running; "
+                    "it will refresh after close."
+                )
+            else:
+                backup_sqlite(db_path, backup_dir, today)
+                refreshed["platform"] = True
+                gc.collect()
+    return refreshed
+
+
+def _filled_minutes(res: dict[str, Any]) -> int:
+    if not res.get("trusted"):
+        return 0
+    return int(
+        res.get("fyers_minutes", 0) + res.get("engine_minutes", 0) + res.get("archive_minutes", 0)
+    )
+
+
 def main(argv: list[str] | None = None) -> int:  # pragma: no cover - needs a Fyers login
     ap = argparse.ArgumentParser(prog="algo-tool fyers_fill")
     ap.add_argument("--plan", action="store_true", help="show what is missing; no Fyers calls")
+    ap.add_argument(
+        "--auto",
+        action="store_true",
+        help="timer mode: exit 0 cleanly when no Fyers login, DB, or pending work exists",
+    )
     ap.add_argument("--max", type=int, default=DAILY_LIMIT, help="requests to use today")
     ap.add_argument("--width", type=int, default=3, help="strikes each side of the money")
     a = ap.parse_args(argv)
     if not dh.DB_PATH.exists():
         print("Import the option history first: sudo algo-tool dhan_import")
-        return 2
+        return 0 if a.auto else 2
     from app.config.loader import load_config
     from app.data.store import upsert_bars
     from app.db.session import make_engine
@@ -115,6 +209,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - needs a Fy
     hols = of.holidays(REPO_ROOT / "config" / "calendar")
     if a.plan:
         print(summary(make_plan(db, engine, cfg, today, a.width)))
+        db.close()
         return 0
 
     from app.adapters.base import AuthExpiredError, RateLimitedError
@@ -124,14 +219,26 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - needs a Fy
     try:
         client = make_client(cfg, load_token(open_vault(Secrets()), dt.datetime.now(dt.UTC)))
     except AuthExpiredError:
-        print("No Fyers login today: tap the Fyers login link on Telegram, then run this again.")
-        return 2
+        msg = "No Fyers login today: tap the Fyers login link on Telegram, then run this again."
+        print(f"{msg} (auto-skipping)" if a.auto else msg)
+        db.close()
+        return 0 if a.auto else 2
     last = db.execute("SELECT max(expiry) FROM expiries").fetchone()[0]
     if last is None or last < (today - dt.timedelta(days=7)).isoformat():
         print(f"Fyers NIFTY expiry list: {fetch_expiries(db, client, today)} dates.")
-    of.fill(db, engine, arc, today, hols, dh.rule_from_specs(db))  # engine/archive first
+    opt_added = _filled_minutes(
+        of.fill(db, engine, arc, today, hols, dh.rule_from_specs(db))
+    )  # engine/archive first
+    fut_added = 0
+    opt_pending = 0
     p = make_plan(db, engine, cfg, today, a.width)
     print(summary(p))
+    if not p["futures"] and not p["options"]:
+        db.close()
+        snaps = refresh_sync_snapshots(cfg, today, fut_added=0, opt_added=opt_added)
+        if any(snaps.values()):
+            print(f"Sync snapshots refreshed: {snaps}")
+        return 0
     day = today.isoformat()
     left = max(0, min(a.max, DAILY_LIMIT - used_today(db, day)))
     if left == 0:
@@ -150,6 +257,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - needs a Fy
                 resp = client.expired_candles(sym, need[0], need[-1])
                 bars = [b for b in ff.bars_from(resp, set(need)) if in_session(b.ts)]
                 n = upsert_bars(engine, FUT_KEY, "1m", "fyers_hist", bars)
+                fut_added += n
                 ff.mark(db, sym, "FUT", day, n, "" if n else "no candles")
                 print(
                     f"  {sym}: {n:,} minutes over {len({to_ist(b.ts).date() for b in bars})} day(s)"
@@ -184,6 +292,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - needs a Fy
             try:
                 resp = client.expired_candles(sym, d0, d1)
                 n = of.keep_pending(db, exp, k, ot, resp)
+                opt_pending += n
                 ff.mark(db, key, "OPT", day, n, "" if n else "no candles")
                 print(f"  {exp} {k} {side}: {n:,} minutes")
             except (RateLimitedError, AuthExpiredError):
@@ -199,7 +308,12 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - needs a Fy
     f = of.fill(db, engine, arc, today, hols, dh.rule_from_specs(db))
     if f.get("trusted"):
         print(f"Option history: {f['fyers_minutes']:,} minutes added from Fyers.")
+    opt_added += opt_pending + _filled_minutes(f)
     print(summary(make_plan(db, engine, cfg, today, a.width)))
+    db.close()
+    snaps = refresh_sync_snapshots(cfg, today, fut_added=fut_added, opt_added=opt_added)
+    if any(snaps.values()):
+        print(f"Sync snapshots refreshed: {snaps}")
     return 0
 
 

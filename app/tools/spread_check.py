@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import gzip
 import json
 import statistics
 import sys
@@ -26,7 +25,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from app.research.tickarchive import KINDS, Row, day_path, read_day, stored_days
+from app.research.tickarchive import KINDS, Row, day_path, read_day, section_keys, stored_days
 
 LOT = 65
 STEP = 50  # NIFTY strike step
@@ -46,16 +45,6 @@ BUCKETS = (
 )
 
 Quote = tuple[int, int, int | None, int | None]  # bid, ask (paise), bid qty, ask qty
-
-
-def section_keys(path: Path) -> set[str]:
-    """Instrument keys present in one archive file."""
-    out: set[str] = set()
-    with gzip.open(path, "rt", encoding="ascii") as f:
-        for line in f:
-            if line.startswith("#"):
-                out.add(line[1:].strip())
-    return out
 
 
 def option_expiries(keys: set[str]) -> list[dt.date]:

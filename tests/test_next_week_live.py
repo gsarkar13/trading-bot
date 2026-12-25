@@ -104,3 +104,22 @@ def test_the_recorded_store_is_offered_to_the_laptop(tmp_path: Path) -> None:
     from app.tools import sync_pull
 
     assert sync_pull.local_path("options_next_live.db") == Path("data") / "options_next_live.db"
+
+
+def test_nextweek_record_skips_nse_holiday(monkeypatch: Any, capsys: Any) -> None:
+    """D177: algo-nextweek exits 0 on NSE holidays without touching the vault or Flattrade."""
+    import datetime as dt
+
+    from app.core.timeutil import IST
+    from app.research import option_fill as of
+    from app.tools import nextweek_record as nr
+
+    class FakeDateTime(dt.datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> FakeDateTime:
+            return cls(2026, 12, 25, 16, 5, tzinfo=IST)
+
+    monkeypatch.setattr(nr.dt, "datetime", FakeDateTime)
+    monkeypatch.setattr(of, "holidays", lambda _p: {"2026-12-25"})
+    assert nr.main([]) == 0
+    assert "NSE holiday (2026-12-25)" in capsys.readouterr().out

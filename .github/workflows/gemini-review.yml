@@ -4,8 +4,9 @@
 # a required check. Needs the repository secret GEMINI_API_KEY (free key from Google AI
 # Studio); without it the job skips itself (no failure, no cost).
 # Gemini only reads: its one tool is read_file (no shell, no GitHub access); a separate step
-# posts its answer as one PR comment. The free tier allows ~20 model requests a day, so the
-# PR's diff is prepared with wide context and Gemini is held to a few requests per review.
+# posts its answer as one PR comment. The free tier allows very few requests/day on
+# flagship Flash models, so this pins gemini-3.5-flash-lite, prepares the PR diff with
+# wide context, and caps turns to 4.
 name: Gemini review
 
 on:
@@ -79,6 +80,7 @@ jobs:
           GEMINI_CLI_TRUST_WORKSPACE: 'true'
         with:
           gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
+          gemini_model: gemini-3.5-flash-lite
           workflow_name: gemini-review
           settings: |-
             {
@@ -88,9 +90,9 @@ jobs:
           prompt: |-
             You review pull request ${{ env.PR }} of a live-trading platform for NSE NIFTY
             options. Read the file pr.diff in the working directory: it is the PR's diff with
-            25 lines of context; the checked-out files are the PR's head. You have a budget
-            of very few tool calls: read pr.diff, then at most two other files and only if
-            a finding depends on them. Review ONLY what the diff changes. Rules of this
+            25 lines of context. You have a budget of 1 tool call (read pr.diff only, no
+            other files), then give your final review immediately. Review ONLY what the diff
+            changes. Rules of this
             project: real orders only as limit orders and only from the live engine, AI
             never in the order path, risk limits / daily arming / kill switch never
             weakened, no secrets anywhere, research without look-ahead and with real option
