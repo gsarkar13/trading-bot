@@ -70,10 +70,17 @@ if [ "$MODE" = --remember ]; then
   echo "To stop that: sudo algo-unlock --forget"
 fi
 unset P ESC
-systemctl restart algo-watchdog.service || true
+# At boot (--auto) this runs INSIDE algo-autounlock.service, and the watchdog and the
+# engine are ordered After= it. A waiting `systemctl restart/start` would wait for a job
+# that waits for this script to end: a deadlock until TimeoutStartSec kills it and the
+# unit shows "failed" although the vault is unlocked. So --auto only queues the jobs
+# (--no-block); they run as soon as this unit is done.
+NOBLOCK=()
+[ "$MODE" = --auto ] && NOBLOCK=(--no-block)
+systemctl restart "${NOBLOCK[@]}" algo-watchdog.service || true
 # after a restart during the trading day the 08:50 timer has already passed: start now
 NOW=$(TZ=Asia/Kolkata date +%H%M); DOW=$(TZ=Asia/Kolkata date +%u)
 if [ "$DOW" -le 5 ] && [ "$NOW" -ge 0800 ] && [ "$NOW" -lt 1530 ]; then
-  systemctl start algo-engine.service && echo "Engine started."
+  systemctl start "${NOBLOCK[@]}" algo-engine.service && echo "Engine started."
 fi
 echo "Unlocked."
