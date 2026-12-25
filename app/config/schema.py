@@ -633,24 +633,11 @@ class AIConfig(_Strict):
     )
 
 
-class CallConfig(_Strict):
-    """Urgent alerts as Telegram voice calls (D172); on once ALGO_CALLMEBOT_USER is set."""
-
-    enabled: bool = True
-    start: dt.time = dt.time(8, 30)  # calls only in this window, on trading days
-    stop: dt.time = dt.time(15, 45)
-    min_gap_s: PosInt = 600  # at most one call per 10 minutes
-    lang: str = "en-IN-Standard-A"
-    repeat: PosInt = 2
-    skip_categories: tuple[str, ...] = ("SERVER",)  # critical but not worth a call
-
-
 class TelegramConfig(_Strict):
     enabled: bool = False
     owner_chat_id: int | None = None
     login_reminder: dt.time = dt.time(8, 45)
     holiday_notice: dt.time = dt.time(18, 0)  # the evening before a market holiday (D170)
-    call: CallConfig = CallConfig()
     mute_paper_trade_alerts: bool = False
     engine_heartbeat_timeout_s: PosInt = 20
 

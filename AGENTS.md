@@ -1,7 +1,7 @@
 # AGENTS.md — rules for any AI coding agent on this repository
 
 Read this first, then @CLAUDE.md (AWS safety rules, binding here too). Also binding:
-@docs/ARCHITECTURE.md (invariants), @docs/DECISIONS.md (every decision, D1–D175; add
+@docs/ARCHITECTURE.md (invariants), @docs/DECISIONS.md (every decision, D1–D176; add
 yours as the next number) and @docs/RUNBOOK.md (how the server is run).
 
 ## What this is
@@ -65,9 +65,6 @@ writes in English, Bengali or a mix; reply in English unless asked otherwise.
   output. Remind them until a run prints "nothing left"; then remove this item. The laptop
   needs nothing: `deploy\windows_research_nightly.bat` runs as before and its nightly sync
   brings the new data; afterwards offer to re-run the Lab/studies on it.
-- **Urgent calls (D172), once:** after the next `update.sh`, the trader adds
-  `ALGO_CALLMEBOT_USER=@username` to the server's `.env`, restarts `algo-watchdog` and runs
-  `sudo algo-tool call_test` (RUNBOOK section 13). Remind until a test call has rung.
 - **Every December:** next year's NSE holiday file `config/calendar/nse_<year>.yaml` (see
   `config/calendar/README.md`); without a verified file the engine opens no new trades in
   the new year. 2027 is done (D170); remind about 2028 in December 2027.
