@@ -129,3 +129,46 @@ def test_update_script_allows_nse_holidays_only() -> None:
             capture_output=True,
         )
         assert r.returncode == want, day
+
+
+def test_month_entries_include_holidays_weekends_special_and_settlement() -> None:
+    dec26 = cal.month_entries(CAL, 2026, 12)
+    assert dec26 == {"2026-12-25": {"kind": "holiday", "name": "Christmas"}}
+
+    feb27 = cal.month_entries(CAL, 2027, 2)
+    assert feb27["2027-02-19"] == {
+        "kind": "settlement",
+        "name": "Chhatrapati Shivaji Maharaj Jayanti",
+    }
+
+    oct27 = cal.month_entries(CAL, 2027, 10)
+    assert oct27["2027-10-02"] == {"kind": "weekend_holiday", "name": "Mahatma Gandhi Jayanti"}
+    assert oct27["2027-10-29"] == {
+        "kind": "holiday",
+        "name": "Diwali Laxmi Pujan",
+        "special": "Muhurat trading",
+    }
+
+
+def test_calendar_api_returns_month_entries_and_validates_month(migrated_engine: Engine) -> None:
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+
+    from app.api.history import register_history
+
+    def who(_req: Request) -> str:
+        return "tester"
+
+    app = FastAPI()
+    app.dependency_overrides[who] = lambda: "tester"
+    register_history(app, migrated_engine, who)
+    client = TestClient(app)
+
+    r = client.get("/api/calendar?month=2026-12")
+    assert r.status_code == 200
+    assert r.json() == {
+        "month": "2026-12",
+        "days": {"2026-12-25": {"kind": "holiday", "name": "Christmas"}},
+    }
+    assert client.get("/api/calendar?month=2026-13").status_code == 400
+    assert client.get("/api/calendar?month=bad").status_code == 400

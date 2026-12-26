@@ -45,6 +45,30 @@ def register_history(app: FastAPI, db: Engine, who: Callable[[Request], str]) ->
                     }
         return list(out.values())
 
+    @app.get("/api/calendar")
+    async def calendar_month(month: str | None = None, _: str = Depends(who)) -> dict[str, Any]:
+        """NSE holidays, weekend holidays, special sessions and settlement holidays for one
+        YYYY-MM month from config/calendar/nse_<year>.yaml (D181)."""
+        from app.config.loader import REPO_ROOT
+        from app.core import nse_calendar as cal
+
+        if month is None:
+            now = dt.datetime.now(IST)
+            year, m = now.year, now.month
+            month = f"{year:04d}-{m:02d}"
+        else:
+            try:
+                if len(month) != 7 or month[4] != "-":
+                    raise ValueError("expected YYYY-MM")
+                parsed = dt.date.fromisoformat(f"{month}-01")
+                year, m = parsed.year, parsed.month
+            except ValueError as err:
+                raise HTTPException(status_code=400, detail="month must be YYYY-MM") from err
+        return {
+            "month": month,
+            "days": cal.month_entries(REPO_ROOT / "config" / "calendar", year, m),
+        }
+
     @app.get("/api/daily-check")
     async def daily_check(date: str | None = None, _: str = Depends(who)) -> dict[str, Any]:
         """The latest daily check (D90), or one day's: the summary file the end-of-day

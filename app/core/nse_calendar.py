@@ -86,3 +86,29 @@ def day_notice(calendar_dir: Path, today: dt.date) -> str | None:
         f"Today {_fmt(today)}: NSE holiday ({n}). No trading; the engine stays off. "
         f"Next trading day {_fmt(next_open(calendar_dir, today))}."
     )
+
+
+def month_entries(calendar_dir: Path, year: int, month: int) -> dict[str, dict[str, str]]:
+    """All NSE calendar entries for a YYYY-MM month, keyed by ISO date (D181)."""
+    data = _year(calendar_dir, year)
+    prefix = f"{year:04d}-{month:02d}-"
+    out: dict[str, dict[str, str]] = {}
+    for section, kind in (
+        ("holidays", "holiday"),
+        ("weekend_holidays", "weekend_holiday"),
+        ("settlement_holidays", "settlement"),
+    ):
+        for h in data.get(section) or []:
+            ds = str(h.get("date") or "")
+            if ds.startswith(prefix) and ds not in out:
+                out[ds] = {"kind": kind, "name": str(h.get("name") or "holiday")}
+    for s in data.get("special_sessions") or []:
+        ds = str(s.get("date") or "")
+        if not ds.startswith(prefix):
+            continue
+        name = str(s.get("name") or "Special session")
+        if ds in out:
+            out[ds]["special"] = name
+        else:
+            out[ds] = {"kind": "special", "name": name}
+    return dict(sorted(out.items()))
