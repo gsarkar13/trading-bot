@@ -59,8 +59,10 @@ def make_plan(db: Any, engine: Any, cfg: Any, today: dt.date, width: int) -> dic
     hols = of.holidays(REPO_ROOT / "config" / "calendar")
     rule = dh.rule_from_specs(db)
     g = of.gaps(db, today, hols, traded)
+    fill_days = {r[0] for r in db.execute("SELECT day FROM days WHERE expiry_src = 'fill'")}
     missing: dict[str, tuple[str, int]] = {}
-    for day in g["missing_days"]:
+    needed_contracts: set[tuple[str, int, int]] = set()
+    for day in sorted(set(g["missing_days"]) | fill_days):
         d = dt.date.fromisoformat(day)
         if d < since:
             continue
@@ -73,13 +75,29 @@ def make_plan(db: Any, engine: Any, cfg: Any, today: dt.date, width: int) -> dic
             if to_ist(b.ts).date() == d and in_session(b.ts)
         ]
         k0 = ff.atm(closes)
-        if k0 is not None:
+        if k0 is None:
+            continue
+        have_c: set[tuple[int, int]] = set()
+        if day in fill_days:
+            a = dh.ist_epoch(d, dt.time(0, 0))
+            have_c = {
+                (int(r[0]), int(r[1]))
+                for r in db.execute(
+                    "SELECT DISTINCT strike, ot FROM bars WHERE ts BETWEEN ? AND ?",
+                    (a, a + 86399),
+                )
+            }
+        missing_c = [
+            (oexp, k0 + off * ff.STEP, ot)
+            for off in range(-width, width + 1)
+            for ot in (0, 1)
+            if (k0 + off * ff.STEP, ot) not in have_c
+            and f"OPT {oexp} {k0 + off * ff.STEP} {'CE' if ot == dh.CE else 'PE'}" not in done
+        ]
+        if missing_c:
             missing[day] = (oexp, k0)
-    opts = [
-        c
-        for c in ff.option_plan(missing, width)
-        if f"OPT {c[0]} {c[1]} {'CE' if c[2] == dh.CE else 'PE'}" not in done
-    ]
+            needed_contracts.update(missing_c)
+    opts = [c for c in ff.option_plan(missing, width) if (c[0], c[1], c[2]) in needed_contracts]
     return {"futures": futs, "options": opts, "option_days": sorted(missing)}
 
 

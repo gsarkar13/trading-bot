@@ -233,3 +233,93 @@ def test_fyers_fill_systemd_units_and_setup() -> None:
     assert "OnCalendar=*-*-* 16:20:00 Asia/Kolkata" in tmr
     assert "Persistent=false" in tmr
     assert "algo-fyers-fill.timer" in setup
+
+
+def test_make_plan_keeps_partially_filled_days_until_full_width_is_covered(  # type: ignore[no-untyped-def]
+    migrated_engine, tmp_path
+) -> None:
+    from app.config.loader import load_config
+    from app.data.bars import Bar
+    from app.data.store import upsert_bars
+    from app.research import dhan_options as dh
+    from app.research import option_fill as of
+    from app.tools.fyers_fill import make_plan
+
+    def at(d: dt.date) -> dt.datetime:
+        return dt.datetime.combine(d, dt.time(10, 0), IST).astimezone(dt.UTC)
+
+    traded = [D(2026, 11, d) for d in (13, 16, 17, 18)]
+    upsert_bars(
+        migrated_engine,
+        "INDEX|NIFTY",
+        "1m",
+        "fyers_hist",
+        [Bar(at(d), 26000, 26000, 26000, 26000) for d in traded],
+    )
+    db = dh.connect(tmp_path / "o.db")
+    ff.migrate(db)
+    of.migrate(db)
+    db.executemany("INSERT INTO expiries VALUES (?)", [("2026-11-17",), ("2026-11-24",)])
+    # Base dataset day (not a fill day): never re-queued.
+    db.execute(
+        "INSERT INTO days(day, expiry, expiry_src, minutes, file) VALUES (?,?,?,?,?)",
+        ("2026-11-13", "2026-11-17", "fyers", 375, "base"),
+    )
+    # Partially filled day: only ATM CE/PE present (missing +/- 50 strikes).
+    db.execute(
+        "INSERT INTO days(day, expiry, expiry_src, minutes, file) VALUES (?,?,?,?,?)",
+        ("2026-11-16", "2026-11-17", "fill", 375, "fyers"),
+    )
+    ts16 = dh.ist_epoch(D(2026, 11, 16), dt.time(9, 15))
+    db.executemany(
+        "INSERT INTO bars(strike, ot, ts, o, h, l, c, v, oi, iv, spot, src) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        [
+            (26000, 0, ts16, 100, 100, 100, 100, 1, None, None, None, 2),
+            (26000, 1, ts16, 100, 100, 100, 100, 1, None, None, None, 2),
+        ],
+    )
+    # Complete fill day: all ATM +/- 1 strikes present -> skipped.
+    db.execute(
+        "INSERT INTO days(day, expiry, expiry_src, minutes, file) VALUES (?,?,?,?,?)",
+        ("2026-11-18", "2026-11-24", "fill", 375, "engine"),
+    )
+    ts18 = dh.ist_epoch(D(2026, 11, 18), dt.time(9, 15))
+    db.executemany(
+        "INSERT INTO bars(strike, ot, ts, o, h, l, c, v, oi, iv, spot, src) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        [
+            (k, ot, ts18, 100, 100, 100, 100, 1, None, None, None, 1)
+            for k in (25950, 26000, 26050)
+            for ot in (0, 1)
+        ],
+    )
+    db.commit()
+    p = make_plan(db, migrated_engine, load_config(), D(2026, 11, 25), width=1)
+    # 2026-11-16 stays in plan for its 4 missing wing contracts; 2026-11-17 is fully missing (6).
+    assert p["option_days"] == ["2026-11-16", "2026-11-17"]
+    got = {(e, k, ot) for e, k, ot, _, _ in p["options"]}
+    assert got == {("2026-11-17", k, ot) for k in (25950, 26000, 26050) for ot in (0, 1)}
+    # If 2026-11-17 is removed/covered and only 2026-11-16 remains, ATM CE/PE are skipped.
+    db.execute(
+        "INSERT INTO days(day, expiry, expiry_src, minutes, file) VALUES (?,?,?,?,?)",
+        ("2026-11-17", "2026-11-17", "fill", 375, "fyers"),
+    )
+    ts17 = dh.ist_epoch(D(2026, 11, 17), dt.time(9, 15))
+    db.executemany(
+        "INSERT INTO bars(strike, ot, ts, o, h, l, c, v, oi, iv, spot, src) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        [
+            (26000, 0, ts17, 100, 100, 100, 100, 1, None, None, None, 2),
+            (26000, 1, ts17, 100, 100, 100, 100, 1, None, None, None, 2),
+        ],
+    )
+    db.commit()
+    p2 = make_plan(db, migrated_engine, load_config(), D(2026, 11, 25), width=1)
+    assert p2["option_days"] == ["2026-11-16", "2026-11-17"]
+    assert {(e, k, ot) for e, k, ot, _, _ in p2["options"]} == {
+        ("2026-11-17", 25950, 0),
+        ("2026-11-17", 25950, 1),
+        ("2026-11-17", 26050, 0),
+        ("2026-11-17", 26050, 1),
+    }
