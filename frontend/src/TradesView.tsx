@@ -45,7 +45,27 @@ function DailyCheck() {
   );
 }
 
-function Calendar({ month, byDay, pick, picked }: { month: string; byDay: Map<string, number>; pick: (d: string) => void; picked: string }) {
+interface CalDay {
+  kind: "holiday" | "weekend_holiday" | "settlement" | "special";
+  name: string;
+  special?: string;
+}
+
+const isWeekend = (d: string) => [5, 6].includes((new Date(`${d}T12:00:00`).getDay() + 6) % 7);
+
+function Calendar({
+  month,
+  byDay,
+  calDays,
+  pick,
+  picked,
+}: {
+  month: string;
+  byDay: Map<string, number>;
+  calDays: Record<string, CalDay>;
+  pick: (d: string) => void;
+  picked: string;
+}) {
   const [y, m] = month.split("-").map(Number);
   const days = new Date(y, m, 0).getDate();
   const first = (new Date(y, m - 1, 1).getDay() + 6) % 7; // Monday first
@@ -53,19 +73,77 @@ function Calendar({ month, byDay, pick, picked }: { month: string; byDay: Map<st
   for (let d = 1; d <= days; d++) cells.push(`${month}-${String(d).padStart(2, "0")}`);
   return (
     <div className="grid grid-cols-7 gap-1">
-      {["M", "T", "W", "T", "F", "S", "S"].map((d, i) => <span key={i} className="text-center text-[10px] font-bold muted">{d}</span>)}
+      {["M", "T", "W", "T", "F", "S", "S"].map((d, i) => (
+        <span
+          key={i}
+          className="text-center text-[10px] font-bold"
+          style={{ color: i >= 5 ? "#fbbf24" : "#9aa6c4" }}
+        >
+          {d}
+        </span>
+      ))}
       {cells.map((d, i) => {
         if (!d) return <span key={i} />;
         const v = byDay.get(d);
-        const wk = [5, 6].includes((new Date(`${d}T12:00:00`).getDay() + 6) % 7);
-        const bg = v === undefined ? (wk ? "transparent" : "#1f2a4d") : v >= 0 ? "#14532d" : "#7c2d12";
-        const fg = v === undefined ? "#9aa6c4" : v >= 0 ? "#bbf7d0" : "#fed7aa";
+        const info = calDays[d];
+        const isHol = info?.kind === "holiday" || info?.kind === "weekend_holiday";
+        const isSettle = info?.kind === "settlement";
+        const wk = isWeekend(d);
+        const bg =
+          v !== undefined
+            ? v >= 0
+              ? "#14532d"
+              : "#7c2d12"
+            : isHol
+              ? "#422006"
+              : wk
+                ? "#0f152a"
+                : "#1f2a4d";
+        const fg =
+          v !== undefined
+            ? v >= 0
+              ? "#bbf7d0"
+              : "#fed7aa"
+            : isHol
+              ? "#fde047"
+              : wk
+                ? "#94a3b8"
+                : "#9aa6c4";
+        const border = isHol
+          ? "1px solid #eab308"
+          : isSettle && v === undefined
+            ? "1px dashed #38bdf8"
+            : wk && v === undefined
+              ? "1px dashed #2b3963"
+              : "1px solid transparent";
+        const sub =
+          v !== undefined
+            ? Math.abs(v) >= 1000
+              ? `${(v / 1000).toFixed(1)}k`
+              : v.toFixed(0)
+            : isHol
+              ? "Hol"
+              : wk
+                ? "Off"
+                : isSettle
+                  ? "Setl"
+                  : null;
+        const tip = info
+          ? `${info.kind === "settlement" ? "Settlement holiday (trading open)" : info.kind === "special" ? "Special session" : "NSE Holiday"}: ${info.name}${info.special ? ` (${info.special})` : ""}`
+          : wk
+            ? "Weekend (market closed)"
+            : "";
         return (
-          <button key={d} onClick={() => pick(d)} aria-label={`${d}${v === undefined ? "" : ` ${rupees(v)}`}`}
+          <button
+            key={d}
+            onClick={() => pick(d)}
+            title={tip}
+            aria-label={`${d}${tip ? ` ${tip}` : ""}${v === undefined ? "" : ` ${rupees(v)}`}`}
             className={`flex h-10 flex-col items-center justify-center rounded-lg text-[11px] font-bold ${picked === d ? "ring-2 ring-sky-400" : ""}`}
-            style={{ background: bg, color: fg }}>
+            style={{ background: bg, color: fg, border }}
+          >
             {Number(d.slice(8))}
-            {v !== undefined && <span className="text-[9px] font-semibold">{Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(1)}k` : v.toFixed(0)}</span>}
+            {sub && <span className="text-[9px] font-semibold leading-none">{sub}</span>}
           </button>
         );
       })}
@@ -102,6 +180,7 @@ function TradesList({ today }: { today: string }) {
   const [book, setBook] = useState<Book>("PAPER");
   const [picked, setPicked] = useState(today);
   const [month, setMonth] = useState(today.slice(0, 7));
+  const [calDays, setCalDays] = useState<Record<string, CalDay>>({});
   useEffect(() => {
     const load = () => {
       get<TradeOut[]>("/api/trades?limit=2000").then(setTrades).catch(() => undefined);
@@ -111,6 +190,19 @@ function TradesList({ today }: { today: string }) {
     const t = setInterval(load, 20_000);
     return () => clearInterval(t);
   }, []);
+  useEffect(() => {
+    let alive = true;
+    get<{ month: string; days: Record<string, CalDay> }>(`/api/calendar?month=${month}`)
+      .then((r) => {
+        if (alive) setCalDays(r.days ?? {});
+      })
+      .catch(() => {
+        if (alive) setCalDays({});
+      });
+    return () => {
+      alive = false;
+    };
+  }, [month]);
   const mine = useMemo(() => trades.filter((t) => inBook(t.book, book)), [trades, book]);
   const byDay = useMemo(() => {
     const m = new Map<string, number>();
@@ -123,6 +215,9 @@ function TradesList({ today }: { today: string }) {
   const monthNet = [...byDay.entries()].filter(([d]) => d.startsWith(month)).reduce((a, [, v]) => a + v, 0);
   const dayTrades = mine.filter((t) => t.exit_at.slice(0, 10) === picked);
   const skipped = book === "TEST" ? [] : signals.filter((x) => x.at.slice(0, 10) === picked && !x.outcome.startsWith("OPENED") && !x.outcome.startsWith("TEST"));
+  const pickedInfo = calDays[picked];
+  const pickedWeekend = isWeekend(picked);
+  const monthHolidays = Object.entries(calDays).filter(([d]) => d.startsWith(month));
   const shift = (k: number) => {
     const [y, m] = month.split("-").map(Number);
     const d = new Date(y, m - 1 + k, 1);
@@ -143,16 +238,65 @@ function TradesList({ today }: { today: string }) {
         title={<span className="flex items-center gap-2"><button className="btn min-h-0 px-2 py-0.5" aria-label="Previous month" onClick={() => shift(-1)}>‹</button>{label}<button className="btn min-h-0 px-2 py-0.5" aria-label="Next month" onClick={() => shift(1)}>›</button></span>}
         right={<span className={`font-bold ${tone(monthNet)}`}>{rupees(monthNet)}</span>}
       >
-        <Calendar month={month} byDay={byDay} pick={setPicked} picked={picked} />
-        <div className="flex gap-3 text-[11px] muted">
-          <span><span className="up">■</span> profit day</span><span><span className="down">■</span> loss day</span><span>■ no trade</span>
+        <Calendar month={month} byDay={byDay} calDays={calDays} pick={setPicked} picked={picked} />
+        <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] muted">
+          <span><span className="up">■</span> profit day</span>
+          <span><span className="down">■</span> loss day</span>
+          <span><span style={{ color: "#eab308" }}>■</span> holiday</span>
+          <span><span style={{ color: "#64748b" }}>▢</span> weekend</span>
+          <span>■ no trade</span>
         </div>
+        {monthHolidays.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {monthHolidays.map(([d, info]) => {
+              const isSettle = info.kind === "settlement";
+              const short = new Date(`${d}T12:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+              return (
+                <button
+                  key={d}
+                  onClick={() => setPicked(d)}
+                  className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+                  style={
+                    isSettle
+                      ? { background: "#0c2238", border: "1px dashed #38bdf8", color: "#bae6fd" }
+                      : { background: "#422006", border: "1px solid #eab308", color: "#fde047" }
+                  }
+                >
+                  {short} · {info.name}{isSettle ? " (settlement)" : info.kind === "weekend_holiday" ? " (weekend)" : ""}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </Card>
       <div className="flex items-center justify-between px-1">
         <span className="text-sm font-extrabold">{new Date(`${picked}T12:00:00`).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "short" })}</span>
         <span className={`text-sm font-bold ${tone(dayNet)}`}>{dayTrades.length ? `${dayTrades.length} trade${dayTrades.length === 1 ? "" : "s"} · ${rupees(dayNet)}` : ""}</span>
       </div>
-      {dayTrades.length === 0 && skipped.length === 0 && <div className="card text-xs muted">Nothing on this day.</div>}
+      {pickedInfo ? (
+        <div
+          className="rounded-2xl border px-3 py-2 text-xs font-semibold"
+          style={
+            pickedInfo.kind === "settlement"
+              ? { background: "#0c2238", borderColor: "#38bdf8", color: "#bae6fd" }
+              : { background: "#422006", borderColor: "#eab308", color: "#fef08a" }
+          }
+        >
+          {pickedInfo.kind === "settlement"
+            ? `Settlement holiday · ${pickedInfo.name} (trading open)`
+            : pickedInfo.kind === "special"
+              ? `Special session · ${pickedInfo.name}`
+              : `${pickedInfo.kind === "weekend_holiday" ? "NSE Weekend Holiday" : "NSE Holiday"} · ${pickedInfo.name} — market closed`}
+          {pickedInfo.special ? ` · ${pickedInfo.special}` : ""}
+        </div>
+      ) : pickedWeekend ? (
+        <div className="rounded-2xl border border-[#2b3963] bg-[#0f152a] px-3 py-2 text-xs font-semibold text-[#94a3b8]">
+          Weekend · market closed
+        </div>
+      ) : null}
+      {dayTrades.length === 0 && skipped.length === 0 && !pickedInfo && !pickedWeekend && (
+        <div className="card text-xs muted">Nothing on this day.</div>
+      )}
       {dayTrades.map((t) => {
         const mins = Math.round((Date.parse(t.exit_at) - Date.parse(t.entry_at)) / 60000);
         return (
