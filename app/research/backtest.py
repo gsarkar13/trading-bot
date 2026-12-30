@@ -590,6 +590,12 @@ def simulate(
                     )
                     if dec.action == "TRAIL" and dec.new_stop_underlying is not None:
                         tr.stop = float(dec.new_stop_underlying)
+                    elif dec.action in ("EXIT_TARGET", "EXIT_STOP"):
+                        _close(tr, bar.ts + M, bar.close, dec.reason or dec.action)
+                        del open_[u]
+                        last_exit = tr.exit_at
+                        pricer.legs(tr)
+                        trades.append(tr)
             # 3) new signals at this candle's close
             for s in plugin.on_candle("1m", view):
                 signals += 1

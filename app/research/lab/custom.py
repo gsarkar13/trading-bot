@@ -15,10 +15,15 @@ Read as written by the trader, with these platform rules (stated in D150):
 
 from __future__ import annotations
 
+import datetime as dt
+from collections import defaultdict, deque
+
+from app.core.timeutil import to_ist
 from app.data.bars import Bar
 from app.indicators.core import EMA
 from app.research.lab.base import Entry, LabStrategy
 from app.research.lab.ind import ADX, MACD, SMA, Bollinger, Supertrend
+from app.strategies.base import ExitDecision, MarketView, OpenPosition
 from app.strategies.common import Aggregator
 
 
@@ -218,3 +223,141 @@ class StrP04(LabStrategy):
         if e9 < e21 and self.st.flip == -1 and h.close < vw:
             return Entry("LONG_PE", b.close + k, note)
         return None
+
+
+_NOISE_ENTRY_CPS = frozenset(
+    dt.time(h, m)
+    for h, m in (
+        (9, 45),
+        (10, 15),
+        (10, 45),
+        (11, 15),
+        (11, 45),
+        (12, 15),
+        (12, 45),
+        (13, 15),
+        (13, 45),
+        (14, 15),
+    )
+)
+_NOISE_EXIT_CPS = _NOISE_ENTRY_CPS | frozenset({dt.time(14, 45)})
+
+
+def _slot_of(ts: dt.datetime) -> int:
+    t = to_ist(ts)
+    return (t.hour * 60 + t.minute - (9 * 60 + 15)) // 3
+
+
+class NoiseAreaB(LabStrategy):
+    """Noise-Area Momentum (D182): 30-min checkpoint breakout of prior 14-day sigma(t)
+    noise bands U(t)/L(t) with hard stop clip(1.5*ATR3, 20, 40) and 2-checkpoint MFE
+    time-stop (adapted from Zarattini/Aziz/Barbon + NotebookLM spec)."""
+
+    family = "Noise-Area Momentum (3m)"
+    one_per_direction_per_day = False
+    max_atr_risk_mult = None
+    use_default_target = False
+
+    def setup(self) -> None:
+        self._slot_rets: dict[int, deque[float]] = defaultdict(lambda: deque(maxlen=14))
+        self._today_rets: dict[int, float] = {}
+        self._cur_date: dt.date | None = None
+        self._last_seen_ts: dt.datetime | None = None
+        self._pos_key: dt.datetime | None = None
+        self._pos_mfe: float = 0.0
+        self._pos_cps: int = 0
+        self._last_cp_ts: dt.datetime | None = None
+
+    def _sigma(self, slot: int) -> float | None:
+        h = self._slot_rets.get(slot)
+        if not h or len(h) < 10:
+            return None
+        return sum(h) / len(h)
+
+    def _bands(self, slot: int) -> tuple[float, float] | None:
+        sig = self._sigma(slot)
+        if sig is None or self.day is None or self.prior is None:
+            return None
+        u_t = max(self.day.open, self.prior.close) * (1.0 + sig)
+        l_t = min(self.day.open, self.prior.close) * (1.0 - sig)
+        return u_t, l_t
+
+    def _live_vwap(self, view: MarketView) -> float | None:
+        if self.day is None:
+            return None
+        if self._last_seen_ts == view.bar.ts:
+            return self.day.vwap
+        b = view.bar
+        fut = view.futures_bar
+        vol = fut.volume if fut is not None else view.option_volume or 0
+        w = float(vol) if vol else 1.0
+        tp = (b.high + b.low + b.close) / 3.0
+        tot_v = self.day.vol + w
+        return (self.day.pv + tp * w) / tot_v if tot_v > 0 else None
+
+    def on_1m(self, b: Bar) -> Entry | None:
+        d = to_ist(b.ts).date()
+        if self._cur_date is not None and d != self._cur_date:
+            for sl, val in self._today_rets.items():
+                self._slot_rets[sl].append(val)
+            self._today_rets = {}
+        self._cur_date = d
+        self._last_seen_ts = b.ts
+        return None
+
+    def on_tf_bar(self, b: Bar) -> Entry | None:
+        slot = _slot_of(b.ts)
+        if self.day is not None and self.day.open > 0:
+            self._today_rets[slot] = abs(b.close / self.day.open - 1.0)
+        if self.time(b) not in _NOISE_ENTRY_CPS:
+            return None
+        bands = self._bands(slot)
+        if bands is None:
+            return None
+        u_t, l_t = bands
+        use_vwap = bool(getattr(self.p, "use_vwap", True))
+        vw = self.day.vwap if self.day else None
+        if use_vwap and vw is None:
+            return None
+        r = max(20.0, min(40.0, 1.5 * self.a))
+        note = {"u_t": round(u_t, 2), "l_t": round(l_t, 2), "atr3": round(self.a, 2)}
+        if b.close > u_t and (not use_vwap or (vw is not None and b.close > vw)):
+            return Entry("LONG_CE", b.close - r, note)
+        if b.close < l_t and (not use_vwap or (vw is not None and b.close < vw)):
+            return Entry("LONG_PE", b.close + r, note)
+        return None
+
+    def exit_logic(self, position: OpenPosition, view: MarketView) -> ExitDecision:
+        if self._pos_key != position.opened_at:
+            self._pos_key = position.opened_at
+            self._pos_mfe = 0.0
+            self._pos_cps = 0
+            self._last_cp_ts = None
+        long = position.direction == "LONG_CE"
+        b = view.bar
+        fav = (b.high - position.entry_underlying) if long else (position.entry_underlying - b.low)
+        if fav > self._pos_mfe:
+            self._pos_mfe = fav
+        t_close = to_ist(view.now).time()
+        if t_close not in _NOISE_EXIT_CPS or self._last_cp_ts == b.ts:
+            return ExitDecision(action="HOLD")
+        self._last_cp_ts = b.ts
+        self._pos_cps += 1
+        # Slot of the 3m bar ending at view.now (started 3 min earlier)
+        slot = _slot_of(view.now - dt.timedelta(minutes=3))
+        bands = self._bands(slot)
+        use_vwap = bool(getattr(self.p, "use_vwap", True))
+        vw = self._live_vwap(view) if use_vwap else None
+        if bands is not None:
+            u_t, l_t = bands
+            if long:
+                lvl = max(u_t, vw) if (use_vwap and vw is not None) else u_t
+                if b.close < lvl:
+                    return ExitDecision(action="EXIT_STOP", reason="noise_band_trail")
+            else:
+                lvl = min(l_t, vw) if (use_vwap and vw is not None) else l_t
+                if b.close > lvl:
+                    return ExitDecision(action="EXIT_STOP", reason="noise_band_trail")
+        if self._pos_cps >= 2 and self._pos_mfe < 0.75 * position.initial_risk:
+            return ExitDecision(action="EXIT_STOP", reason="time_stop_2cp")
+        return ExitDecision(action="HOLD")

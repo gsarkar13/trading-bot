@@ -86,6 +86,8 @@ class LabStrategy(StrategyPlugin):
     params_model: ClassVar[type[BaseModel]] = LabParams
     family: ClassVar[str] = ""
     one_per_direction_per_day: ClassVar[bool] = True
+    max_atr_risk_mult: ClassVar[float | None] = 3.0
+    use_default_target: ClassVar[bool] = True
 
     def __init__(self, sid: str, params: LabParams, config_hash: str = "lab") -> None:
         super().__init__(params, config_hash)
@@ -199,9 +201,15 @@ class LabStrategy(StrategyPlugin):
         long = e.direction == "LONG_CE"
         if (long and e.stop >= b.close) or (not long and e.stop <= b.close):
             return []
-        if risk < 5 or risk > 3 * self.atr.value:
+        if risk < 5 or (
+            self.max_atr_risk_mult is not None and risk > self.max_atr_risk_mult * self.atr.value
+        ):
             return []
-        target = b.close + self.rr * risk if long else b.close - self.rr * risk
+        target: float | None = (
+            (b.close + self.rr * risk if long else b.close - self.rr * risk)
+            if self.use_default_target
+            else None
+        )
         if e.target is not None:
             if (long and e.target <= b.close) or (not long and e.target >= b.close):
                 return []
@@ -214,7 +222,7 @@ class LabStrategy(StrategyPlugin):
                 at=view.now,
                 reference_price=Decimal(str(round(b.close, 2))),
                 stop_underlying=Decimal(str(round(e.stop, 2))),
-                target_underlying=Decimal(str(round(target, 2))),
+                target_underlying=None if target is None else Decimal(str(round(target, 2))),
                 checklist={"family": self.family, "tf": self.tf, **e.note},
                 config_hash=self.config_hash,
             )

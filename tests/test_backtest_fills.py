@@ -350,3 +350,19 @@ def test_weekly_loss_breaker(tmp_path: Path) -> None:
         trades.append(t)
     kept, why = apply_breakers(trades, cfg)
     assert kept == [-1400, -1400, -1400] and why["WEEKLY_LOSS_BREAKER"] == 1
+
+
+def test_exit_logic_exit_stop_closes_at_bar_close(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _early_exit(_pos: OpenPosition, view: MarketView) -> ExitDecision:
+        if view.bar.ts == at(WED, ENTRY + 5):
+            return ExitDecision(action="EXIT_STOP", reason="custom_exit")
+        return ExitDecision(action="HOLD")
+
+    monkeypatch.setattr(Stub, "exit_logic", lambda self, pos, view: _early_exit(pos, view))
+    bars = day_bars(WED, {ENTRY + 5: (101.0, 102.0, 100.5, 101.5)})
+    r, _ = run(bars, {at(WED, SIG): ("LONG_CE", 90.0, 999.0)})
+    assert len(r.trades) == 1
+    t = r.trades[0]
+    assert t.exit_reason == "custom_exit"
+    assert t.exit == pytest.approx(101.5)
+    assert t.exit_at == at(WED, ENTRY + 6)
