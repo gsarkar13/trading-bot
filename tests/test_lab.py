@@ -394,3 +394,85 @@ def test_daycycle_reads_expiry_day_chains_from_the_next_week_store(
     from app.research import next_week_live as nw
 
     assert old.closed and Chain.made[-1][1][:2] == [d0.NEXT_PATH, nw.LIVE_PATH]
+
+
+def test_noise_area_b_causal_entry_and_exits() -> None:
+    from app.research.lab.base import LabParams
+    from app.research.lab.catalog import noise_area_defs
+    from app.research.lab.custom import NoiseAreaB
+    from app.strategies.base import MarketView, OpenPosition
+
+    defs = noise_area_defs()
+    assert {d.id for d in defs} == {"noise_area_b_vwap", "noise_area_b_pure"}
+
+    strat = NoiseAreaB("noise_area_b_pure", LabParams(tf=3, rr=2.0, use_vwap=False))
+    start_day = dt.date(2026, 7, 1)
+    prior_day: Bar | None = None
+    # Feed 11 trading days so the 10-day sigma(t) warmup completes; day 12 tests entry + exits.
+    for d_off in range(12):
+        day = start_day + dt.timedelta(days=d_off)
+        base_ts = dt.datetime.combine(day, dt.time(9, 15), IST).astimezone(dt.UTC)
+        sigs: list[Any] = []
+        mins = 30 if d_off == 11 else 60
+        for m in range(mins):  # 09:15 .. 10:14 (stop at 09:45 on day 12)
+            ts = base_ts + dt.timedelta(minutes=m)
+            # Days 0..10 drift +0.1% so sigma ~ 0.001; day 11 jumps +0.5% at 09:42..09:44
+            px = 25000.0 * (1.005 if (d_off == 11 and m >= 27) else 1.001 if m >= 20 else 1.0)
+            bar = Bar(ts, px, px + 5.0, px - 5.0, px, 1000)
+            fut = Bar(ts, px, px + 5.0, px - 5.0, px, 1000)
+            view = MarketView(
+                underlying="NIFTY",
+                now=ts + dt.timedelta(minutes=1),
+                bar=bar,
+                futures_bar=fut,
+                prior_day=prior_day,
+                new_session=(m == 0),
+            )
+            sigs.extend(strat.on_candle("1m", view))
+        if d_off < 11:
+            assert sigs == []  # warmup incomplete or below band
+        else:
+            # 09:45 checkpoint fires LONG_CE with target_underlying=None and R in [20, 40]
+            assert len(sigs) == 1
+            s = sigs[0]
+            assert s.direction == "LONG_CE" and s.target_underlying is None
+            risk = float(s.reference_price - s.stop_underlying)
+            assert 20.0 <= risk <= 40.0
+
+            # Open position at 09:45; 10:15 checkpoint with flat price -> band exit
+            opened = base_ts + dt.timedelta(minutes=30)
+            pos = OpenPosition("LONG_CE", 25125.0, 25105.0, None, risk, opened)
+            cp_ts = base_ts + dt.timedelta(minutes=59)  # closes at 10:15 IST
+            cp_bar = Bar(cp_ts, 25010.0, 25015.0, 25005.0, 25010.0, 1000)
+            dec = strat.exit_logic(
+                pos,
+                MarketView(
+                    underlying="NIFTY",
+                    now=cp_ts + dt.timedelta(minutes=1),
+                    bar=cp_bar,
+                    futures_bar=cp_bar,
+                    prior_day=prior_day,
+                ),
+            )
+            assert dec.action == "EXIT_STOP" and dec.reason == "noise_band_trail"
+
+            # New position holding above band for 2 checkpoints without 0.75R MFE -> time_stop_2cp
+            pos2 = OpenPosition(
+                "LONG_CE", 25125.0, 25105.0, None, 30.0, opened + dt.timedelta(minutes=1)
+            )
+            for cp_min in (89, 119):  # 10:45 and 11:15 IST
+                t_m = base_ts + dt.timedelta(minutes=cp_min)
+                hi_bar = Bar(t_m, 25130.0, 25135.0, 25128.0, 25130.0, 1000)
+                d2 = strat.exit_logic(
+                    pos2,
+                    MarketView(
+                        underlying="NIFTY",
+                        now=t_m + dt.timedelta(minutes=1),
+                        bar=hi_bar,
+                        futures_bar=hi_bar,
+                        prior_day=prior_day,
+                    ),
+                )
+            assert d2.action == "EXIT_STOP" and d2.reason == "time_stop_2cp"
+
+        prior_day = Bar(base_ts, 25000.0, 25030.0, 24995.0, 25025.0, 1000)

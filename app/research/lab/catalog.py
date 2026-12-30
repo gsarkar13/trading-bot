@@ -828,6 +828,35 @@ def full_catalog(cfg: Any) -> list[StrategyDef]:
         *paper,
         *chain_defs(cfg),
         *custom_defs(),
+        *noise_area_defs(),
         *sideways_defs(paper),
         *(d for d in build_catalog() if d.id not in ids),
+    ]
+
+
+def noise_area_defs() -> list[StrategyDef]:
+    """Noise-Area Momentum (D182): 3m 30-min checkpoint bands + hard/time stops."""
+    from app.research.lab import custom as C
+
+    return [
+        _lab(
+            C.NoiseAreaB,
+            "noise_area_b_vwap",
+            "Noise-Area Momentum (3m, hard SL + 2-cp time-stop, VWAP)",
+            "30-min checkpoint close beyond 14-day noise band U(t)/L(t) and VWAP; stop "
+            "clip(1.5*ATR3, 20, 40); exit on band/VWAP cross or 2 checkpoints < 0.75R.",
+            tf=3,
+            rr=2.0,
+            use_vwap=True,
+        ),
+        _lab(
+            C.NoiseAreaB,
+            "noise_area_b_pure",
+            "Noise-Area Momentum (3m, hard SL + 2-cp time-stop, bands only)",
+            "30-min checkpoint close beyond 14-day noise band U(t)/L(t); stop "
+            "clip(1.5*ATR3, 20, 40); exit on band cross or 2 checkpoints < 0.75R.",
+            tf=3,
+            rr=2.0,
+            use_vwap=False,
+        ),
     ]
