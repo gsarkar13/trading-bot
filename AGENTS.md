@@ -1,7 +1,7 @@
 # AGENTS.md — rules for any AI coding agent on this repository
 
 Read this first, then @CLAUDE.md (AWS safety rules, binding here too). Also binding:
-@docs/ARCHITECTURE.md (invariants), @docs/DECISIONS.md (every decision, D1–D177; add
+@docs/ARCHITECTURE.md (invariants), @docs/DECISIONS.md (every decision, D1–D181; add
 yours as the next number) and @docs/RUNBOOK.md (how the server is run).
 
 ## What this is
@@ -60,25 +60,24 @@ writes in English, Bengali or a mix; reply in English unless asked otherwise.
 
 ## Reminders for the trader (say these at the start of a session until done)
 
-- **Daily data fill (started 2026-12-25, about 7 runs):** each day, after the Fyers login
-  (Telegram link), the trader runs `sudo algo-tool fyers_fill` on the server and pastes the
-  output. Remind them until a run prints "nothing left"; then remove this item. The laptop
-  needs nothing: `deploy\windows_research_nightly.bat` runs as before and its nightly sync
-  brings the new data; afterwards offer to re-run the Lab/studies on it.
 - **Every December:** next year's NSE holiday file `config/calendar/nse_<year>.yaml` (see
   `config/calendar/README.md`); without a verified file the engine opens no new trades in
   the new year. 2027 is done (D170); remind about 2028 in December 2027.
 
-## State on 2026-12-24
+## State on 2026-12-30
 
 - Real money: `chain_score_ce`, `chain_skew_cwrite_ce`, `ema200_reversal_1m_avg3`,
   `supertrend_7_3_15m` (gates overridden by the trader; the last two calls only, D156),
   1 lot, Rs 50k book, Rs 10k total stop. Everything else is paper.
 - Closed research lines: 1-minute scalping (D162), weekday effects (D153/D155).
-- Server updated on 2026-12-24 to `d3ab0a6`, which includes the RAM fix (D165/D166).
-  multipathd and fwupd are off. Engine off: 484 MB available, 74 MB swap. Still to check:
-  `free -m` during market hours on Mon 2026-12-28 (next trading day after the 25 Dec holiday). Before the fix it showed 86 MB available
-  and 497 MB swap. About 200 MB or more available with swap under ~200 MB means it worked.
+- **Daily data fill is automated (D178/D180):** `algo-fyers-fill.timer` runs daily at 16:20 IST
+  (verified clean on 2026-12-29, refreshing `options_dhan.db` sync snapshot automatically). As of
+  2026-12-30 morning: 0 futures contracts left, 35 option contracts left (~4 days). Once done,
+  offer to re-run the Lab/studies on the filled data.
+- **RAM fix verified during market hours (D165/D166):** multipathd and fwupd are off.
+  2026-12-29 `free -m` during market hours showed **571 MB available** (vs 86 MB before the fix)
+  and 542 MB swap used; 2026-12-30 `VmSwap` showed `lab_service` 136 MB, `engine_service`
+  80 MB, `watchdog` 70 MB (cold pages, no RAM pressure).
 - `.github/workflows/claude-review.yml` (Claude review when Codex is at its limit) is
   switched off on GitHub (Actions -> Claude review -> disabled) while the trader has no
   Claude subscription, and its `CLAUDE_CODE_OAUTH_TOKEN` secret is deleted. To turn it back
