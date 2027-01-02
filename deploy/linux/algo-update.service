@@ -1,0 +1,16 @@
+[Unit]
+Description=Auto-update to latest merged main outside market hours (D184)
+After=network-online.target algo-archive.service algo-nextweek.service algo-fyers-fill.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=@REPO@
+ExecStart=/usr/bin/env bash @REPO@/deploy/update.sh --auto
+CPUQuota=75%
+MemoryMax=750M
+Nice=15
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+TimeoutStartSec=900

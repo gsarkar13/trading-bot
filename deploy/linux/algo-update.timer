@@ -1,0 +1,9 @@
+[Unit]
+Description=Run daily update.sh check at 17:00 IST (D184)
+
+[Timer]
+OnCalendar=*-*-* 17:00:00 Asia/Kolkata
+Persistent=false
+
+[Install]
+WantedBy=timers.target
