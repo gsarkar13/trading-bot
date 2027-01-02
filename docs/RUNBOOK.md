@@ -412,7 +412,9 @@ often the entry was repriced; Telegram's journal message carries the real orders
   `sudo bash /home/algo/trading-bot/deploy/update.sh` — pulls, installs, **runs the tests, and only if they pass**
   migrates the database and refreshes the services. If a test fails it puts the previous
   code back. It refuses to run 08:30–15:45 on weekdays (except NSE holidays listed in
-  `config/calendar/nse_<year>.yaml`) or while the engine is running.
+  `config/calendar/nse_<year>.yaml`) or while the engine is running. `algo-update.timer`
+  also checks automatically once a day at **17:00 IST** (`update.sh --auto`), exits
+  immediately when `main` has no new commits, and otherwise runs the same tested update.
 
 ---
 

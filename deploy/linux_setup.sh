@@ -47,6 +47,8 @@ systemctl enable --now algo-archive.timer >/dev/null
 systemctl enable --now algo-nextweek.timer >/dev/null
 # daily Fyers expired-contract gap fill after the close (D169, D178)
 systemctl enable --now algo-fyers-fill.timer >/dev/null
+# daily automatic code update check outside market hours (D184)
+systemctl enable --now algo-update.timer >/dev/null
 # the watchdog waits for `algo-unlock` (its unit needs /run/algo/vault.env)
 systemctl enable algo-watchdog.service >/dev/null
 systemctl enable --now algo-lab.service >/dev/null  # always on (Backtest Lab, port 8601)
